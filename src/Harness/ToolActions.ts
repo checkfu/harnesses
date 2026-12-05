@@ -468,7 +468,7 @@ export const makeHarnessToolActions = (
 			request.turn,
 			(name) => {
 				const row = action(name)
-				return row === undefined || !isMcpTool(row.tool)
+				return row === undefined || row.tool.server === ""
 					? undefined
 					: {
 							server: row.tool.server,
@@ -500,7 +500,7 @@ export const makeHarnessToolActions = (
 			}
 			bounds.use({
 				id,
-				name: isMcpTool(row.tool) ? id : row.tool.name,
+				name: row.tool.server === "" ? row.tool.name : id,
 				input: row.input,
 				...(row.inputHash === undefined ? {} : { truncated: true }),
 			})

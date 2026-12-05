@@ -104,6 +104,9 @@ it("applies built-in workspace permissions to the managed catalog and durable di
 	await expect(host(reopened).call(turn, read, signal())).resolves.toEqual({ kind: "result", result })
 	await expect(host(open()).call(turn, read, signal())).resolves.toEqual({ kind: "result", result })
 	expect(executeWorkspace).toHaveBeenCalledOnce()
+	expect(reopened.events(turn)).toMatchObject([
+		{ type: "tool_result", tool_use_id: parked.action.tool_use_id, mcp: true, is_error: false },
+	])
 })
 
 const caption = { type: "text", text: "See chart." } as const
