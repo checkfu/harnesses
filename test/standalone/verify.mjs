@@ -136,6 +136,43 @@ try {
 	assert.equal(completed.reply.text, "Weather in Vancouver: sunny")
 	assert.deepEqual(await post(worker, "/turn", turn), completed)
 
+	const builtinTurn = {
+		...turn,
+		text: "Read the workspace report after approval.",
+		tools: undefined,
+		builtins: {
+			tools: { read: { policy: "always_ask" }, write: { enabled: false } },
+		},
+	}
+	const countWorkspaceCalls = async () =>
+		(await worker.dispatchFetch("http://standalone.test/custom-builtins/workspace-count")).json()
+	const builtinPause = await post(worker, "/custom-builtins", builtinTurn)
+	assert.equal(builtinPause.ok, "paused", JSON.stringify(builtinPause))
+	assert.equal(builtinPause.calls.length, 1)
+	const [builtinCall] = builtinPause.calls
+	assert.equal(builtinCall.name, "read")
+	assert.equal(builtinCall.awaits, "confirmation")
+	assert.equal(builtinCall.mcp_server_name, "builtin")
+	assert.equal(await countWorkspaceCalls(), 0)
+	await worker.dispose()
+	worker = startWorker()
+	assert.deepEqual(
+		await post(worker, "/custom-builtins/recover", { operationId: builtinTurn.operationId }),
+		builtinPause,
+	)
+	assert.equal(
+		await post(worker, "/custom-builtins/answer", {
+			id: builtinCall.tool_use_id,
+			answer: { type: "confirmation", allow: true, deny_message: "" },
+		}),
+		"delivered",
+	)
+	const builtinDone = await post(worker, "/custom-builtins", builtinTurn)
+	assert.equal(builtinDone.ok, true, JSON.stringify(builtinDone))
+	assert.equal(builtinDone.reply.text, "Approved report read.")
+	assert.deepEqual(await post(worker, "/custom-builtins", builtinTurn), builtinDone)
+	assert.equal(await countWorkspaceCalls(), 1)
+
 	for (const [name, provider, modelId, text] of [
 		["pi", "anthropic", "claude-sonnet-4-6", "Installed Pi reply."],
 		["deepseek", "deepseek", "deepseek-v4.1-flash", "Installed DeepSeek reply."],

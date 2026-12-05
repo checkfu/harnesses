@@ -5,6 +5,7 @@ import { Workspace, isWorkspaceError } from "@cloudflare/computer"
 import type { WorkspaceRuntimeLoader, WorkspaceRuntimeValue } from "@cloudflare/computer"
 import { CodemodeBackend } from "@cloudflare/computer/backends/codemode"
 import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
+import { builtinPermission } from "../Protocol/BuiltinTools.ts"
 import { MAX_STORE_TOTAL_CHARS, MAX_STORE_VALUE_CHARS } from "@earendil-works/pi-codemode/portable"
 import { parseCodemodeSource } from "@earendil-works/pi-codemode/source"
 import * as Option from "effect/Option"
@@ -331,6 +332,8 @@ export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
 	return {
 		list: async (request, signal) => {
 			const available = await host.list(request, signal)
+			const scripts =
+				builtinPermission(request.builtins, declaration.name) === null ? [] : [declaration]
 			const { connections, tools, canDescribe } = await host.connectorCatalog(request, signal)
 			const names = new Set(tools.map(({ name }) => name))
 			if (
@@ -339,17 +342,17 @@ export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
 			) {
 				return [
 					...available.filter(({ name }) => !names.has(name)),
-					declaration,
+					...scripts,
 					connectorSearchWithSchema,
 					connectorDefinitionTool,
 					connectorCallTool,
 				]
 			}
 			return connections.length === 0 && tools.length === 0
-				? [...available, declaration]
-				: [...available, declaration, connectorSearchTool]
+				? [...available, ...scripts]
+				: [...available, ...scripts, connectorSearchTool]
 		},
-		call: async (request, call, signal) => {
+		call: async (request, call, signal, visibility) => {
 			if (call.name === connectorCallTool.name) {
 				const input = decodeConnectorCall(call.arguments)
 				const { tools } = await host.connectorCatalog(request, signal)
@@ -359,7 +362,7 @@ export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
 						result: toolError("Choose a tool from the current connector catalog."),
 					}
 				}
-				return host.call(request, { id: call.id, ...input.value }, signal)
+				return host.call(request, { id: call.id, ...input.value }, signal, visibility)
 			}
 			if (call.name === connectorDefinitionTool.name) {
 				return actions.invoke(
@@ -396,7 +399,7 @@ export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
 				)
 			}
 			if (call.name !== declaration.name) {
-				return host.call(request, call, signal)
+				return host.call(request, call, signal, visibility)
 			}
 			return Effect.runPromise(
 				scripts.withPermit(
@@ -413,6 +416,7 @@ export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
 								execute: (arguments_, signal, id) => execute(request, arguments_, signal, id),
 							},
 							active,
+								visibility,
 						),
 					),
 				),

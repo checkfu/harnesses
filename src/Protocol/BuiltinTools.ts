@@ -46,10 +46,11 @@ export type BuiltinTools = typeof BuiltinTools.Type
 export type BuiltinPermission = "allow" | "ask"
 
 export const builtinPermission = (
-	config: BuiltinTools,
+	config: BuiltinTools | undefined,
 	name: string,
 ): BuiltinPermission | null => {
-	const named = isBuiltinToolName(name) ? config.tools?.[name] : undefined
+	if (config === undefined || !isBuiltinToolName(name)) return "allow"
+	const named = config.tools?.[name]
 	if ((named?.enabled ?? config.default?.enabled) === false) {
 		return null
 	}

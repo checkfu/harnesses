@@ -51,6 +51,61 @@ const fixture = (inlineImages = false) => {
 	return { open, cancelled, calls, snapshot: () => structuredClone(data) }
 }
 
+it("applies built-in workspace permissions to the managed catalog and durable dispatch", async () => {
+	const { open } = fixture()
+	const executeWorkspace = vi.fn(async () => result)
+	const host = (actions: ReturnType<typeof open>) =>
+		makeManagedToolHost({
+			workspace: ["write", "read", "host_tool"].map((name) => ({
+				name,
+				description: name,
+				parameters: { type: "object" },
+			})),
+			executeWorkspace,
+			actions,
+			saveFiles: async () => true,
+			createMcp: () => {
+				throw new Error("The Session has no connectors.")
+			},
+		})
+	const turn = {
+		...request,
+		builtins: {
+			default: { enabled: false },
+			tools: { read: { enabled: true, policy: "always_ask" as const } },
+		},
+	}
+	const actions = open()
+	const tools = host(actions)
+	expect.soft((await tools.list(turn)).map(({ name }) => name)).toEqual(["read", "host_tool"])
+	expect.soft((await tools.listAutomaticallyAllowed(turn)).map(({ name }) => name)).toEqual([
+		"host_tool",
+	])
+	const disabled = { ...call, name: "write", id: "write-disabled" }
+	const read = { ...call, name: "read", id: "read-approval" }
+	await expect.soft(tools.call(turn, disabled, signal())).resolves.toMatchObject({
+		kind: "result",
+		result: { isError: true },
+	})
+	await expect.soft(tools.call(turn, read, signal(), "private")).resolves.toMatchObject({
+		kind: "result",
+		result: { isError: true },
+	})
+	const parked = await tools.call(turn, read, signal())
+	expect(executeWorkspace).not.toHaveBeenCalled()
+	expect(parked).toMatchObject({
+		kind: "paused",
+		action: { awaits: "confirmation", name: "read", mcp_server_name: "builtin" },
+	})
+	if (parked.kind !== "paused") throw new Error("Expected a parked workspace call.")
+
+	const reopened = open()
+	expect(reopened.answerCall(parked.action.tool_use_id, confirmation)).toBe("delivered")
+	await expect(host(reopened).call(turn, read, signal())).resolves.toEqual({ kind: "result", result })
+	await expect(host(open()).call(turn, read, signal())).resolves.toEqual({ kind: "result", result })
+	expect(executeWorkspace).toHaveBeenCalledOnce()
+})
+
 const caption = { type: "text", text: "See chart." } as const
 const imageBytes = new Uint8Array([137, 80, 78, 71])
 const image = { type: "image", mimeType: "image/png", data: "iVBORw==" } as const

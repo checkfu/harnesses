@@ -36,6 +36,7 @@ const decodeTurn = Schema.decodeUnknownSync(HarnessTurnRequest)
 const decodeNote = Schema.decodeUnknownSync(
 	Schema.Struct({ note: Schema.Literals(["Vancouver", "Toronto"]) }),
 )
+const decodeReport = Schema.decodeUnknownSync(Schema.Struct({ path: Schema.Literal("/report") }))
 
 // A BYOH service can use the wire entry point independently of the session.
 /** @type {typeof fetch} */
@@ -75,6 +76,35 @@ const customStep = async (input, init) => {
 			.join("\n") + "\n",
 		{ headers: { "content-type": CUSTOM_HARNESS_STREAM_TYPE } },
 	)
+}
+
+/** @type {typeof fetch} */
+const customBuiltinStep = async (input, init) => {
+	const request = new Request(input, init)
+	if (request.url !== endpoint || request.headers.get("authorization") !== `Bearer ${token}`) {
+		return new Response(null, { status: 401 })
+	}
+	const step = decodeRequest(await request.json())
+	if (
+		!step.tools.some(({ name }) => name === "read") ||
+		step.tools.some(({ name }) => name === "write")
+	) {
+		return new Response(null, { status: 422 })
+	}
+	if (step.step === 1) {
+		return Response.json({
+			version: 1,
+			type: "tool_call",
+			id: "read-report",
+			name: "read",
+			arguments: { path: "/report" },
+		})
+	}
+	const read = step.tool_results.find(({ id }) => id === "read-report")
+	if (step.step !== 2 || read?.is_error !== false || read.text !== "Report read.") {
+		return new Response(null, { status: 409 })
+	}
+	return Response.json({ version: 1, type: "reply", text: "Approved report read." })
 }
 
 /** @returns {import("@checkfu/harnesses").PiWorkspace} */
@@ -125,6 +155,31 @@ const sessionOptions = (state) => {
 	const common = { state, workspace, usage, createMcp }
 	const providerConfig = { env: { ANTHROPIC_API_KEY: "fixture-model-key" } }
 	switch (state.id.name?.slice("host/".length)) {
+		case "custom-builtins":
+			return {
+				...common,
+				harness: "custom",
+				providerConfig,
+				custom: { endpoint, token, fetch: customBuiltinStep },
+				workspace: () => ({
+					...workspace(),
+					declarations: async () =>
+						["read", "write"].map((name) => ({
+							name,
+							description: `Workspace ${name}`,
+							parameters: { type: "object" },
+						})),
+					call: async (_turn, call) => {
+						if (call.name !== "read") {
+							throw new Error("Unexpected workspace dispatch.")
+						}
+						decodeReport(call.arguments)
+						const count = Number(state.storage.kv.get("workspace-count") ?? 0)
+						state.storage.kv.put("workspace-count", count + 1)
+						return { content: [{ type: "text", text: "Report read." }], isError: false }
+					},
+				}),
+			}
 		case "pi":
 			return {
 				...common,
@@ -234,6 +289,9 @@ export class Session extends DurableObject {
 	async fetch(request) {
 		const session = await this.#session
 		const pathname = new URL(request.url).pathname
+		if (pathname === "/custom-builtins/workspace-count") {
+			return Response.json(this.ctx.storage.kv.get("workspace-count") ?? 0)
+		}
 		if (pathname.endsWith("/receipt")) {
 			return Response.json({
 				admission: this.ctx.storage.kv.get("admission"),
@@ -273,6 +331,7 @@ export class Session extends DurableObject {
 }
 
 const durableHarnesses = new Set([
+	"custom-builtins",
 	"pi",
 	"deepseek",
 	"deepseek-host",

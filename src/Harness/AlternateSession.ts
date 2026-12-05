@@ -23,7 +23,6 @@ import {
 } from "./AgentHarnessAdmission.ts"
 import { makeAlternateTurns } from "./AlternateTurns.ts"
 import { withRepliesOnly } from "./HarnessTools.ts"
-import type { HarnessToolHost } from "./HarnessTools.ts"
 import { failedHarnessTurn, failedDriver } from "./HarnessTurn.ts"
 import { makeHarnessUsageReceipts } from "./HarnessUsageReceipts.ts"
 import { makeManagedToolHost } from "./ManagedToolHost.ts"
@@ -107,21 +106,6 @@ export const makeAlternateSession = (
 			turnCallLog(sql),
 			hasNativeVision,
 		)
-		const executeWorkspace: HarnessToolHost["call"] = (request, call, signal, visibility) =>
-			actions.invoke(
-				request,
-				call,
-				{
-					name: call.name,
-					server: "",
-					awaits: null,
-					workspace: true,
-					execute: (_arguments, active, taskId) =>
-						workspace.call(request.turn, call, taskId, active),
-				},
-				signal,
-				visibility,
-			)
 		const alternate = makeAlternateTurns(
 			storage,
 			fence,
@@ -131,7 +115,8 @@ export const makeAlternateSession = (
 				const nativeVision = hasNativeVision(first)
 				const managedTools = makeManagedToolHost({
 					workspace: workspaceTools,
-					executeWorkspace,
+					executeWorkspace: (turn, call, taskId, signal) =>
+						workspace.call(turn, call, taskId, signal),
 					actions,
 					inlineImages: nativeVision,
 					saveFiles: (request, files, taskId, signal) =>

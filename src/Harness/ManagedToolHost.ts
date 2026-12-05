@@ -1,4 +1,5 @@
 import { decodeAgentTools } from "../Protocol/Connectors.ts"
+import { builtinPermission } from "../Protocol/BuiltinTools.ts"
 import type { AgentTool } from "../Protocol/Connectors.ts"
 import { compile } from "@earendil-works/pi-schema"
 import { formats } from "@earendil-works/pi-schema/formats"
@@ -8,6 +9,7 @@ import { mcpFailureText } from "../Pi/PiMcpTypes.ts"
 import type { McpCallOutcome } from "../Pi/PiMcpTypes.ts"
 import type { HarnessTurnRequest, McpTurn } from "./TurnContract.ts"
 import type { WorkspaceTool } from "../Workspace/Tools.ts"
+import type { HarnessWorkspace } from "../Workspace/Host.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import type {
 	ConnectorCatalog,
@@ -105,7 +107,7 @@ interface RegistrationCatalog {
 
 export const makeManagedToolHost = (options: {
 	readonly workspace: ReadonlyArray<WorkspaceTool>
-	readonly executeWorkspace: HarnessToolHost["call"]
+	readonly executeWorkspace: HarnessWorkspace["call"]
 	readonly actions: ReturnType<typeof makeHarnessToolActions>
 	readonly createMcp: (
 		turn: () => number,
@@ -222,14 +224,14 @@ export const makeManagedToolHost = (options: {
 	}
 
 	const list: HarnessToolHost["list"] = async (request, signal) => [
-		...options.workspace,
+		...options.workspace.filter(({ name }) => builtinPermission(request.builtins, name) !== null),
 		...Array.from(
 			(await catalog(request, signal)).tools.values(),
 			({ declaration }) => declaration,
 		),
 	]
 	const listAutomaticallyAllowed: HarnessToolHost["list"] = async (request, signal) => [
-		...options.workspace,
+		...options.workspace.filter(({ name }) => builtinPermission(request.builtins, name) === "allow"),
 		...Array.from((await catalog(request, signal)).tools.values())
 			.filter(
 				({ policy, scriptDiscoverable }) => policy.awaits === null && scriptDiscoverable !== false,
@@ -251,7 +253,20 @@ export const makeManagedToolHost = (options: {
 	const call: HarnessToolHost["call"] = async (request, call, signal, visibility) => {
 		signal.throwIfAborted()
 		if (names.has(call.name)) {
-			return options.executeWorkspace(request, call, signal, visibility)
+			return options.actions.invoke(
+				request,
+				call,
+				{
+					name: call.name,
+					server: "",
+					awaits: null,
+					workspace: true,
+					execute: (_arguments, active, taskId) =>
+						options.executeWorkspace(request.turn, call, taskId, active),
+				},
+				signal,
+				visibility,
+			)
 		}
 		const target = (await catalog(request, signal)).tools.get(call.name)
 		if (
