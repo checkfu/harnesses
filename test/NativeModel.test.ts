@@ -50,6 +50,7 @@ it("returns a terminal refusal to the native SDK when a Session cannot spend", a
 
 it("settles one rejected provider credential without redispatching SDK retries", async () => {
 	const signal = AbortSignal.timeout(5000)
+	const session = "customer/agent/42"
 	const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
 	const rejectedCredential = vi.fn()
 	const dispatch = makeNativeDispatch("openrouter", {
@@ -82,9 +83,11 @@ it("settles one rejected provider credential without redispatching SDK retries",
 		})
 	}
 	expect(rejectedCredential).toHaveBeenCalledOnce()
-	expect(record.begin).toHaveBeenCalledOnce()
+	expect(record.begin).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ session_id: session }),
+	)
 	expect(record.settle).toHaveBeenCalledExactlyOnceWith(
-		expect.objectContaining({ usage_known: false }),
+		expect.objectContaining({ session_id: session, usage_known: false }),
 	)
 })
 

@@ -1,6 +1,5 @@
 import type { ModelPricingSnapshot } from "../Protocol/Pricing.ts"
 import type { ProviderTransport } from "./ProviderTransport.ts"
-import { SessionId } from "@checkfu/sdk/Schemas"
 import { emptyTokenCounts } from "../Protocol/Usage.ts"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
@@ -43,7 +42,7 @@ export const openCodeRequestUsage = (options: {
 	readonly ownsRequest: (operation: string, message: string) => boolean
 	readonly scheduleRecovery: () => Promise<void>
 }) => {
-	const session_id = SessionId.make(options.session)
+	const session_id = options.session
 	const { receipts, storage } = options
 	const endingOf = (message: string) => {
 		const recorded = storage.kv.get<{ message: string; ending: MeteredReplyEnding }>(terminalKey)

@@ -1,5 +1,4 @@
 import type { ProviderTransport } from "../ProviderTransport.ts"
-import { SessionId } from "@checkfu/sdk/Schemas"
 import { emptyTokenCounts } from "../../Protocol/Usage.ts"
 import type { NativeStepRequest } from "../../Protocol/Native.ts"
 import type { ModelPricingSnapshot } from "../../Protocol/Pricing.ts"
@@ -377,7 +376,7 @@ export const makeNativeDispatch = (
 			return new Response(null, { status: 409 })
 		}
 		inFlight = true
-		const session_id = SessionId.make(scope.session)
+		const session_id = scope.session
 		const request_id = crypto.randomUUID()
 		const record = scope.record
 		const cancelled = {

@@ -1,4 +1,3 @@
-import { SessionId } from "@checkfu/sdk/Schemas"
 import { emptyTokenCounts } from "../../Protocol/Usage.ts"
 import { MAX_NATIVE_REQUEST_BYTES } from "../../Protocol/Native.ts"
 import { MAX_QUERY_INTEGER } from "../../Protocol/Limits.ts"
@@ -141,8 +140,7 @@ export const recordRequestsForTurn = (options: {
 	readonly modelFetch?: typeof fetch
 	readonly receipts: ReturnType<typeof makeDeepSeekReceipts>
 }) => {
-	const { session, turn, provider, model, active, receipts } = options
-	const session_id = SessionId.make(session)
+	const { session: session_id, turn, provider, model, active, receipts } = options
 	const receiptOf = (
 		request_id: string,
 		dispatched: boolean,
