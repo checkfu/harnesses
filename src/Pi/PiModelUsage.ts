@@ -1,4 +1,3 @@
-import { SessionId } from "@checkfu/sdk/Schemas"
 import { emptyTokenCounts } from "../Protocol/Usage.ts"
 import { observeProviderRequests } from "../Providers/Runtime.ts"
 import type { ModelPriceEvidence, ProviderRequestObserver } from "../Providers/Runtime.ts"
@@ -88,7 +87,7 @@ export const recordModelRequests = (
 			},
 		}
 		const pricing = snapshotRequestPricing(admittedModel, pricingFor(admittedModel))
-		const session_id = SessionId.make(sessionId)
+		const session_id = sessionId
 		const input = {
 			session_id,
 			request_id,

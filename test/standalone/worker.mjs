@@ -7,7 +7,7 @@ import {
 } from "@checkfu/harnesses"
 import { CUSTOM_HARNESS_STREAM_TYPE, CustomHarnessRequest } from "@checkfu/harnesses/custom-harness"
 import { durableSessionMcp } from "@checkfu/harnesses/mcp"
-import { makeModelUsageRecorder } from "@checkfu/harnesses/usage"
+import { makeModelUsageRecorder, ModelUsageCalls } from "@checkfu/harnesses/usage"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { modelResponse, piPausePrompt } from "./messages.mjs"
@@ -19,6 +19,8 @@ const endpoint = "https://harness.example.com/step"
 const token = "fixture-service-token"
 const credentialReference = "customer-vault/model-key"
 const decodeRequest = Schema.decodeUnknownSync(CustomHarnessRequest)
+const decodeUsageAdmission = Schema.decodeUnknownSync(ModelUsageCalls.beginModelUsage.args)
+const decodeUsageSettlement = Schema.decodeUnknownSync(ModelUsageCalls.settleModelUsage.args)
 const decodeAnswer = Schema.decodeUnknownSync(
 	Schema.Struct({ id: Schema.String, answer: HarnessActionAnswer }),
 )
@@ -103,11 +105,13 @@ const workspace = () => ({
 const sessionOptions = (state) => {
 	const usage = makeModelUsageRecorder({
 		begin: async (input) => {
-			state.storage.kv.put("admission", input)
+			const [admission] = decodeUsageAdmission([input])
+			state.storage.kv.put("admission", admission)
 			return { ok: true }
 		},
 		settle: async (input) => {
-			state.storage.kv.put("settlement", input)
+			const [settlement] = decodeUsageSettlement([input])
+			state.storage.kv.put("settlement", settlement)
 			return { ok: true }
 		},
 	})
@@ -120,7 +124,7 @@ const sessionOptions = (state) => {
 	)
 	const common = { state, workspace, usage, createMcp }
 	const providerConfig = { env: { ANTHROPIC_API_KEY: "fixture-model-key" } }
-	switch (state.id.name) {
+	switch (state.id.name?.slice("host/".length)) {
 		case "pi":
 			return {
 				...common,
@@ -284,6 +288,8 @@ export default {
 			return env.RECEIPTS.getByName(path.slice(receiptPath.length)).fetch(request)
 		}
 		const name = path.split("/")[1] ?? ""
-		return env.SESSIONS.getByName(durableHarnesses.has(name) ? name : "custom").fetch(request)
+		return env.SESSIONS.getByName(`host/${durableHarnesses.has(name) ? name : "custom"}`).fetch(
+			request,
+		)
 	},
 }

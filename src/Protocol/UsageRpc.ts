@@ -1,11 +1,11 @@
 import * as Schema from "effect/Schema"
-import { ModelRequestCost, NonEmptyString, PositiveInt, SessionId } from "@checkfu/sdk/Schemas"
+import { ModelRequestCost, NonEmptyString, PositiveInt } from "@checkfu/sdk/Schemas"
 import { TokenCounts, UsageJson } from "./Usage.ts"
 
 export const ModelSpendStopReason = Schema.Literals(["budget_reached", "budget_unavailable"])
 
 export const beginModelUsageInput = {
-	session_id: SessionId,
+	session_id: NonEmptyString,
 	request_id: NonEmptyString,
 	turn: PositiveInt,
 	provider: NonEmptyString,
@@ -14,7 +14,7 @@ export const beginModelUsageInput = {
 }
 
 export const settleModelUsageInput = {
-	session_id: SessionId,
+	session_id: NonEmptyString,
 	request_id: NonEmptyString,
 	usage_known: Schema.Boolean,
 	close_unadmitted: Schema.optionalKey(Schema.Literal(true)),

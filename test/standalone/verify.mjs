@@ -162,6 +162,8 @@ try {
 		const receipt = await (
 			await worker.dispatchFetch(`http://standalone.test/${name}/receipt`)
 		).json()
+		assert.equal(receipt.admission.session_id, `host/${name}`)
+		assert.equal(receipt.settlement.session_id, `host/${name}`)
 		assert.equal(receipt.admission.provider, provider)
 		assert.deepEqual(
 			Schema.decodeUnknownSync(Schema.fromJsonString(ModelPricingSnapshot))(
