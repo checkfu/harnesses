@@ -1,4 +1,5 @@
 import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
+import { BUILTIN_TOOL_SERVER, builtinPermission } from "../Protocol/BuiltinTools.ts"
 import {
 	MAX_ACTION_INPUT_JSON_LENGTH,
 	MAX_TOOL_RESULT_TEXT_LENGTH,
@@ -279,10 +280,19 @@ export const makeHarnessToolActions = (
 	const invoke = async (
 		request: HarnessTurnRequest,
 		call: WorkspaceToolCall,
-		tool: ToolTarget,
+		target: ToolTarget,
 		signal: AbortSignal,
 		visibility?: "private",
 	): Promise<HarnessToolOutcome> => {
+		const permission =
+			target.workspace === true ? builtinPermission(request.builtins, target.name) : "allow"
+		if (permission === null) {
+			return toolResult(toolError("This built-in tool is disabled."))
+		}
+		const tool =
+			permission === "ask"
+				? { ...target, server: BUILTIN_TOOL_SERVER, awaits: "confirmation" as const }
+				: target
 		if (visibility === "private" && tool.awaits !== null) {
 			return toolResult(toolError("Scripts can only call tools allowed without approval."))
 		}
@@ -458,7 +468,7 @@ export const makeHarnessToolActions = (
 			request.turn,
 			(name) => {
 				const row = action(name)
-				return row === undefined || !isMcpTool(row.tool)
+				return row === undefined || row.tool.server === ""
 					? undefined
 					: {
 							server: row.tool.server,
@@ -490,7 +500,7 @@ export const makeHarnessToolActions = (
 			}
 			bounds.use({
 				id,
-				name: isMcpTool(row.tool) ? id : row.tool.name,
+				name: row.tool.server === "" ? row.tool.name : id,
 				input: row.input,
 				...(row.inputHash === undefined ? {} : { truncated: true }),
 			})

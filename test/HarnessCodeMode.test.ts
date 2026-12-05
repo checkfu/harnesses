@@ -254,6 +254,32 @@ const makeFixture = (
 	return { call, data, execute, host, run, writes }
 }
 
+it("honors built-in script permissions while preserving the connector catalog", async () => {
+	const { host, call } = makeFixture(output("unused"))
+	const stopped = { ...request, builtins: { tools: { codemode: { enabled: false } } } }
+	const script = { id: "script", name: "codemode", arguments: { code: "return 1" } }
+	expect((await host.list(stopped)).map(({ name }) => name)).not.toContain("codemode")
+	expect((await host.list(stopped)).map(({ name }) => name)).toContain(report.name)
+	await expect(host.call(stopped, script, new AbortController().signal)).resolves.toMatchObject({
+		kind: "result",
+		result: { isError: true },
+	})
+
+	const asking = {
+		...request,
+		builtins: { tools: { codemode: { policy: "always_ask" as const } } },
+	}
+	expect((await host.list(asking)).map(({ name }) => name)).toContain("codemode")
+	await expect(
+		host.call(asking, script, new AbortController().signal, "private"),
+	).resolves.toMatchObject({ kind: "result", result: { isError: true } })
+	await expect(host.call(asking, script, new AbortController().signal)).resolves.toMatchObject({
+		kind: "paused",
+		action: { name: "codemode", awaits: "confirmation", mcp_server_name: "builtin" },
+	})
+	expect(call).not.toHaveBeenCalled()
+})
+
 it("offers tool search when the admitted connector yields no tools", async () => {
 	const connections = [{ name: "reading", status: "unavailable" }] as const
 	const { host, call } = makeFixture(output("unused"), { connectors: [], connections })
@@ -387,12 +413,14 @@ it("bounds large connector declarations and describes an exact tool without disp
 			request,
 			{ id: "deliver", name: "mcp__call_tool", arguments: { name: target, arguments: args } },
 			signal,
+			"private",
 		),
 	).resolves.toMatchObject(output("delivered"))
 	expect(call).toHaveBeenCalledExactlyOnceWith(
 		request,
 		{ id: "deliver", name: target, arguments: args },
 		signal,
+		"private",
 	)
 })
 
