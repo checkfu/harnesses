@@ -1,6 +1,10 @@
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { makeSessionMcp, vaultsOver } from "../src/Pi/PiMcpSession.ts"
-import { MCP_CREDENTIAL_ENDED } from "../src/Pi/PiMcpTypes.ts"
+import {
+	MCP_CALL_TIMEOUT_MS,
+	MCP_CREDENTIAL_ENDED,
+	MCP_RELAY_TIMEOUT_MS,
+} from "../src/Pi/PiMcpTypes.ts"
 
 it("refuses a known tool name after credential archive until its original catalog expires", async () => {
 	let access: "held" | "ended" = "held"
@@ -108,4 +112,41 @@ it("distinguishes a lost Vault receipt from refusal before dispatch", async () =
 		unconfirmed: true,
 	})
 	expect(dispatched).toBe(1)
+})
+
+it("gives a relayed call a few seconds past the Connection's own deadline", async () => {
+	vi.useFakeTimers()
+	try {
+		let cancelled = 0
+		const vaults = vaultsOver(
+			() => ({
+				mcpList: async () => ({ ok: true }),
+				mcpCall: () => new Promise(() => undefined),
+				mcpCancel: async () => {
+					cancelled++
+				},
+				apiCall: async () => ({ ok: false, message: "Unexpected API call" }),
+			}),
+			"session",
+			async () => "held",
+		)
+		const tool = { name: "echo", description: "Echo text.", inputSchema: { type: "object" } }
+		let settled: unknown
+		void vaults
+			.call("vlt_1", "cred_1", "https://docs.example/mcp", tool, {}, undefined)
+			.then((outcome) => {
+				settled = outcome
+			})
+		await vi.advanceTimersByTimeAsync(MCP_CALL_TIMEOUT_MS)
+		expect(settled).toBeUndefined()
+		await vi.advanceTimersByTimeAsync(MCP_RELAY_TIMEOUT_MS - MCP_CALL_TIMEOUT_MS)
+		expect(settled).toEqual({
+			ok: false,
+			message: "The MCP server did not answer within 300 seconds.",
+			unconfirmed: true,
+		})
+		expect(cancelled).toBe(1)
+	} finally {
+		vi.useRealTimers()
+	}
 })

@@ -48,6 +48,7 @@ import {
 	MCP_CALL_TIMEOUT_MS,
 	MCP_CREDENTIAL_EMPTY,
 	MCP_CREDENTIAL_ENDED,
+	MCP_RELAY_TIMEOUT_MS,
 	McpCallOutcome,
 	McpListOutcome,
 	McpToolDescriptors,
@@ -251,7 +252,7 @@ export const vaultsOver = (
 			}
 		}
 		return mcpToolCall
-			? withMcpDeadline(request, callerSignal, MCP_CALL_TIMEOUT_MS, () =>
+			? withMcpDeadline(request, callerSignal, MCP_RELAY_TIMEOUT_MS, () =>
 					afterRelay(mcpTimedOut(MCP_CALL_TIMEOUT_MS)),
 				)
 			: request(callerSignal)
