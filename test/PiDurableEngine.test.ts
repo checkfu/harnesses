@@ -23,7 +23,6 @@ import {
 } from "../src/Pi/PiDurableEngine.ts"
 import type { PiDurableBackend } from "../src/Pi/PiDurableEngine.ts"
 import {
-	PROVIDER_FAILURE_MESSAGE,
 	createCheckfuRegistry,
 	isProviderRefusalStopReason,
 	isRefusalAssistantMessage,
@@ -633,7 +632,7 @@ describe("turn engine", () => {
 			ok: false,
 			error: {
 				error_type: "model_request_failed_error",
-				message: PROVIDER_FAILURE_MESSAGE,
+				message: "Anthropic request failed: Unhandled stop reason: content_filter",
 			},
 		})
 	})
@@ -1968,26 +1967,49 @@ describe("turn engine", () => {
 		}
 	})
 
-	it("logs Pi's reason for an unanswered turn without echoing raw provider error bodies", async () => {
-		const secretBody = "SECRET_ECHOED_PAYLOAD_98765"
-		const backend = await createInMemoryPiDurableBackend(
-			makeScriptedPiModels(async (model) => ({
-				...makeAssistantReply(model, null, "", 4, 0),
-				stopReason: "error",
-				errorMessage: `400 invalid_request: ${secretBody}`,
-			})),
+	const failingTurn = (backend: InMemoryPiDurableBackend, logger?: Logger.Logger<unknown, void>) =>
+		Effect.runPromise(
+			runPiDurableTurn(backend, {
+				operationId: "turn:1",
+				unpublishedOperationIds: [],
+				turn: 1,
+				provider: "openai",
+				modelId: "gpt-4o-mini",
+				system: null,
+				text: "trigger error",
+			}).pipe(
+				logger === undefined
+					? (effect) => effect
+					: Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+			),
 		)
+
+	const failingBackend = (errorMessage: string) => {
+		let calls = 0
+		return {
+			calls: () => calls,
+			backend: createInMemoryPiDurableBackend(
+				makeScriptedPiModels(async (model) => {
+					calls += 1
+					return { ...makeAssistantReply(model, null, "", 4, 0), stopReason: "error", errorMessage }
+				}),
+			),
+		}
+	}
+
+	it("reports a redacted provider failure for an unanswered turn without echoing secrets", async () => {
+		const failing = failingBackend(
+			`400 {"type":"error","error":{"type":"invalid_request_error","message":"Key sk-proj-SECRET98765abc was rejected for https://api.example.test/v1?token=SECRET_QUERY_98765"},"echo":"SECRET_ECHOED_PAYLOAD_98765"}`,
+		)
+		const backend = await failing.backend
 		const warnLogs: Array<{
 			readonly level: string
 			readonly message: unknown
-			readonly annotations: {
-				readonly operationId?: unknown
-				readonly provider?: unknown
-				readonly reason?: unknown
-			}
+			readonly annotations: Readonly<Record<string, unknown>>
 		}> = []
-		const captureLogger = Logger.layer(
-			[
+		try {
+			const result = await failingTurn(
+				backend,
 				Logger.make(({ logLevel, message, fiber }) => {
 					warnLogs.push({
 						level: logLevel,
@@ -1995,33 +2017,85 @@ describe("turn engine", () => {
 						annotations: fiber.getRef(References.CurrentLogAnnotations),
 					})
 				}),
-			],
-			{ mergeWithExisting: false },
-		)
-		try {
-			const result = await Effect.runPromise(
-				runPiDurableTurn(backend, {
-					operationId: "turn:1",
-					unpublishedOperationIds: [],
-					turn: 1,
-					provider: "openai",
-					modelId: "gpt-4o-mini",
-					system: null,
-					text: "trigger error",
-				}).pipe(Effect.provide(captureLogger)),
 			)
+			const expected =
+				"OpenAI returned 400: Key [redacted] was rejected for https://api.example.test/v1"
 			expect(result).toMatchObject({
 				ok: false,
-				error: { error_type: "model_request_failed_error", message: PROVIDER_FAILURE_MESSAGE },
+				error: { error_type: "model_request_failed_error", message: expected, terminal: false },
 			})
-			expect(warnLogs.length).toBeGreaterThanOrEqual(1)
-			const serialized = JSON.stringify(warnLogs)
-			expect(serialized).not.toContain(secretBody)
+			expect(failing.calls()).toBe(1)
+			const serialized = JSON.stringify([result, warnLogs])
+			for (const secret of ["SECRET98765abc", "SECRET_QUERY_98765", "SECRET_ECHOED_PAYLOAD_98765"]) {
+				expect(serialized).not.toContain(secret)
+			}
 			expect(warnLogs).toContainEqual({
 				level: "Warn",
 				message: ["pi turn unanswered"],
-				annotations: { operationId: "turn:1", provider: "openai", reason: "model_error" },
+				annotations: {
+					operationId: "turn:1",
+					provider: "openai",
+					reason: "model_error",
+					status: 400,
+					error_type: "model_request_failed_error",
+					message: expected,
+				},
 			})
+		} finally {
+			await backend.close()
+		}
+	})
+
+	it("fails a credit shortfall as a billing error without retrying it", async () => {
+		const failing = failingBackend(
+			'402: {"message":"This request requires more credits, or fewer max_tokens. You requested up to 128000 tokens, but can only afford 5000.","code":402}',
+		)
+		const backend = await failing.backend
+		try {
+			expect(await failingTurn(backend)).toMatchObject({
+				ok: false,
+				error: {
+					error_type: "billing_error",
+					message:
+						"OpenAI returned 402: This request requires more credits, or fewer max_tokens. You requested up to 128000 tokens, but can only afford 5000.",
+					terminal: false,
+				},
+			})
+			expect(failing.calls()).toBe(1)
+		} finally {
+			await backend.close()
+		}
+	})
+
+	it("retries a rate limit and reports it as one", async () => {
+		const failing = failingBackend('429 {"error":{"message":"Rate limit reached"}}')
+		const backend = await failing.backend
+		try {
+			expect(await failingTurn(backend)).toMatchObject({
+				ok: false,
+				error: {
+					error_type: "model_rate_limited_error",
+					message: "OpenAI returned 429: Rate limit reached",
+				},
+			})
+			expect(failing.calls()).toBe(PI_HARNESS_SETTINGS.retry.maxRetries + 1)
+		} finally {
+			await backend.close()
+		}
+	})
+
+	it("retries an unavailable provider before failing the turn", async () => {
+		const failing = failingBackend("503 Service Unavailable")
+		const backend = await failing.backend
+		try {
+			expect(await failingTurn(backend)).toMatchObject({
+				ok: false,
+				error: {
+					error_type: "model_request_failed_error",
+					message: "OpenAI returned 503: Service Unavailable",
+				},
+			})
+			expect(failing.calls()).toBe(PI_HARNESS_SETTINGS.retry.maxRetries + 1)
 		} finally {
 			await backend.close()
 		}

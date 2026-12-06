@@ -8,7 +8,7 @@ import {
 import type { Id, Storage } from "@earendil-works/pi-durable"
 import * as Effect from "effect/Effect"
 import * as Semaphore from "effect/Semaphore"
-import { PI_HARNESS_SETTINGS } from "../Pi/PiContextBudget.ts"
+import { PI_HARNESS_SETTINGS, capOutputTokens } from "../Pi/PiContextBudget.ts"
 import { abortOperation } from "../Pi/PiDurableEngine.ts"
 import type { PiDurableBackend } from "../Pi/PiDurableEngine.ts"
 import { createCheckfuRegistry } from "../Pi/PiRefusals.ts"
@@ -196,7 +196,7 @@ export const createInMemoryPiDurableBackend = async (
 	const pi = await PiHarnessRuntime.open(
 		storage,
 		{
-			models,
+			models: capOutputTokens(models),
 			registry,
 			settings: {
 				...PI_HARNESS_SETTINGS,

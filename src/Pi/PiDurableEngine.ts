@@ -2,6 +2,7 @@ import { boundToolEvents } from "../Protocol/ToolEventBounds.ts"
 import type { McpToolOf, TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { ModelUsage, ToolEvent } from "../Protocol/SessionFields.ts"
 import type { CredentialReference } from "../Providers/Credentials.ts"
+import { providerFailureStatus } from "../Providers/ProviderFailures.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { clampThinkingLevel } from "@earendil-works/pi-ai"
 import type { Api, AssistantMessage, Message, Model, ModelThinkingLevel } from "@earendil-works/pi-ai"
@@ -174,6 +175,29 @@ async function* turnEntries(
 		}
 		cursor = page.next
 	} while (cursor !== undefined)
+}
+
+const readFailedAssistantMessage = async (
+	pi: Harness,
+	operationId: string,
+): Promise<AssistantMessage | undefined> => {
+	const record = await submissionOf(pi, operationId)
+	if (record?.type !== "input" || record.entry === undefined) {
+		return undefined
+	}
+	const conversation = await pi.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)
+	if (conversation === undefined) {
+		return undefined
+	}
+	let failed: AssistantMessage | undefined
+	for await (const entry of turnEntries(conversation, record.entry)) {
+		for (const message of entry.model ?? []) {
+			if (message.role === "assistant" && message.stopReason === "error") {
+				failed = message
+			}
+		}
+	}
+	return failed
 }
 
 interface TurnEntries {
@@ -935,18 +959,31 @@ const settledOutcome = (
 				const usage = yield* Effect.promise(() => settleTurnUsage(pi, operationId))
 				return { ok: false, error: { _tag: "TurnInterrupted", model_usage: usage } }
 			}
+			const failed =
+				settled.reason === "model_error"
+					? yield* Effect.promise(() => readFailedAssistantMessage(pi, operationId))
+					: undefined
 			yield* Effect.promise(() => omitTurnEntries(pi, operationId, restoredLimit))
 			const usage = yield* Effect.promise(() => settleTurnUsage(pi, operationId))
+			const error = mapUnansweredToError(settled.reason, failed)
+			const status = failed === undefined ? undefined : providerFailureStatus(failed)
 			yield* Effect.logWarning("pi turn unanswered").pipe(
 				Effect.annotateLogs({
 					operationId,
 					provider: providerForLog,
 					reason: settled.reason ?? "unknown",
+					...(failed === undefined
+						? {}
+						: {
+								...(status === undefined ? {} : { status }),
+								error_type: error.error_type,
+								message: error.message,
+							}),
 				}),
 			)
 			return {
 				ok: false,
-				error: { ...mapUnansweredToError(settled.reason), model_usage: usage },
+				error: { ...error, model_usage: usage },
 			}
 		}
 
