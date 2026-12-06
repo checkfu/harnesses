@@ -33,7 +33,7 @@ export const connectorSearchExtensionName = "tool-search"
 export const connectorSearchTool: WorkspaceTool = {
 	name: "tool_search",
 	description:
-		"Find an enabled MCP tool or OpenAPI operation by name or purpose. Read connector catalog status, where an unavailable connection says why, and pass nextOffset as offset for more matches.",
+		"Find an enabled MCP tool or OpenAPI operation by name or purpose. Results are ranked best first, and a server name lists that server's tools. Read connector catalog status, where an unavailable connection says why, and pass nextOffset as offset for more matches.",
 	parameters: toolParameters(Search),
 }
 
@@ -69,6 +69,8 @@ export interface ConnectorDiscovery {
 }
 
 const MAX_CONNECTION_REASON_LENGTH = 300
+const NO_MATCHES =
+	"No matching tools found. Search with one or two keywords from the tool's purpose, or a server name to list its tools."
 
 export interface ConnectorCatalog {
 	readonly tools: ReadonlyArray<ToolCatalogEntry>
@@ -105,7 +107,7 @@ export const searchConnectors = (
 	catalog: ConnectorCatalog,
 	{ query, limit = 8, offset = 0 }: typeof Search.Type,
 ) => {
-	const page = searchToolCatalog(catalog.tools, query, { offset, limit })
+	const page = searchToolCatalog(catalog.tools, query, { offset, limit, match: "ranked" })
 	const connections = catalog.connections
 		.slice(0, MAX_MCP_SERVERS + MAX_OPENAPI_TOOLSETS)
 		.map(({ name, status, reason }) => ({
@@ -119,7 +121,7 @@ export const searchConnectors = (
 	const result = {
 		items,
 		connections,
-		...(page.total === 0 ? { message: "No matching tools found." } : {}),
+		...(page.total === 0 ? { message: NO_MATCHES } : {}),
 		nextOffset: Number.MAX_SAFE_INTEGER as number | null,
 	}
 	let bytes = encoder.encode(JSON.stringify(result)).byteLength

@@ -315,7 +315,8 @@ it("offers tool search when the admitted connector yields no tools", async () =>
 			JSON.stringify({
 				items: [],
 				connections: [{ name: "reading", status: "unavailable", reason }],
-				message: "No matching tools found.",
+				message:
+					"No matching tools found. Search with one or two keywords from the tool's purpose, or a server name to list its tools.",
 				nextOffset: null,
 			}),
 		),
