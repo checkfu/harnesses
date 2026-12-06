@@ -121,13 +121,13 @@ export const gateDecision = (
 				readonly authorization?: ToolAuthorization | null
 		  }
 		| undefined,
-	unattended = false,
+	attendance?: Unattended,
 ): GateDecision => {
 	const mcp = toolOf(call.name)
 	if (mcp === undefined || mcp.permission !== "ask") {
 		return { kind: "run" }
 	}
-	if (unattended) {
+	if (attendance?.approvals === "refuse") {
 		return {
 			kind: "refuse",
 			message: `${mcp.tool} needs a person's approval. This session was started by an automation. Continue without the tool and explain what you could not do.`,
@@ -188,7 +188,7 @@ export const actionsExtension = (
 						(call.parent === undefined || calls.admit(call.parent.taskId)) &&
 						calls.admit(api.taskId)
 					const attendance = unattended()
-					const decision = gateDecision(call, toolOf, attendance !== undefined)
+					const decision = gateDecision(call, toolOf, attendance)
 					if (decision.kind === "run") {
 						if (!waitsForAResult(call.name)) {
 							return undefined

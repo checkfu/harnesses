@@ -826,3 +826,46 @@ it("does not reuse a completed workspace task after a counter rewind", async () 
 	expect(execute).toHaveBeenCalledOnce()
 	expect(corrupted.get("harness-action:tu_1_1")).toEqual(before.get("harness-action:tu_1_1"))
 })
+
+it.each([
+	{ kind: "MCP", tool: { name: "lookup", server: "orders", awaits: "confirmation" as const } },
+	{
+		kind: "built-in",
+		tool: { name: "write", server: "", workspace: true as const, awaits: null },
+	},
+])("parks or refuses an approval for a $kind tool in an unattended Session", async ({ tool }) => {
+	const turn = {
+		...request,
+		builtins: { default: { enabled: true, policy: "always_ask" as const } },
+	}
+	const execute = vi.fn(async () => result)
+	const target = { ...tool, execute }
+	const toolCall = { ...call, name: tool.name }
+	await expect(
+		fixture()
+			.open()
+			.invoke(
+				{ ...turn, unattended: { custom_tools: "refuse", approvals: "wait" } },
+				toolCall,
+				target,
+				signal(),
+			),
+	).resolves.toMatchObject({ kind: "paused", action: { awaits: "confirmation", name: tool.name } })
+	await expect(
+		fixture()
+			.open()
+			.invoke(
+				{ ...turn, unattended: { custom_tools: "wait", approvals: "refuse" } },
+				toolCall,
+				target,
+				signal(),
+			),
+	).resolves.toMatchObject({
+		kind: "result",
+		result: {
+			isError: true,
+			content: [{ text: "This tool needs a person's approval and the Session is unattended." }],
+		},
+	})
+	expect(execute).not.toHaveBeenCalled()
+})
