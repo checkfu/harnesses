@@ -26,7 +26,6 @@ export {
 	assertValidCustomProviderCredentials,
 	isCustomProviderSecretEnv,
 	isValidHeaderValue,
-	packAlchemyConfigEnvValue,
 	parseCustomProviderCatalog,
 	parseCustomProvidersManifest,
 	serializeCustomProviderCatalog,
