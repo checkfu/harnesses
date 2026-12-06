@@ -9,6 +9,7 @@ import { openCustomHarness } from "../src/Harness/CustomHarness.ts"
 import type { ConnectorDiscovery } from "../src/Harness/ConnectorSearch.ts"
 import type { HarnessToolDeclaration, HarnessToolOutcome } from "../src/Harness/HarnessTools.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
+import { MCP_CONNECTION_FAILED } from "../src/Harness/TurnContract.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../src/Protocol/SessionFields.ts"
 import { SCRIPT_LIMITS } from "../src/Workspace/CodeModeLimits.ts"
@@ -281,7 +282,10 @@ it("honors built-in script permissions while preserving the connector catalog", 
 })
 
 it("offers tool search when the admitted connector yields no tools", async () => {
-	const connections = [{ name: "reading", status: "unavailable" }] as const
+	const reason = "its tools could not be listed (The MCP server refused the request (403).)"
+	const connections = [
+		{ name: "reading", status: "unavailable", reason, error_type: MCP_CONNECTION_FAILED },
+	] as const
 	const { host, call } = makeFixture(output("unused"), { connectors: [], connections })
 	const admitted: HarnessTurnRequest = {
 		...request,
@@ -310,7 +314,7 @@ it("offers tool search when the admitted connector yields no tools", async () =>
 		output(
 			JSON.stringify({
 				items: [],
-				connections,
+				connections: [{ name: "reading", status: "unavailable", reason }],
 				message: "No matching tools found.",
 				nextOffset: null,
 			}),
@@ -323,7 +327,7 @@ it("ranks exact callable names and pages whole summaries without invoking tools"
 	const connections = [
 		{ name: "reading", status: "listed" },
 		{ name: "empty", status: "empty" },
-		{ name: "offline", status: "unavailable" },
+		{ name: "offline", status: "unavailable", reason: "its tool list could not be read" },
 	] as const
 	const exact = "mcp__reading__entry3"
 	const connectors = Array.from({ length: 32 }, (_, index) => ({
@@ -350,7 +354,13 @@ it("ranks exact callable names and pages whole summaries without invoking tools"
 			Schema.fromJsonString(
 				Schema.Struct({
 					items: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
-					connections: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String })),
+					connections: Schema.Array(
+						Schema.Struct({
+							name: Schema.String,
+							status: Schema.String,
+							reason: Schema.optionalKey(Schema.String),
+						}),
+					),
 					nextOffset: Schema.NullOr(Schema.Int),
 				}),
 			),

@@ -4,6 +4,7 @@ import { openStepMcp } from "../container/src/StepMcp.ts"
 import { makeMcpCaller } from "../src/Pi/PiMcpCaller.ts"
 import { connectMcp, describeMcpFailure } from "../src/Pi/PiMcpClient.ts"
 import { MAX_MCP_RESPONSE_BYTES, McpCall, mcpCallScope, NO_CREDENTIAL } from "../src/Pi/PiMcpTypes.ts"
+import type { McpExit } from "../src/Pi/PiMcpTypes.ts"
 
 const token = "mcp-test-token"
 const tool = {
@@ -96,6 +97,7 @@ it("marks a deadline as unconfirmed only once the tool request reached fetch", a
 		const refused = await caller.call("notes", peer, scope(), tool, {})
 		expect(refused).toEqual({
 			ok: false,
+			kind: "connection",
 			message: "The MCP server did not answer within 0.7 seconds.",
 		})
 		expect(notes).toEqual([])
@@ -105,6 +107,7 @@ it("marks a deadline as unconfirmed only once the tool request reached fetch", a
 		const attempted = await caller.call("notes", peer, scope(), tool, {})
 		expect(attempted).toEqual({
 			ok: false,
+			kind: "connection",
 			message: "The MCP server did not answer within 0.7 seconds.",
 			unconfirmed: true,
 		})
@@ -165,8 +168,90 @@ it.effect("passes a rate limit through instead of trying the legacy protocol", (
 		expect(sent.length).toBeGreaterThan(0)
 		expect(sent.some((body) => body.includes('"initialize"'))).toBe(false)
 		expect(error.reason).toMatchObject({ _tag: "HttpError", status: 429 })
-		expect(describeMcpFailure(error)).toBe(
+		expect(describeMcpFailure(error, false)).toBe(
 			"The MCP server is limiting requests (429). Try again after 30.",
 		)
 	}),
 )
+
+const speaking = (version: string) => {
+	const offered: Array<string> = []
+	const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method !== "POST") {
+			return new Response(null, { status: 405 })
+		}
+		const message = JSON.parse(String(init.body))
+		if (message.id === undefined) {
+			return new Response(null, { status: 202 })
+		}
+		const reply = (body: object) => Response.json({ jsonrpc: "2.0", id: message.id, ...body })
+		switch (message.method) {
+			case "initialize":
+				offered.push(message.params.protocolVersion)
+				return reply({
+					result: {
+						protocolVersion: version,
+						capabilities: { tools: {} },
+						serverInfo: { name: "fixture", version: "1" },
+					},
+				})
+			case "tools/list":
+				return reply({ result: { tools: [tool] } })
+			default:
+				return reply({ error: { code: -32601, message: "Method not found" } })
+		}
+	}) as typeof fetch
+	return { offered, fetchFn }
+}
+
+const listWith = (fetchFn: typeof fetch, exit: McpExit = () => NO_CREDENTIAL) =>
+	makeMcpCaller({ capacity: 1, fetch: fetchFn }).list(
+		"docs",
+		{ url: "https://docs.mcp.example/mcp", exit },
+		scope(),
+	)
+
+it.each(["2025-06-18", "2025-03-26"])("connects to a server that speaks %s", async (version) => {
+	const { offered, fetchFn } = speaking(version)
+	await expect(listWith(fetchFn)).resolves.toEqual({ ok: true, tools: [tool] })
+	expect(offered.at(-1)).toBe(version)
+})
+
+it("names the protocol versions it speaks when a server shares none", async () => {
+	const { offered, fetchFn } = speaking("2024-11-05")
+	const listed = await listWith(fetchFn)
+	expect(offered).toEqual(["2025-11-25", "2025-06-18", "2025-03-26"])
+	expect(listed).toMatchObject({ ok: false, kind: "connection" })
+	const message = listed.ok ? "" : listed.message
+	for (const version of ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]) {
+		expect(message).toContain(version)
+	}
+	expect(message).toContain("It said:")
+})
+
+it("classifies a 401 as an authentication failure", async () => {
+	const listed = await listWith((async () => new Response(null, { status: 401 })) as typeof fetch)
+	expect(listed).toMatchObject({ ok: false, kind: "authentication" })
+})
+
+it("describes a 403 without a credential as a plain refusal", async () => {
+	const listed = await listWith((async () => new Response(null, { status: 403 })) as typeof fetch)
+	expect(listed).toEqual({
+		ok: false,
+		kind: "connection",
+		tooLarge: false,
+		message: "The MCP server refused the request (403).",
+	})
+})
+
+it("keeps the kind of a refusal from the connection's exit", async () => {
+	const listed = await listWith(
+		(async () => new Response(null, { status: 500 })) as typeof fetch,
+		() => ({ refused: "The credential has ended.", kind: "authentication" }),
+	)
+	expect(listed).toMatchObject({
+		ok: false,
+		kind: "authentication",
+		message: "The credential has ended.",
+	})
+})

@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite"
 import { getCurrentTools } from "@earendil-works/pi-ai"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import { HarnessTurnOutcome, MCP_AUTHENTICATION_FAILED } from "../src/Harness/TurnContract.ts"
 import { describe, expect, it, vi } from "vitest"
 import { actionsExtension, customToolsExtension } from "../src/Pi/PiActions.ts"
 import {
@@ -674,6 +675,33 @@ describe("an operation that waits on a custom tool", () => {
 					answerPiDurableCall(backend, id, { type: "result", text: "again", is_error: false }),
 				),
 			).toBe("gone")
+		} finally {
+			await backend.close()
+		}
+	})
+
+	it("reports an MCP server error once across the segments of a paused turn", async () => {
+		const mcpError = {
+			mcp_server_name: "docs",
+			type: MCP_AUTHENTICATION_FAILED,
+			message: "The MCP server did not accept the credential (401).",
+			attempt: 42,
+		} as const
+		const backend = await open(undefined, { mcpErrors: () => [mcpError] })
+		try {
+			const paused = await Effect.runPromise(runPiDurableTurn(backend, request))
+			expect(paused).toMatchObject({ ok: "paused", mcp_errors: [mcpError] })
+			expect(Schema.decodeUnknownSync(HarnessTurnOutcome)(paused)).toEqual(paused)
+			const id = paused.ok === "paused" ? paused.calls[0]!.tool_use_id : ""
+			await Effect.runPromise(pausePiDurableTurn(backend, "turn:1", id, 1))
+			expect(
+				await Effect.runPromise(
+					answerPiDurableCall(backend, id, { type: "result", text: "shipped", is_error: false }),
+				),
+			).toBe("delivered")
+			const settled = await Effect.runPromise(recoverPiDurableTurn(backend, "turn:1", 2))
+			expect(settled).toMatchObject({ ok: true, reply: { text: "saw shipped" } })
+			expect(settled).not.toHaveProperty("mcp_errors")
 		} finally {
 			await backend.close()
 		}

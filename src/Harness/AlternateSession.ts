@@ -43,6 +43,7 @@ const emptyConnectors: ManagedConnectorSession = {
 	publish: () => true,
 	discover: async () => {},
 	managedTools: () => [],
+	mcpErrors: () => [],
 }
 
 export interface HarnessProviderEndpoint {
@@ -107,6 +108,7 @@ export const makeAlternateSession = (
 			turnCallLog(sql),
 			hasNativeVision,
 		)
+		let managedHost: ReturnType<typeof makeManagedToolHost> | undefined
 		const alternate = makeAlternateTurns(
 			storage,
 			fence,
@@ -124,6 +126,7 @@ export const makeAlternateSession = (
 						workspace.saveToolResultFiles(request.turn, files, taskId, signal),
 					createMcp: (turn, tools) => options.createMcp?.(session, turn, tools) ?? emptyConnectors,
 				})
+				managedHost = managedTools
 				const { withHarnessCodeMode } = await import("./HarnessCodeMode.ts")
 				const tools = withRepliesOnly(
 					options.codeModeLoader === undefined
@@ -359,6 +362,7 @@ export const makeAlternateSession = (
 					raw.abort("The native harness did not stop after the Session cancelled its turn.")
 				},
 				keepAlive: (work) => raw.waitUntil(work),
+				mcpErrors: (turn) => managedHost?.mcpErrors(turn) ?? [],
 			},
 			previews,
 		)

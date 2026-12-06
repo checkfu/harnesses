@@ -70,6 +70,7 @@ const PausedUsageState = Schema.Struct({
 	usage: ModelUsage,
 	watermark: UsageCounters,
 	reportedTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	reportedMcpErrors: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 })
 type PausedUsageState = typeof PausedUsageState.Type
 

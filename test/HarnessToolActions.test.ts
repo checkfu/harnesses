@@ -246,6 +246,7 @@ ${caption.text}`,
 				createMcp: () => ({
 					publish: () => true,
 					discover: async () => {},
+					mcpErrors: () => [],
 					undiscovered: () => false,
 					toolOf: () => undefined,
 					extensions: () => [],

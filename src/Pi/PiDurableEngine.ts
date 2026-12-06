@@ -52,14 +52,15 @@ import { rejectionIn } from "./PiRejection.ts"
 import {
 	beginTurnUsage,
 	enterTurnUsageSegment,
-	lastReportedTools,
+	lastReported,
 	pauseTurnUsage,
 	settleTurnUsage,
 } from "./PiTurnUsage.ts"
 import { failedHarnessTurn, unavailableModelCredential } from "../Harness/HarnessTurn.ts"
-import { HarnessAnswerRefused } from "../Harness/TurnContract.ts"
+import { HarnessAnswerRefused, mcpServerErrorKey } from "../Harness/TurnContract.ts"
 import type {
 	AgentEffort,
+	McpServerError,
 	HarnessTurnOutcome,
 	HarnessTurnRequest,
 } from "../Harness/TurnContract.ts"
@@ -101,6 +102,7 @@ export interface PiDurableBackend {
 		work: (cancelled: AbortSignal) => Promise<A>,
 	) => Promise<A>
 	readonly mcpToolOf?: McpToolOf
+	readonly mcpErrors?: (turn: number) => ReadonlyArray<McpServerError>
 }
 
 const submissionOf = (pi: Harness, operationId: string) =>
@@ -589,8 +591,12 @@ export const pausePiDurableTurn = (
 					backend.mcpToolOf,
 					backend.turnCalls?.(turn),
 				)
+				const mcpErrors = backend.mcpErrors?.(turn) ?? []
 				if (await matchesPause()) {
-					return [...new Set(events.map((event) => event.tool_use_id))]
+					return {
+						tools: [...new Set(events.map((event) => event.tool_use_id))],
+						mcpErrors: mcpErrors.map(mcpServerErrorKey),
+					}
 				}
 			})
 		}),
@@ -882,8 +888,10 @@ const observeAdmittedPiTurn = Effect.fn("PiDurableEngine.observeAdmittedTurn")(f
 	return yield* Effect.uninterruptible(
 		Effect.gen(function* () {
 			const pi = yield* Effect.promise(() => backend.pi())
-			const tool_events = yield* Effect.promise(async () => {
-				const reported = new Set(await lastReportedTools(pi, operationId, segment))
+			const { tool_events, mcp_errors } = yield* Effect.promise(async () => {
+				const reported = await lastReported(pi, operationId, segment)
+				const reportedTools = new Set(reported.tools)
+				const reportedErrors = new Set(reported.mcpErrors)
 				const events = await readTurnToolEvents(
 					pi,
 					operationId,
@@ -891,17 +899,22 @@ const observeAdmittedPiTurn = Effect.fn("PiDurableEngine.observeAdmittedTurn")(f
 					backend.mcpToolOf,
 					backend.turnCalls?.(turn),
 				)
-				return events.filter((event) => !reported.has(event.tool_use_id))
-			})
-			if (settled.status === "paused") {
 				return {
-					ok: "paused" as const,
-					calls: settled.calls,
-					...(tool_events.length === 0 ? {} : { tool_events }),
+					tool_events: events.filter((event) => !reportedTools.has(event.tool_use_id)),
+					mcp_errors: (backend.mcpErrors?.(turn) ?? []).filter(
+						(error) => !reportedErrors.has(mcpServerErrorKey(error)),
+					),
 				}
+			})
+			const reports = {
+				...(tool_events.length === 0 ? {} : { tool_events }),
+				...(mcp_errors.length === 0 ? {} : { mcp_errors }),
+			}
+			if (settled.status === "paused") {
+				return { ok: "paused" as const, calls: settled.calls, ...reports }
 			}
 			const outcome = yield* settledOutcome(pi, operationId, settled, providerForLog)
-			return tool_events.length === 0 ? outcome : { ...outcome, tool_events }
+			return { ...outcome, ...reports }
 		}),
 	)
 })

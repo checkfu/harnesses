@@ -264,7 +264,6 @@ export const actionsExtension = (
 										{
 											type: "text" as const,
 											text: mcpFailureText({
-												ok: false,
 												unconfirmed: true,
 												message: "Execution was interrupted before a tool result was recorded.",
 											}),

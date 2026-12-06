@@ -1,5 +1,5 @@
 import * as McpClient from "effect/ai/McpClient"
-import type { McpClientError } from "effect/ai/McpClientError"
+import { McpClientError, UnsupportedError } from "effect/ai/McpClientError"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as Effect from "effect/Effect"
@@ -16,6 +16,7 @@ import type {
 	McpCallScope,
 	McpContent,
 	McpExit,
+	McpFailureKind,
 	McpToolDescriptor,
 } from "./PiMcpTypes.ts"
 
@@ -63,13 +64,24 @@ const metered = (response: Response, budget: McpCallScope["budget"]): Response =
 	})
 }
 
+class Refused {
+	readonly kind: McpFailureKind
+	constructor(kind: McpFailureKind) {
+		this.kind = kind
+	}
+}
+
 const leaving = (target: string, exit: McpExit, fetchFn: typeof fetch): HttpClient.HttpClient =>
 	HttpClient.make((request, url, interrupted) =>
 		Effect.gen(function* () {
 			const scope = yield* McpCall
-			const refuse = (description: string) =>
+			const refuse = (description: string, kind: McpFailureKind = "connection") =>
 				new HttpClientError.HttpClientError({
-					reason: new HttpClientError.TransportError({ request, description }),
+					reason: new HttpClientError.TransportError({
+						request,
+						description,
+						cause: new Refused(kind),
+					}),
 				})
 			if (url.href !== target) {
 				return yield* refuse("This connection is for a different MCP server.")
@@ -90,7 +102,7 @@ const leaving = (target: string, exit: McpExit, fetchFn: typeof fetch): HttpClie
 					catch: () => refuse("The connection could not be authorized."),
 				})
 				if ("refused" in pass) {
-					return yield* refuse(pass.refused)
+					return yield* refuse(pass.refused, pass.kind)
 				}
 				const headers = new Headers(
 					Object.entries(request.headers).filter(([name]) => passesOut(name)),
@@ -151,13 +163,38 @@ const speaksAnotherProtocol = (error: McpClientError): boolean => {
 	)
 }
 
+export const MCP_PROTOCOLS = [
+	McpProtocol.v2026_07_28,
+	McpProtocol.v2025_11_25,
+	McpProtocol.v2025_06_18,
+	McpProtocol.v2025_03_26,
+] as const
+
+const rejectsVersion = (error: McpClientError): boolean => {
+	const { reason } = error
+	return (
+		reason._tag === "UnsupportedError" ||
+		((reason._tag === "ProtocolError" || reason._tag === "HttpError") &&
+			reason.code === McpSchema.UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE)
+	)
+}
+
+const noSharedVersion = (error: McpClientError): McpClientError =>
+	rejectsVersion(error)
+		? new McpClientError({
+				reason: new UnsupportedError({
+					description: `The MCP server speaks none of the protocol versions Checkfu supports (${MCP_PROTOCOLS.map(({ protocolVersion }) => protocolVersion).join(", ")}). It said: "${error.reason.message}"`,
+				}),
+			})
+		: error
+
 export const connectMcp = (
 	url: string,
 	exit: McpExit,
 	fetchFn: typeof fetch = fetch,
 ): Effect.Effect<McpClient.McpClient, McpClientError, Scope.Scope> => {
 	const target = new URL(url).href
-	const speaking = (protocol: (typeof McpProtocol)["v2026_07_28" | "v2025_11_25"]) =>
+	const speaking = (protocol: (typeof MCP_PROTOCOLS)[number]) =>
 		McpClient.make({ name: "checkfu", version: "1" }).pipe(
 			Effect.provideServiceEffect(
 				McpClient.Transport,
@@ -165,9 +202,14 @@ export const connectMcp = (
 			),
 			Effect.provideService(HttpClient.HttpClient, leaving(target, exit, fetchFn)),
 		)
-	return speaking(McpProtocol.v2026_07_28).pipe(
-		Effect.catchIf(speaksAnotherProtocol, () => speaking(McpProtocol.v2025_11_25)),
-	)
+	const [first, ...rest] = MCP_PROTOCOLS
+	return rest
+		.reduce(
+			(attempt, protocol) =>
+				attempt.pipe(Effect.catchIf(speaksAnotherProtocol, () => speaking(protocol))),
+			speaking(first),
+		)
+		.pipe(Effect.mapError(noSharedVersion))
 }
 
 const decodeTools = Schema.decodeUnknownOption(McpToolDescriptors)
@@ -232,6 +274,7 @@ export const callMcpTool = (
 		onNone: () =>
 			Effect.succeed({
 				ok: false as const,
+				kind: "connection" as const,
 				message: "The MCP tool's stored description is unreadable.",
 			}),
 		onSome: (tool) =>
@@ -261,22 +304,41 @@ export const callMcpTool = (
 			}),
 	})
 
-export const describeMcpFailure = (error: McpClientError): string => {
+const refusalOf = (error: McpClientError): HttpClientError.HttpClientError | undefined => {
+	const cause = error.reason._tag === "TransportError" ? error.reason.cause : undefined
+	return HttpClientError.isHttpClientError(cause) ? cause : undefined
+}
+
+export const mcpFailureKind = (error: McpClientError): McpFailureKind => {
+	const { reason } = error
+	if (reason._tag === "HttpError") {
+		return reason.status === 401 ? "authentication" : "connection"
+	}
+	const refused = refusalOf(error)?.reason.cause
+	return refused instanceof Refused ? refused.kind : "connection"
+}
+
+export const describeMcpFailure = (error: McpClientError, credentialed: boolean): string => {
 	const { reason } = error
 	if (reason._tag === "HttpError" && reason.status === 401) {
 		return "The MCP server did not accept the credential (401). Check the connection before trying again."
 	}
 	if (reason._tag === "HttpError" && reason.status === 403) {
-		return "The MCP server refused the request (403). Check the connected account's permissions before trying again."
+		return credentialed
+			? "The MCP server refused the request (403). Check the connected account's permissions before trying again."
+			: "The MCP server refused the request (403)."
 	}
 	if (reason._tag === "HttpError" && reason.status === 429) {
 		return reason.retryAfter === undefined
 			? "The MCP server is limiting requests (429). Try again later."
 			: `The MCP server is limiting requests (429). Try again after ${reason.retryAfter}.`
 	}
-	const cause = reason._tag === "TransportError" ? reason.cause : undefined
-	return HttpClientError.isHttpClientError(cause) && cause.reason.description !== undefined
-		? cause.reason.description
+	if (reason._tag === "UnsupportedError") {
+		return reason.description
+	}
+	const refused = refusalOf(error)
+	return refused?.reason.description !== undefined
+		? refused.reason.description
 		: `The MCP server request failed: ${reason.message}`
 }
 

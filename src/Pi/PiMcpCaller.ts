@@ -20,6 +20,7 @@ import {
 	describeMcpFailure,
 	listMcpTools,
 	mcpClientEnded,
+	mcpFailureKind,
 } from "./PiMcpClient.ts"
 import {
 	MCP_CALL_TIMEOUT_MS,
@@ -44,21 +45,28 @@ export interface McpPeer {
 
 const INTERRUPTED: McpFailure = {
 	ok: false,
+	kind: "connection",
 	message: "The turn was interrupted before this call finished.",
 	interrupted: true,
 }
 
 const BUSY: McpFailure = {
 	ok: false,
+	kind: "connection",
 	message: "Too many MCP connections are open. Try again shortly.",
 	busy: true,
 }
 
 const requestRejectionCodes = new Set([-32700, -32600, -32601, -32602])
 
-const failedRequest = (error: McpClientError, attempted: boolean): McpFailure => {
+const failedRequest = (error: McpClientError, scope: McpCallScope): McpFailure => {
 	const reason = error.reason
-	const result = { ok: false as const, tooLarge: reason._tag === "LimitError" }
+	const attempted = scope.dispatch.attempted
+	const result = {
+		ok: false as const,
+		kind: mcpFailureKind(error),
+		tooLarge: reason._tag === "LimitError",
+	}
 	// Parsing, request, method, and parameter errors reject the call before execution.
 	if (
 		!attempted ||
@@ -68,7 +76,7 @@ const failedRequest = (error: McpClientError, attempted: boolean): McpFailure =>
 			requestRejectionCodes.has(reason.code)) ||
 		(reason._tag === "HttpError" && (reason.status === 401 || reason.status === 403))
 	) {
-		return { ...result, message: describeMcpFailure(error) }
+		return { ...result, message: describeMcpFailure(error, scope.sent.size > 0) }
 	}
 	return unconfirmedMcp({
 		...result,
@@ -228,7 +236,7 @@ export const makeMcpCaller = (options: {
 						Effect.succeed<A | McpFailure>(
 							Cause.isExceededCapacityError(error)
 								? BUSY
-								: failedRequest(error, scope.dispatch.attempted),
+								: failedRequest(error, scope),
 						),
 					),
 				)
@@ -238,6 +246,7 @@ export const makeMcpCaller = (options: {
 		if (scope.budget.exceeded) {
 			return afterDispatch({
 				ok: false,
+				kind: "connection",
 				message: `The MCP server sent more than the ${scope.budget.limit} bytes this call may read.`,
 				tooLarge: true,
 			})
@@ -250,6 +259,7 @@ export const makeMcpCaller = (options: {
 		}
 		return afterDispatch({
 			ok: false,
+			kind: "connection",
 			message: "The MCP server request could not be completed.",
 		})
 	}

@@ -8,9 +8,10 @@ import {
 	HarnessPausedTurn,
 	HarnessSettledTurn,
 	HarnessTurnRequest,
+	mcpServerErrorKey,
 	turnOperationId,
 } from "./TurnContract.ts"
-import type { HarnessActionAnswer, HarnessTurnOutcome } from "./TurnContract.ts"
+import type { HarnessActionAnswer, HarnessTurnOutcome, McpServerError } from "./TurnContract.ts"
 import type { makeTurnPreviews } from "./TurnPreviews.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
 import type { SqliteTurnFence } from "../Pi/TurnFence.ts"
@@ -26,6 +27,7 @@ const requestKey = (id: string) => `harness-operation:${id}`
 const outcomeKey = (id: string) => `harness-outcome:${id}`
 const pauseKey = (id: string) => `harness-paused:${id}`
 const eventKey = (id: string) => `harness-reported-tools:${id}`
+const mcpErrorKey = (id: string) => `harness-reported-mcp-errors:${id}`
 const legacyUsageKey = (id: string, pause: string) => `harness-pause-usage:${id}:${pause}`
 const usageKey = (id: string, segment: number) => `harness-span-usage:${id}:${segment}`
 const IMAGES_UNSUPPORTED = {
@@ -46,6 +48,8 @@ const readOutcome = readHarnessRecord(HarnessSettledTurn)
 const readUsage = readHarnessRecord(ModelUsage)
 export const ReportedTools = Schema.Array(Schema.String)
 const readReported = readHarnessRecord(ReportedTools)
+export const ReportedMcpErrors = Schema.Array(Schema.String)
+const readReportedMcpErrors = readHarnessRecord(ReportedMcpErrors)
 export const ModelBinding = Schema.Struct({
 	provider: HarnessTurnRequest.fields.provider,
 	modelId: HarnessTurnRequest.fields.modelId,
@@ -80,6 +84,7 @@ interface RuntimeControls {
 	readonly markNativeCancelled: (request: AlternateTurnRequest) => void
 	readonly reset: () => Promise<void>
 	readonly keepAlive: (work: Promise<unknown>) => void
+	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
 }
 
 type TurnCancellation = {
@@ -171,17 +176,25 @@ export const makeAlternateTurns = (
 	}
 	const storedPause = (id: string) => readPause(storage.kv, pauseKey(id))
 	const reported = (id: string) => new Set(readReported(storage.kv, eventKey(id)) ?? [])
+	const reportedMcpErrors = (id: string) =>
+		new Set(readReportedMcpErrors(storage.kv, mcpErrorKey(id)) ?? [])
 	const confirmEvents = (id: string, pause: Pause): Pause => {
-		const { tool_events, ...outcome } = pause.outcome
-		if (tool_events === undefined) {
-			return pause
+		const { tool_events, mcp_errors, ...outcome } = pause.outcome
+		if (tool_events !== undefined) {
+			const known = reported(id)
+			for (const event of tool_events) {
+				known.add(event.tool_use_id)
+			}
+			storage.kv.put(eventKey(id), [...known])
 		}
-		const known = reported(id)
-		for (const event of tool_events) {
-			known.add(event.tool_use_id)
+		if (mcp_errors !== undefined) {
+			const known = reportedMcpErrors(id)
+			for (const error of mcp_errors) {
+				known.add(mcpServerErrorKey(error))
+			}
+			storage.kv.put(mcpErrorKey(id), [...known])
 		}
-		storage.kv.put(eventKey(id), [...known])
-		return { ...pause, outcome }
+		return tool_events === undefined && mcp_errors === undefined ? pause : { ...pause, outcome }
 	}
 	const answerCall = (
 		id: string,
@@ -391,6 +404,7 @@ export const makeAlternateTurns = (
 			return cancelledOutcome(id)
 		}
 		const already = reported(id)
+		const alreadyMcpErrors = reportedMcpErrors(id)
 		const paused = pendingPause(id)
 		if (paused !== undefined) {
 			return paused
@@ -480,10 +494,17 @@ export const makeAlternateTurns = (
 				const events = [...(settled.tool_events ?? []), ...actions.events(pending, already)].filter(
 					(event) => !already.has(event.tool_use_id),
 				)
-				const { tool_events: _discarded, ...outcomeOfTurn } = settled
+				const mcpErrors = runtime
+					.mcpErrors(pending.turn)
+					.filter((error) => !alreadyMcpErrors.has(mcpServerErrorKey(error)))
+				const { tool_events: _events, mcp_errors: _errors, ...outcomeOfTurn } = settled
 				return finalize(
 					id,
-					events.length === 0 ? outcomeOfTurn : { ...outcomeOfTurn, tool_events: events },
+					{
+						...outcomeOfTurn,
+						...(events.length === 0 ? {} : { tool_events: events }),
+						...(mcpErrors.length === 0 ? {} : { mcp_errors: mcpErrors }),
+					},
 					outcome !== null && engine.usageIsSegmentTotal === true,
 				)
 			} catch (error) {

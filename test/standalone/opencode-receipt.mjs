@@ -119,6 +119,7 @@ export class OpenCodeReceiptProbe extends DurableObject {
 				throw new Error("The tool catalog is unavailable.")
 			},
 			managedTools: () => [],
+			mcpErrors: () => [],
 		}),
 	}))
 

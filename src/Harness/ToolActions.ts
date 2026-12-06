@@ -107,7 +107,7 @@ const unknownResult = (remote = false): ManagedToolResult => {
 	const message = "The tool was already attempted. Its result is unavailable."
 	return remote
 		? {
-				...toolError(mcpFailureText({ ok: false, message, unconfirmed: true })),
+				...toolError(mcpFailureText({ message, unconfirmed: true })),
 				unconfirmed: true,
 			}
 		: toolError(message)

@@ -7,7 +7,7 @@ import type * as Schema from "effect/Schema"
 import type { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import { mcpFailureText } from "../Pi/PiMcpTypes.ts"
 import type { McpCallOutcome } from "../Pi/PiMcpTypes.ts"
-import type { HarnessTurnRequest, McpTurn } from "./TurnContract.ts"
+import type { HarnessTurnRequest, McpServerError, McpTurn } from "./TurnContract.ts"
 import type { WorkspaceTool } from "../Workspace/Tools.ts"
 import type { HarnessWorkspace } from "../Workspace/Host.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
@@ -87,6 +87,7 @@ export interface ManagedConnectorSession {
 	readonly publish: (turn: number, mcp: McpTurn) => boolean
 	readonly discover: (turn: number, signal?: AbortSignal) => Promise<void>
 	readonly managedTools: () => ReadonlyArray<ManagedConnector>
+	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
 	readonly managedCatalog?: () => {
 		readonly tools: ReadonlyArray<ManagedConnector>
 		readonly connections: ReadonlyArray<ConnectorDiscovery>
@@ -201,9 +202,12 @@ export const makeManagedToolHost = (options: {
 		const connections =
 			discovered === undefined
 				? Array.from(enabledConnectors, (name) => ({ name, status: "listed" as const }))
-				: discovered.connections.map(({ name, status }) => ({
-						name,
-						status: status === "listed" && !enabledConnectors.has(name) ? "empty" : status,
+				: discovered.connections.map((connection) => ({
+						...connection,
+						status:
+							connection.status === "listed" && !enabledConnectors.has(connection.name)
+								? "empty"
+								: connection.status,
 					}))
 		return { tools, connections }
 	}
@@ -285,5 +289,6 @@ export const makeManagedToolHost = (options: {
 		name: string,
 		signal: AbortSignal,
 	) => (await catalog(request, signal)).tools.get(name)?.describe?.(signal)
-	return { call, list, listAutomaticallyAllowed, connectorCatalog, describeConnector }
+	const mcpErrors = (turn: number): ReadonlyArray<McpServerError> => mcp?.mcpErrors(turn) ?? []
+	return { call, list, listAutomaticallyAllowed, connectorCatalog, describeConnector, mcpErrors }
 }

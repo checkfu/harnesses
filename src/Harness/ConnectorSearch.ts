@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema"
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { toolParameters } from "../Workspace/Tools.ts"
+import type { McpServerErrorType } from "./TurnContract.ts"
 import type { WorkspaceTool } from "../Workspace/Tools.ts"
 
 const Search = Schema.Struct({
@@ -32,7 +33,7 @@ export const connectorSearchExtensionName = "tool-search"
 export const connectorSearchTool: WorkspaceTool = {
 	name: "tool_search",
 	description:
-		"Find an enabled MCP tool or OpenAPI operation by name or purpose. Read connector catalog status and pass nextOffset as offset for more matches.",
+		"Find an enabled MCP tool or OpenAPI operation by name or purpose. Read connector catalog status, where an unavailable connection says why, and pass nextOffset as offset for more matches.",
 	parameters: toolParameters(Search),
 }
 
@@ -63,7 +64,11 @@ export interface ConnectorDefinition {
 export interface ConnectorDiscovery {
 	readonly name: string
 	readonly status: "listed" | "empty" | "unavailable"
+	readonly reason?: string
+	readonly error_type?: McpServerErrorType
 }
+
+const MAX_CONNECTION_REASON_LENGTH = 300
 
 export interface ConnectorCatalog {
 	readonly tools: ReadonlyArray<ToolCatalogEntry>
@@ -103,7 +108,13 @@ export const searchConnectors = (
 	const page = searchToolCatalog(catalog.tools, query, { offset, limit })
 	const connections = catalog.connections
 		.slice(0, MAX_MCP_SERVERS + MAX_OPENAPI_TOOLSETS)
-		.map(({ name, status }) => ({ name: truncateText(name, MAX_MCP_SERVER_NAME_LENGTH), status }))
+		.map(({ name, status, reason }) => ({
+			name: truncateText(name, MAX_MCP_SERVER_NAME_LENGTH),
+			status,
+			...(status === "unavailable" && reason !== undefined
+				? { reason: truncateText(reason, MAX_CONNECTION_REASON_LENGTH) }
+				: {}),
+		}))
 	const items: Array<{ name: string; description: string }> = []
 	const result = {
 		items,

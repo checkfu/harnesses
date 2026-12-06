@@ -12,6 +12,9 @@ export {
 	HarnessRecoveredTurn,
 	HarnessTurnOutcome,
 	HarnessTurnRequest,
+	MCP_AUTHENTICATION_FAILED,
+	MCP_CONNECTION_FAILED,
+	McpServerError,
 	McpTurn,
 	turnOperationId,
 } from "../Harness/TurnContract.ts"

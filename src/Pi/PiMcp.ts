@@ -26,7 +26,14 @@ import {
 	McpToolDescriptors,
 	mcpFailureText,
 } from "./PiMcpTypes.ts"
-import type { McpCallOutcome, McpListOutcome, McpToolDescriptor } from "./PiMcpTypes.ts"
+import type {
+	McpCallOutcome,
+	McpFailureKind,
+	McpListOutcome,
+	McpToolDescriptor,
+} from "./PiMcpTypes.ts"
+import { MCP_AUTHENTICATION_FAILED, MCP_CONNECTION_FAILED } from "../Harness/TurnContract.ts"
+import type { McpServerErrorType } from "../Harness/TurnContract.ts"
 import { ACTION_MEMO, actionAuthorization, mcpPermission } from "./PiActions.ts"
 import type { Permission } from "./PiActions.ts"
 import { assignToolNames } from "./PiToolNames.ts"
@@ -47,38 +54,57 @@ export const mcpToolPrefix = (server: string): string => `mcp__${server}__`
 
 export type McpServerTools =
 	| { readonly status: "listed"; readonly tools: ReadonlyArray<McpToolDescriptor> }
-	| { readonly status: "unavailable"; readonly reason: string }
+	| {
+			readonly status: "unavailable"
+			readonly reason: string
+			readonly error_type?: McpServerErrorType
+	  }
 
 const toolsJson = Schema.fromJsonString(McpToolDescriptors)
 const encodeTools = Schema.encodeSync(toolsJson)
 
+export const mcpErrorType = (kind: McpFailureKind): McpServerErrorType =>
+	kind === "authentication" ? MCP_AUTHENTICATION_FAILED : MCP_CONNECTION_FAILED
+
+export interface McpUnavailable {
+	readonly unavailable: string
+	readonly retry: boolean
+	readonly error_type: McpServerErrorType
+	readonly message: string
+}
+
+const unusable = (toolList: string): McpUnavailable => ({
+	unavailable: `its tool list ${toolList}`,
+	retry: false,
+	error_type: MCP_CONNECTION_FAILED,
+	message: `The MCP server's tool list ${toolList}.`,
+})
+
 export const cacheableTools = (
 	listed: McpListOutcome,
-):
-	| { readonly tools: ReadonlyArray<McpToolDescriptor> }
-	| { readonly unavailable: string; readonly retry: boolean } => {
+): { readonly tools: ReadonlyArray<McpToolDescriptor> } | McpUnavailable => {
 	if (!listed.ok) {
 		return listed.tooLarge === true
-			? {
-					unavailable: `its tool list is more than the ${MAX_TOOL_LIST_BYTES} bytes or the pages a session reads`,
-					retry: false,
-				}
+			? unusable(
+					`is more than the ${MAX_TOOL_LIST_BYTES} bytes or the pages a session reads`,
+				)
 			: {
 					unavailable: `its tools could not be listed (${truncateText(listed.message, MAX_UNAVAILABLE_REASON_LENGTH)})`,
 					retry: true,
+					error_type: mcpErrorType(listed.kind),
+					message: listed.message,
 				}
 	}
 	if (listed.tools === undefined) {
-		return { unavailable: "its tool list could not be read", retry: false }
+		return unusable("could not be read")
 	}
 	const text = encodeTools(listed.tools)
 	const bytes = new TextEncoder().encode(text).byteLength
 	return bytes <= MAX_TOOL_LIST_BYTES
 		? { tools: listed.tools }
-		: {
-				unavailable: `its tool list is ${bytes} bytes, more than the ${MAX_TOOL_LIST_BYTES} a session keeps`,
-				retry: false,
-			}
+		: unusable(
+				`is ${bytes} bytes, more than the ${MAX_TOOL_LIST_BYTES} a session keeps`,
+			)
 }
 
 const OPEN_SCHEMA: Schema.JsonObject = { type: "object" }
