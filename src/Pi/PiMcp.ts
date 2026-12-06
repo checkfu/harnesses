@@ -137,10 +137,10 @@ export const withinCatalog = (
 			return server
 		}
 		const name = server.binding.name
-		const enabled = server.tools.tools.filter(
-			(tool) => mcpPermission(agentTools, name, tool) !== null,
+		const scripted = server.tools.tools.filter(
+			(tool) => mcpPermission(agentTools, name, tool) === "allow",
 		)
-		const bytes = catalogBytes(name, enabled, server.kind)
+		const bytes = catalogBytes(name, scripted, server.kind)
 		if (total + bytes > MAX_TOOL_CATALOG_BYTES) {
 			return {
 				...server,
@@ -330,7 +330,7 @@ export const mcpExtension = (
 				? {}
 				: { structuredOutputSchema: scriptOutputSchema(outputSchema, allowsText) }),
 			deferred: true,
-			...(scriptDiscoverable ? {} : { callers: ["model" as const] }),
+			...(scriptDiscoverable && permission === "allow" ? {} : { callers: ["model" as const] }),
 			outputLimits: MODEL_TEXT_LIMITS,
 			execute: async (args, api, context) => {
 				const turn = workspace?.admittedTurn()
