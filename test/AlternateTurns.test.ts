@@ -621,3 +621,24 @@ it.each(["outcome", "paused", "reported-tools"])(
 		expect(open).not.toHaveBeenCalled()
 	},
 )
+
+it("refuses images it cannot pass to the model, before opening the runtime or workspace", async () => {
+	const values = new Map<string, unknown>()
+	const open = vi.fn(async () => {
+		throw new Error("The harness driver must stay closed.")
+	})
+	const answerCall = vi.fn(() => "delivered" as const)
+	const { enter, turns } = fixture(open, values, { ready: () => false, events: () => [], answerCall })
+	const image = { media_type: "image/png", data: "iVBORw0KGgo=" } as const
+	await expect(turns.run({ ...request, images: [image] })).resolves.toMatchObject({
+		ok: false,
+		error: { _tag: "TurnFailed", error_type: "image_input_unsupported", terminal: true },
+	})
+	expect(
+		turns.answerCall("tu_1_1", { type: "result", text: "shot", images: [image], is_error: false }),
+	).toMatchObject({ _tag: "HarnessAnswerRefused", error_type: "image_input_unsupported" })
+	expect(answerCall).not.toHaveBeenCalled()
+	expect(values.size).toBe(0)
+	expect(enter).not.toHaveBeenCalled()
+	expect(open).not.toHaveBeenCalled()
+})

@@ -8,7 +8,12 @@ import type { AlternateSessionOptions } from "./AlternateSession.ts"
 import { makeAlternateSession } from "./AlternateSession.ts"
 import type { AlternateHarness } from "./HarnessTurn.ts"
 import { failedHarnessTurn } from "./HarnessTurn.ts"
-import type { HarnessActionAnswer, HarnessTurnOutcome, HarnessTurnRequest } from "./TurnContract.ts"
+import type {
+	HarnessActionAnswer,
+	HarnessAnswerRefused,
+	HarnessTurnOutcome,
+	HarnessTurnRequest,
+} from "./TurnContract.ts"
 import type { PreviewPacket } from "./TurnPreviews.ts"
 
 export interface HarnessSession {
@@ -28,7 +33,7 @@ export interface HarnessSession {
 	readonly answerCall: (
 		toolUseId: string,
 		answer: typeof HarnessActionAnswer.Type,
-	) => Effect.Effect<"delivered" | "gone">
+	) => Effect.Effect<"delivered" | "gone", HarnessAnswerRefused>
 	readonly alarm: (info?: AlarmInvocationInfo) => Effect.Effect<void>
 }
 

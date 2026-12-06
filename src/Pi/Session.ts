@@ -147,8 +147,8 @@ export const makePiHarnessBackend = (
 				await conversation.configure(agent, BACKGROUND_CONTEXT)
 			}
 		},
-		submit: async (text, operationId) => {
-			await harness.submit(text, { operationId, whenBusy: "followUp", onAbort: "keep" })
+		submit: async (input, operationId) => {
+			await harness.submit(input, { operationId, whenBusy: "followUp", onAbort: "keep" })
 		},
 		wait: async (operationId, signal) => {
 			const result = await harness.wait(operationId, signal === undefined ? {} : { signal })

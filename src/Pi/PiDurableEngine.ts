@@ -28,6 +28,7 @@ import type {
 	SignalToken,
 	TaskId,
 	ToolRegistration,
+	UserInput,
 } from "@earendil-works/pi-durable"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
@@ -55,12 +56,14 @@ import {
 	pauseTurnUsage,
 	settleTurnUsage,
 } from "./PiTurnUsage.ts"
-import { unavailableModelCredential } from "../Harness/HarnessTurn.ts"
+import { failedHarnessTurn, unavailableModelCredential } from "../Harness/HarnessTurn.ts"
+import { HarnessAnswerRefused } from "../Harness/TurnContract.ts"
 import type {
 	AgentEffort,
 	HarnessTurnOutcome,
 	HarnessTurnRequest,
 } from "../Harness/TurnContract.ts"
+import { hasImages, imageRefusal, userInput } from "./PiImages.ts"
 
 export interface PiDurableBackend {
 	readonly withLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
@@ -73,7 +76,7 @@ export interface PiDurableBackend {
 	readonly enterPreviewSegment?: (operationId: string, segment: number) => void
 	readonly pi: () => Promise<Harness>
 	readonly ensureRoot: (agent: AgentChange) => Promise<void>
-	readonly submit: (text: string, operationId: string) => Promise<void>
+	readonly submit: (input: UserInput, operationId: string) => Promise<void>
 	readonly wait: (
 		operationId: string,
 		signal?: AbortSignal,
@@ -542,12 +545,38 @@ export const pausePiDurableTurn = (
 		}),
 	)
 
+const answerImageRefusal = async (
+	backend: PiDurableBackend,
+	pi: Harness,
+	answer: ActionAnswer,
+): Promise<HarnessAnswerRefused | undefined> => {
+	if (answer.type !== "result" || !hasImages(answer.images)) {
+		return undefined
+	}
+	const conversation = await pi.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)
+	const model = (await conversation?.agent(BACKGROUND_CONTEXT))?.model
+	const refusal = imageRefusal(
+		model === undefined ? undefined : backend.model?.(model.provider, model.modelId),
+		model?.provider ?? "unknown",
+		model?.modelId ?? "unknown",
+		answer,
+	)
+	return refusal === undefined ? undefined : new HarnessAnswerRefused(refusal)
+}
+
 export const answerPiDurableCall = (
 	backend: PiDurableBackend,
 	tool_use_id: string,
 	answer: ActionAnswer,
-): Effect.Effect<"delivered" | "gone"> =>
-	Effect.promise(async () => deliverAnswer(await backend.pi(), backend.signal, tool_use_id, answer))
+): Effect.Effect<"delivered" | "gone", HarnessAnswerRefused> =>
+	Effect.flatMap(
+		Effect.promise(async () => {
+			const pi = await backend.pi()
+			const refused = await answerImageRefusal(backend, pi, answer)
+			return refused ?? (await deliverAnswer(pi, backend.signal, tool_use_id, answer))
+		}),
+		(outcome) => (typeof outcome === "string" ? Effect.succeed(outcome) : Effect.fail(outcome)),
+	)
 
 export const AbortGrace = Context.Reference<Duration.Input>("@checkfu/api/AbortGrace", {
 	defaultValue: () => "10 seconds",
@@ -749,7 +778,7 @@ const admitPiTurnUnderWay = (
 					if (backend.isCancelled(operationId)) {
 						return false
 					}
-					await backend.submit(request.text, operationId)
+					await backend.submit(userInput(request.text, request.images), operationId)
 					return true
 				}),
 			)
@@ -948,6 +977,17 @@ export const runPiDurableTurn = Effect.fn("PiDurableEngine.runTurn")(function* (
 	request: HarnessTurnRequest,
 ): Effect.fn.Return<HarnessTurnOutcome> {
 	const operationId = request.operationId
+	if (hasImages(request.images)) {
+		const refusal = imageRefusal(
+			backend.model?.(request.provider, request.modelId),
+			request.provider,
+			request.modelId,
+			userInput(request.text, request.images),
+		)
+		if (refusal !== undefined) {
+			return failedHarnessTurn(refusal.error_type, refusal.message, true)
+		}
+	}
 	const admitted = yield* admitPiTurn(backend, request)
 	if (admitted === "missing_model_credential") {
 		return unavailableModelCredential()
