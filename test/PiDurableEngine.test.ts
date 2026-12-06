@@ -12,6 +12,7 @@ import * as References from "effect/References"
 import * as Schema from "effect/Schema"
 import { HarnessRecoveredTurn, HarnessTurnOutcome, HarnessTurnReply } from "../src/Harness/TurnContract.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
+import { PI_HARNESS_SETTINGS } from "../src/Pi/PiContextBudget.ts"
 import {
 	AbortGrace,
 	RestoredHistoryLimit,
@@ -38,6 +39,10 @@ import {
 	makeAssistantReply,
 	makeScriptedPiModels,
 } from "../src/Testing/PiModels.ts"
+
+it("uses the model catalog's compaction window without per-model overrides", () => {
+	expect("modelOverrides" in PI_HARNESS_SETTINGS.compaction).toBe(false)
+})
 
 it("rejects invalid token counts on the harness reply wire", () => {
 	const reply = {

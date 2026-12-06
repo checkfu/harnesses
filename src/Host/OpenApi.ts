@@ -1,5 +1,6 @@
 export {
 	API_CALL_TIMEOUT_MS,
+	MAX_API_RESPONSE_BYTES,
 	ApiAnswer,
 	openApiAnswerOf,
 	requestOf,

@@ -39,6 +39,7 @@ export async function verifyOpenCodeReceipt(worker) {
 			assert.deepEqual(state.errors, [])
 			assert.equal(state.pending, false)
 			assert.equal(state.modelStarts, 0)
+			assert.equal(state.providerDispatches, 0)
 			assert.deepEqual(state.settlements, settlements)
 		}
 		if (mode === "cold-catalog" || mode === "persistent-catalog") {
