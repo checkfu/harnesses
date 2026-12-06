@@ -44,12 +44,16 @@ export {
 	mcpHostAllowed,
 	openApiToolsets,
 } from "../Protocol/Connectors.ts"
+export {
+	MAX_MESSAGE_TEXT_LENGTH,
+	MAX_QUERY_INTEGER,
+	MAX_TOOL_CALLS_PER_TURN,
+} from "../Protocol/Limits.ts"
 export { modelEventId } from "../Protocol/PreviewId.ts"
 export { PublishedTurn } from "../Protocol/PublishedTurn.ts"
 export {
 	ActionInput,
 	MAX_ACTION_INPUT_JSON_LENGTH,
-	MAX_MESSAGE_TEXT_LENGTH,
 	MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH,
 	MAX_TOOL_INPUT_JSON_LENGTH,
 	MAX_TOOL_RESULT_TEXT_LENGTH,
