@@ -15,6 +15,7 @@ import {
 	boundResultDiagnostics,
 	boundResultImages,
 	coalesceResultText,
+	detailsWereCut,
 	nestedFormsOf,
 	outputLimitsOf,
 	serializedBytes,
@@ -22,6 +23,8 @@ import {
 	storedRowBytes,
 } from "../src/Pi/PiResultBounds.ts"
 import { workspaceOutputLimits } from "../src/Workspace/Tools.ts"
+import { MCP_PUBLISHED_KEY, publishedIn } from "../src/Pi/PiMcpTypes.ts"
+import { MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH } from "../src/Protocol/SessionFields.ts"
 
 const MIB = 1024 * 1024
 
@@ -180,6 +183,18 @@ describe("Bounding what a tool result keeps", () => {
 		expect(bounded.output?.[0]?.type).toBe("image")
 		expect(bounded.details).toEqual({ truncated: true })
 		expect(storedBytes(bounded)).toBeLessThanOrEqual(RESULT_BUDGET_BYTES)
+	})
+
+	it("keeps a whole published answer beside the model's note, and marks it cut only to fit a row", () => {
+		const answer = { type: "text" as const, text: "漢".repeat(MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH) }
+		const details = { [MCP_PUBLISHED_KEY]: { content: [answer] } }
+		const note = { type: "text" as const, text: "[The result is left out rather than cut.]" }
+		const kept = boundResult({ output: [note], details })
+		expect(publishedIn(kept.details)).toEqual({ content: [answer] })
+		expect(detailsWereCut(kept.details)).toBe(false)
+		const crowded = boundResult({ output: [note, image(1_300_000)], details })
+		expect(publishedIn(crowded.details)).toBeUndefined()
+		expect(detailsWereCut(crowded.details)).toBe(true)
 	})
 
 	it("trims a script's call list by serialized bytes, keeping the first calls", () => {

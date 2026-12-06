@@ -36,25 +36,34 @@ const headWithin = (text: string, maxBytes: number): string => {
 	return text.slice(0, end)
 }
 
-const jsonNote = (what: string, size: number, unit: "bytes" | "lines"): string => {
+const jsonNote = (
+	what: string,
+	size: number,
+	unit: "bytes" | "lines",
+	saved: string | undefined,
+): string => {
 	const limit = unit === "bytes" ? MODEL_TEXT_LIMITS.maxBytes : MODEL_TEXT_LIMITS.maxLines
-	return `[${what} is ${size} ${unit} of JSON, more than the ${limit} ${unit} a tool result can show, so it is left out rather than cut. Narrow the request: filter, paginate or ask for fewer fields.]`
+	const next =
+		saved === undefined
+			? "Narrow the request: filter, paginate or ask for fewer fields."
+			: `The whole result is saved at ${saved}; read it with read or jq.`
+	return `[${what} is ${size} ${unit} of JSON, more than the ${limit} ${unit} a tool result can show, so it is left out rather than cut. ${next}]`
 }
 
 export const fitsModelText = (text: string): boolean =>
 	utf8ByteLength(text) <= MODEL_TEXT_LIMITS.maxBytes &&
 	lineCount(text) <= MODEL_TEXT_LIMITS.maxLines
 
-export const boundModelText = (text: string, what: string, json?: boolean): string => {
+export const boundModelText = (text: string, what: string, saved?: string): string => {
 	const bytes = utf8ByteLength(text)
 	const lines = lineCount(text)
 	if (bytes <= MODEL_TEXT_LIMITS.maxBytes && lines <= MODEL_TEXT_LIMITS.maxLines) {
 		return text
 	}
-	if (json ?? looksLikeJson(text)) {
+	if (looksLikeJson(text)) {
 		return bytes > MODEL_TEXT_LIMITS.maxBytes
-			? jsonNote(what, bytes, "bytes")
-			: jsonNote(what, lines, "lines")
+			? jsonNote(what, bytes, "bytes", saved)
+			: jsonNote(what, lines, "lines", saved)
 	}
 	const room = MODEL_TEXT_LIMITS.maxBytes - NOTE_BYTES
 	const kept: Array<string> = []
@@ -69,20 +78,27 @@ export const boundModelText = (text: string, what: string, json?: boolean): stri
 		used += size
 	}
 	const head = kept.length > 0 ? kept.join("\n") : headWithin(inputLines[0] ?? "", room)
-	return `${head}\n[truncated: ${bytes - utf8ByteLength(head)} bytes more; narrow the request]`
+	const more = bytes - utf8ByteLength(head)
+	return saved === undefined
+		? `${head}\n[truncated: ${more} bytes more; narrow the request]`
+		: `${head}\n[truncated: ${more} bytes more; the whole result is saved at ${saved}]`
 }
 
 type Output = NonNullable<ToolExecutionResult["output"]>
 
-export const boundModelOutput = (output: Output, what: string): Output => {
+export const boundModelOutput = (
+	output: Output,
+	what: string,
+	{ preface = [], saved }: { readonly preface?: Output; readonly saved?: string } = {},
+): Output => {
 	const texts = output.flatMap((item) => (item.type === "text" ? [item.text] : []))
 	const joined = texts.join("\n")
 	if (texts.length === 0 || fitsModelText(joined)) {
-		return output
+		return [...preface, ...output]
 	}
-	const bounded = boundModelText(joined, what)
+	const bounded = boundModelText(joined, what, saved)
 	let placed = false
-	const result: Output = []
+	const result: Output = [...preface]
 	for (const item of output) {
 		if (item.type !== "text") {
 			result.push(item)

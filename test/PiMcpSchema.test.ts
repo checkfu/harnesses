@@ -332,6 +332,7 @@ describe("An MCP server's JSON Schema", () => {
 		expect(await tool("report").execute({}, {} as never, {} as never)).toEqual({
 			output: [{ type: "text", text: "Report data is unavailable." }],
 			isError: true,
+			details: expect.anything(),
 		})
 	})
 })

@@ -18,10 +18,11 @@ import {
 	searchConnectors,
 } from "../Harness/ConnectorSearch.ts"
 import type { ConnectorCatalog, ConnectorDefinition } from "../Harness/ConnectorSearch.ts"
-import { prepareMcpToolResult } from "../Harness/McpToolResult.ts"
+import { prepareMcpToolResult, publishedMcpResult } from "../Harness/McpToolResult.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import {
 	MAX_TOOL_LIST_BYTES,
+	MCP_PUBLISHED_KEY,
 	MCP_UNCONFIRMED_KEY,
 	McpToolDescriptors,
 	mcpFailureText,
@@ -39,7 +40,7 @@ import type { Permission } from "./PiActions.ts"
 import { assignToolNames } from "./PiToolNames.ts"
 import type { ToolNames } from "./PiToolNames.ts"
 import { scriptOutputSchema } from "./PiToolSchema.ts"
-import { MODEL_TEXT_LIMITS, boundModelOutput } from "./PiToolText.ts"
+import { MODEL_TEXT_LIMITS, boundModelOutput, fitsModelText } from "./PiToolText.ts"
 import { schemaFault } from "./PiSchemaFault.ts"
 
 export const MCP_EXTENSION_PREFIX = "checkfu.mcp."
@@ -384,11 +385,7 @@ export const mcpExtension = (
 					? outcome.structuredContent
 					: undefined
 				let prepared: Awaited<ReturnType<typeof prepareMcpToolResult>> | undefined
-				if (
-					workspace !== undefined &&
-					turn !== undefined &&
-					(structured !== undefined || outcome.content.some(({ type }) => type === "image"))
-				) {
+				if (workspace !== undefined && turn !== undefined) {
 					// Nested scripts receive their existing typed or schema-less output.
 					const input = (await api.getTask(api.taskId, context))?.input
 					if (isJsonObject(input) && input["kind"] === "model") {
@@ -399,24 +396,37 @@ export const mcpExtension = (
 							{ turn, taskId: api.taskId },
 							(files) => workspace.saveFiles(files, turn, api.taskId, signal),
 							model !== undefined && workspace.acceptsImages(model.provider, model.modelId),
+							fitsModelText,
 						)
 					}
 				}
 				const blocks = prepared?.content ?? [...outcome.content]
 				const isError = prepared?.isError ?? outcome.isError
+				const preface = prepared?.preface ?? []
 				const output = boundModelOutput(
-					blocks.length === 0 && structured !== undefined
+					prepared === undefined && blocks.length === 0 && structured !== undefined
 						? [{ type: "text" as const, text: JSON.stringify(structured) }]
 						: blocks,
 					`The result of ${tool.name}`,
+					{ preface, ...(prepared?.full === undefined ? {} : { saved: prepared.full }) },
 				)
 				const value =
 					structured === undefined && allowsText
-						? output.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+						? output
+								.slice(preface.length)
+								.flatMap((part) => (part.type === "text" ? [part.text] : []))
+								.join("\n")
 						: structured
+				const published = publishedMcpResult(outcome)
 				return {
 					output,
 					isError,
+					details: {
+						[MCP_PUBLISHED_KEY]: {
+							content: published.content.map(({ type, text }) => ({ type, text })),
+							...(published.truncated === true ? { truncated: true } : {}),
+						},
+					},
 					...(prepared?.truncated === true
 						? {
 								diagnostics: [

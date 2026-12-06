@@ -13,7 +13,9 @@ import {
 } from "../src/Pi/PiMcp.ts"
 import type { McpServerEntry } from "../src/Pi/PiMcp.ts"
 import { listMcpTools } from "../src/Pi/PiMcpClient.ts"
+import { MCP_PUBLISHED_KEY } from "../src/Pi/PiMcpTypes.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
+import { MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH } from "../src/Protocol/SessionFields.ts"
 import {
 	MAX_PUBLIC_TOOL_NAME_LENGTH,
 	MODEL_TOOL_NAME,
@@ -23,6 +25,13 @@ import type { ToolNames } from "../src/Pi/PiToolNames.ts"
 import { MODEL_TEXT_LIMITS } from "../src/Pi/PiToolText.ts"
 
 const DOCS = "https://docs.mcp.example/mcp"
+
+const published = (texts: ReadonlyArray<string>, truncated?: true) => ({
+	[MCP_PUBLISHED_KEY]: {
+		content: texts.map((text) => ({ type: "text", text })),
+		...(truncated === undefined ? {} : { truncated }),
+	},
+})
 
 it.effect("drops server tool hints and takes permission from the owner's policy", () =>
 	Effect.gen(function* () {
@@ -408,10 +417,12 @@ describe("MCP tool registry", () => {
 		expect(await run(descriptor("lookup"), only)).toEqual({
 			output: [{ type: "text", text: JSON.stringify(value) }],
 			isError: false,
+			details: published([JSON.stringify(value)]),
 		})
 		expect(await run({ ...descriptor("lookup"), outputSchema: { type: "object" } }, only)).toEqual({
 			output: [{ type: "text", text: JSON.stringify(value) }],
 			isError: false,
+			details: published([JSON.stringify(value)]),
 			structuredOutput: value,
 		})
 		expect(
@@ -430,7 +441,11 @@ describe("MCP tool registry", () => {
 			{ ...descriptor("lookup"), outputSchema: { type: "object" } },
 			{ ok: true, content: [{ type: "text", text: "left out" }], isError: true },
 		)
-		expect(dropped).toEqual({ output: [{ type: "text", text: "left out" }], isError: true })
+		expect(dropped).toEqual({
+			output: [{ type: "text", text: "left out" }],
+			isError: true,
+			details: published(["left out"]),
+		})
 	})
 
 	it("saves large model results under the admitted turn while nested tools retain their data", async () => {
@@ -484,14 +499,71 @@ describe("MCP tool registry", () => {
 				caption,
 			],
 			isError: false,
+			details: published([caption.text]),
 			structuredOutput: value,
 		})
 		expect(await execute("nested")).toEqual({
 			output: [caption],
 			isError: false,
+			details: published([caption.text]),
 			structuredOutput: value,
 		})
 		expect(saves).toBe(1)
+	})
+
+	it.each([
+		{ name: "an 80 KB answer whole", issues: 1120, size: 80_000 },
+		{ name: "a 150 KB answer cut", issues: 2100, size: 150_000 },
+	])("publishes $name while the model reads the saved file", async ({ issues, size }) => {
+		const text = JSON.stringify(
+			Array.from({ length: issues }, (_, index) => ({
+				number: index + 1,
+				title: "Crash on start",
+				state: "open",
+				labels: ["bug"],
+			})),
+		)
+		const kept = Math.min(text.length, MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH)
+		expect(text.length).toBeGreaterThan(size)
+		expect(text.length).toBeLessThan(size * 1.02)
+		const tools = { status: "listed" as const, tools: [descriptor("list_issues")] }
+		const saved: Array<{ name: string; content: unknown }> = []
+		const [tool] =
+			mcpExtension(
+				binding,
+				tools,
+				mcpRegistry([{ binding, tools }]),
+				async () => ({ ok: true, content: [{ type: "text", text }], isError: false }),
+				"MCP server",
+				{
+					admittedTurn: () => 7,
+					acceptsImages: () => true,
+					saveFiles: async (files) => {
+						saved.push(...files)
+						return true
+					},
+				},
+			).tools ?? []
+		const result = await tool!.execute(
+			{},
+			{
+				taskId: 12,
+				getTask: async () => ({ input: { kind: "model" } }),
+				agent: async () => ({ model: { provider: "openai", modelId: "gpt-4o" } }),
+			} as never,
+			{ abortSignal: new AbortController().signal } as never,
+		)
+		const path = "/workspace/.checkfu/tool-results/7/12/content.json"
+		expect(saved).toEqual([{ name: "content.json", content: text }])
+		expect(result.details).toEqual(
+			published([text.slice(0, kept)], ...(kept < text.length ? [true as const] : [])),
+		)
+		const [pointer, note] = result.output ?? []
+		expect(pointer).toEqual({
+			type: "text",
+			text: `Full tool result (${text.length} bytes): ${path}`,
+		})
+		expect(note?.type === "text" && note.text).toContain(`saved at ${path}; read it with read or jq`)
 	})
 
 	const before = { type: "text", text: "Before the report." } as const
@@ -587,6 +659,10 @@ describe("MCP tool registry", () => {
 					? ["The tool result files could not be saved in the workspace."]
 					: names.map((name) => `Tool result image: /workspace/.checkfu/tool-results/7/12/${name}`)
 			const notice = "[1 tool result images exceeded the supported limits.]"
+			const events = published(
+				content.map((part) => (part.type === "text" ? part.text : `[${part.mimeType} image]`)),
+				...(names.length === 0 ? [] : [true as const]),
+			)
 			expect(await execute("model")).toEqual({
 				output: [
 					...[
@@ -597,6 +673,7 @@ describe("MCP tool registry", () => {
 					...kept,
 				],
 				isError: refused === true,
+				details: events,
 				...(refused === true ? {} : { structuredOutput: value }),
 				...(omitted === true || refused === true
 					? {
@@ -609,6 +686,7 @@ describe("MCP tool registry", () => {
 			expect(await execute("nested")).toEqual({
 				output: content,
 				isError: false,
+				details: events,
 				structuredOutput: value,
 			})
 			expect(saves).toBe(names.length === 0 ? 0 : 1)
