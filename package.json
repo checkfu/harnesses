@@ -172,10 +172,7 @@
 		"container/src",
 		"src/Protocol/Limits.ts",
 		"src/Protocol/ModelEffort.ts",
-		"src/Protocol/Native.ts",
-		"src/Protocol/CustomHarness.ts",
-		"src/Protocol/Pricing.ts",
-		"src/Protocol/TextBounds.ts"
+		"src/Protocol/Native.ts"
 	],
 	"engines": {
 		"node": ">=22.18.0"
