@@ -307,7 +307,11 @@ export const makeHarnessToolActions = (
 		) {
 			return toolResult(toolError("The tool call is too large to ask a person about."))
 		}
-		if (request.unattended?.approvals === "refuse" && tool.awaits === "confirmation") {
+		if (
+			request.unattended !== undefined &&
+			request.unattended.approvals !== "wait" &&
+			tool.awaits === "confirmation"
+		) {
 			return toolResult(
 				toolError("This tool needs a person's approval and the Session is unattended."),
 			)

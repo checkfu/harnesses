@@ -1,4 +1,5 @@
 import { ToolEvent } from "../src/Protocol/SessionFields.ts"
+import { Unattended } from "../src/Host/SessionProtocol.ts"
 import { turnCalls } from "../src/Protocol/ToolEventBounds.ts"
 import * as Schema from "effect/Schema"
 import { expect, it, vi } from "vitest"
@@ -851,21 +852,20 @@ it.each([
 				signal(),
 			),
 	).resolves.toMatchObject({ kind: "paused", action: { awaits: "confirmation", name: tool.name } })
-	await expect(
-		fixture()
-			.open()
-			.invoke(
-				{ ...turn, unattended: { custom_tools: "wait", approvals: "refuse" } },
-				toolCall,
-				target,
-				signal(),
-			),
-	).resolves.toMatchObject({
-		kind: "result",
-		result: {
-			isError: true,
-			content: [{ text: "This tool needs a person's approval and the Session is unattended." }],
-		},
-	})
+	for (const attendance of [
+		{ custom_tools: "wait", approvals: "refuse" },
+		{ custom_tools: "wait" },
+	]) {
+		const unattended = Schema.decodeUnknownSync(Unattended)(attendance)
+		await expect(
+			fixture().open().invoke({ ...turn, unattended }, toolCall, target, signal()),
+		).resolves.toMatchObject({
+			kind: "result",
+			result: {
+				isError: true,
+				content: [{ text: "This tool needs a person's approval and the Session is unattended." }],
+			},
+		})
+	}
 	expect(execute).not.toHaveBeenCalled()
 })
