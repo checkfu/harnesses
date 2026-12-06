@@ -109,14 +109,14 @@
 		"agents": "0.35.0"
 	},
 	"devDependencies": {
-		"@alchemy.run/cloudflare": "2.0.0-beta.88",
+		"@alchemy.run/cloudflare": "2.0.0-beta.87",
 		"@cloudflare/workers-types": "5.20261118.1",
 		"@effect/platform-node": "4.2.0",
 		"@effect/sql-d1": "4.2.0",
 		"@effect/tsgo": "0.73.2",
 		"@effect/vitest": "4.2.0",
 		"@types/node": "26.6.6",
-		"alchemy": "2.0.0-beta.88",
+		"alchemy": "2.0.0-beta.87",
 		"effect": "4.2.0",
 		"fast-check": "4.9.0",
 		"rolldown": "1.2.16",
@@ -187,13 +187,6 @@
 		"@opencode/util": {
 			"glob": "14.0.6",
 			"minimatch": "11.0.9"
-		},
-		"@distilled.cloud/cloudflare": "https://pkg.distilled.cloud/@distilled.cloud/cloudflare/-/52355b104375ae56e968e2bc68494bd47582114bfcdbea13734c40dfc0c1e12d.tgz",
-		"@distilled.cloud/acme": "https://pkg.distilled.cloud/@distilled.cloud/acme/-/2d6984abb501ed05d8571368601b45172568fb37c7a68e63c6f17f2494fdd01a.tgz",
-		"@distilled.cloud/aws": "https://pkg.distilled.cloud/@distilled.cloud/aws/-/8ff37e53220ea3bc4bea0c181f426f264f12e754cb15b132820b2aec73813dab.tgz",
-		"@distilled.cloud/aws4signer": "https://pkg.distilled.cloud/@distilled.cloud/aws4signer/-/55f970893bafbd977a1fb488492bbf607708ba294100db76cfe1f9a429973adc.tgz",
-		"@distilled.cloud/core": "https://pkg.distilled.cloud/@distilled.cloud/core/-/65b9b616c170c0cfae650def304a5404687f751826a183b2ca9bb12a390be706.tgz",
-		"@distilled.cloud/iceberg": "https://pkg.distilled.cloud/@distilled.cloud/iceberg/-/318ddaa3967d0642a820929887e1e3d943abd37861523411938b2ea1b1818c91.tgz",
-		"@distilled.cloud/s3": "https://pkg.distilled.cloud/@distilled.cloud/s3/-/25d4f654a0c6dc95aebfe816ba2296c60f26a9e9b847524aafef7fcd5fd06cb3.tgz"
+		}
 	}
 }
