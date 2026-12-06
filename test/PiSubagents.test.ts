@@ -206,6 +206,34 @@ describe("a subagent call", () => {
 		}
 	})
 
+	it("counts only the current turn's subagents in a later turn's usage", async () => {
+		const { backend } = await open(async (model, context) => {
+			if (isChild(context)) {
+				return makeAssistantReply(model, null, "child answer", 10, 20)
+			}
+			const delegate = extractLastUserText(context) === "Delegate."
+			return delegate && resultTexts(context).length === 0
+				? toolCalls(model, [{ id: "s1", name: SUBAGENT_TOOL_NAME, arguments: { task: "count" } }])
+				: makeAssistantReply(model, null, "done", 1, 1)
+		})
+		try {
+			expect(await run(backend, { subagents: { maxConcurrent: 1 } })).toMatchObject({
+				ok: true,
+				reply: { input_tokens: 12, output_tokens: 22 },
+			})
+			expect(
+				await run(backend, {
+					operationId: "turn:2",
+					turn: 2,
+					text: "Answer directly.",
+					subagents: { maxConcurrent: 1 },
+				}),
+			).toMatchObject({ ok: true, reply: { text: "done", input_tokens: 1, output_tokens: 1 } })
+		} finally {
+			await backend.close()
+		}
+	})
+
 	it("runs subagents of one response in parallel up to the limit and refuses the rest", async () => {
 		let started = 0
 		let release: () => void = () => undefined
