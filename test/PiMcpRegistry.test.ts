@@ -9,6 +9,7 @@ import {
 	MAX_TOOL_LIST_BYTES,
 	mcpExtension,
 	mcpRegistry,
+	mcpToolDeclaration,
 	withinCatalog,
 } from "../src/Pi/PiMcp.ts"
 import type { McpServerEntry } from "../src/Pi/PiMcp.ts"
@@ -44,6 +45,30 @@ it.effect("drops server tool hints and takes permission from the owner's policy"
 		const tools = Option.getOrElse(listed, () => [])
 		expect(tools).toEqual([{ name: "search", description: "", inputSchema: { type: "object" } }])
 		expect(tools.map((tool) => mcpPermission([], "docs", tool))).toEqual(["ask"])
+	}),
+)
+
+it.effect("keeps each tool's title from the listing or its annotations", () =>
+	Effect.gen(function* () {
+		const listed = yield* listMcpTools({
+			listTools: () =>
+				Effect.succeed([
+					{ name: "create_issue", title: "Create issue", inputSchema: { type: "object" } },
+					{
+						name: "list_issues",
+						inputSchema: { type: "object" },
+						annotations: { title: "List issues" },
+					},
+					{ name: "search", inputSchema: { type: "object" } },
+				]),
+		})
+		const tools = Option.getOrElse(listed, () => [])
+		expect(tools.map(({ title }) => title)).toEqual(["Create issue", "List issues", undefined])
+		expect(tools.map((tool) => mcpToolDeclaration(tool).title)).toEqual([
+			"Create issue",
+			"List issues",
+			undefined,
+		])
 	}),
 )
 

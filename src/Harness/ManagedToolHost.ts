@@ -71,6 +71,7 @@ export interface ManagedConnector {
 	readonly name: string
 	readonly publicName: string
 	readonly server: string
+	readonly title?: string
 	readonly description: string
 	readonly parameters: Schema.JsonObject
 	readonly outputSchema: Schema.JsonObject | undefined
@@ -99,6 +100,7 @@ export interface ManagedConnectorSession {
 
 interface Registration {
 	readonly declaration: HarnessToolDeclaration
+	readonly title?: string
 	readonly policy: ManagedTool
 	readonly scriptDiscoverable?: false
 	readonly describe?: ManagedConnector["describe"]
@@ -165,6 +167,7 @@ export const makeManagedToolHost = (options: {
 			}
 			enabledConnectors.add(tool.server)
 			tools.set(tool.name, {
+				...(tool.title === undefined ? {} : { title: tool.title }),
 				...(tool.scriptDiscoverable === false ? { scriptDiscoverable: false as const } : {}),
 				...(tool.describe === undefined ? {} : { describe: tool.describe }),
 				declaration: {
@@ -252,7 +255,9 @@ export const makeManagedToolHost = (options: {
 		const { tools, connections } = await catalog(request, signal)
 		const connectors = Array.from(tools.values()).filter(({ policy }) => policy.server !== "")
 		return {
-			tools: connectors.map(({ declaration }) => declaration),
+			tools: connectors.map(({ declaration, title }) =>
+				title === undefined ? declaration : { ...declaration, title },
+			),
 			connections,
 			canDescribe: connectors.every(({ describe }) => describe !== undefined),
 		}

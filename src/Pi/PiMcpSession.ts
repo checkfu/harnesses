@@ -871,6 +871,7 @@ export const makeSessionMcp = (options: {
 			const turn = options.admittedTurn()
 			const tools = Array.from(names, ([name, { tool }]) => ({
 				name,
+				...(tool.title === undefined ? {} : { title: tool.title }),
 				description: tool.description,
 				parameters: tool.inputSchema,
 			}))

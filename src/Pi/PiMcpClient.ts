@@ -219,12 +219,16 @@ export const listMcpTools = (
 ): Effect.Effect<Option.Option<ReadonlyArray<McpToolDescriptor>>, McpClientError> =>
 	Effect.map(client.listTools(), (tools) =>
 		decodeTools(
-			tools.map((tool) => ({
-				name: tool.name,
-				description: tool.description ?? "",
-				inputSchema: tool.inputSchema,
-				...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
-			})),
+			tools.map((tool) => {
+				const title = tool.title ?? tool.annotations?.title
+				return {
+					name: tool.name,
+					...(title === undefined ? {} : { title }),
+					description: tool.description ?? "",
+					inputSchema: tool.inputSchema,
+					...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
+				}
+			}),
 		),
 	)
 

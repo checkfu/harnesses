@@ -95,7 +95,7 @@
 	},
 	"dependencies": {
 		"@checkfu/deepseek-durable-objects": "0.0.3",
-		"@checkfu/integrations": "0.0.2",
+		"@checkfu/integrations": "0.0.4",
 		"@checkfu/sdk": "0.0.2",
 		"@cloudflare/computer": "0.11.4",
 		"@earendil-works/chord": "1.8.0",

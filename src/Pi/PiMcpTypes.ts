@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema"
 
 export const McpToolDescriptor = Schema.Struct({
 	name: Schema.String,
+	title: Schema.optionalKey(Schema.String),
 	description: Schema.String,
 	inputSchema: Schema.JsonObject,
 	outputSchema: Schema.optionalKey(Schema.JsonObject),

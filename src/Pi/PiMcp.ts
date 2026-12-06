@@ -120,6 +120,7 @@ export const mcpToolDeclaration = (tool: McpToolDescriptor) => {
 			? tool.outputSchema
 			: undefined
 	return {
+		...(tool.title === undefined ? {} : { title: tool.title }),
 		description: checked ? tool.description : `${tool.description} ${UNCHECKED_INPUT}`.trim(),
 		parameters: checked ? tool.inputSchema : OPEN_SCHEMA,
 		outputSchema,
