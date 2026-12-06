@@ -10,7 +10,13 @@ import {
 	isWireFormatRefusalStopReason,
 	normalizeRefusalAssistantMessage as normalizeWireRefusalAssistantMessage,
 } from "../Providers/Refusals.ts"
+import {
+	PROVIDER_FAILURE_MESSAGE,
+	providerFailureOf,
+	settleProviderFailure,
+} from "../Providers/ProviderFailures.ts"
 import type { Api, AssistantMessage } from "@earendil-works/pi-ai"
+import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow"
 import { GenerationTask, createRegistry, defineExtension, hook } from "@earendil-works/pi-durable"
 
 import type { HarnessTurnOutcome } from "../Harness/TurnContract.ts"
@@ -18,8 +24,6 @@ import { resultBoundsExtension } from "./PiResultBounds.ts"
 import { rejectionProvenanceExtension } from "./PiRejection.ts"
 
 export { DEFAULT_REFUSAL_TEXT, isRefusalAssistantMessage }
-
-export const PROVIDER_FAILURE_MESSAGE = "The model provider returned an error."
 
 const ABORTED_ERROR: TurnFailed = {
 	_tag: "TurnFailed",
@@ -109,6 +113,20 @@ export const createCheckfuRegistry = () => {
 			],
 		}),
 	)
+	registry.install(
+		defineExtension({
+			name: "checkfu-provider-failures",
+			hooks: [
+				hook(GenerationTask, {
+					afterResponse(message) {
+						if (message.stopReason === "error" && !isContextOverflow(message)) {
+							settleProviderFailure(message)
+						}
+					},
+				}),
+			],
+		}),
+	)
 	return registry
 }
 
@@ -141,13 +159,14 @@ export const mapAssistantMessageToOutcome = (
 	modelUsage: ModelUsage,
 ): Exclude<HarnessTurnOutcome, { readonly ok: "paused" }> => {
 	if (message.stopReason === "error") {
+		const failure = providerFailureOf(message)
 		return {
 			ok: false,
 			error: {
 				_tag: "TurnFailed",
-				error_type: "model_request_failed_error",
+				error_type: failure.error_type,
 				model_usage: modelUsage,
-				message: PROVIDER_FAILURE_MESSAGE,
+				message: failure.message,
 				terminal: false,
 			},
 		}
@@ -218,7 +237,10 @@ export const mapAssistantMessageToOutcome = (
 	}
 }
 
-export const mapUnansweredToError = (reason: string | undefined): TurnFailed => {
+export const mapUnansweredToError = (
+	reason: string | undefined,
+	failed?: AssistantMessage,
+): TurnFailed => {
 	if (reason === "no_model") {
 		return {
 			_tag: "TurnFailed",
@@ -227,10 +249,12 @@ export const mapUnansweredToError = (reason: string | undefined): TurnFailed => 
 			terminal: true,
 		}
 	}
+	const failure =
+		reason === "model_error" && failed !== undefined ? providerFailureOf(failed) : undefined
 	return {
 		_tag: "TurnFailed",
-		error_type: "model_request_failed_error",
-		message: PROVIDER_FAILURE_MESSAGE,
+		error_type: failure?.error_type ?? "model_request_failed_error",
+		message: failure?.message ?? PROVIDER_FAILURE_MESSAGE,
 		terminal: false,
 	}
 }

@@ -33,7 +33,7 @@ import { MCP_TURN_KEY, PiAdmittedExecution } from "./Admission.ts"
 import { loadToolSurface, scriptOutputEnv, withScriptBounds } from "./Codemode.ts"
 import type { ScriptOutputLocation } from "./Codemode.ts"
 import type { ModelUsageRecorder } from "./ModelUsageCalls.ts"
-import { PI_HARNESS_SETTINGS } from "./PiContextBudget.ts"
+import { PI_HARNESS_SETTINGS, capOutputTokens } from "./PiContextBudget.ts"
 import { actionsExtension, customToolsExtension } from "./PiActions.ts"
 import {
 	abortOperation,
@@ -338,7 +338,9 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			harness: ({ storage, context, onWake }) => {
 				const models = previewModelRequests(
 					recordModelRequests(
-						sessionProviders.createModels({ currentOperationId, managedProviderFetch }),
+						capOutputTokens(
+							sessionProviders.createModels({ currentOperationId, managedProviderFetch }),
+						),
 						sessionId,
 						admittedTurn,
 						(model) => sessionProviders.pricingFor(model),

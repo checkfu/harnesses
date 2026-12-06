@@ -1,4 +1,5 @@
 import { emptyTokenCounts } from "../Protocol/Usage.ts"
+import { withProviderStatus } from "../Providers/ProviderFailures.ts"
 import { observeProviderRequests } from "../Providers/Runtime.ts"
 import type { ModelPriceEvidence, ProviderRequestObserver } from "../Providers/Runtime.ts"
 import { MAX_QUERY_INTEGER } from "../Protocol/Limits.ts"
@@ -102,6 +103,7 @@ export const recordModelRequests = (
 			let dispatched = false
 			let cancelled = false
 			let accountingFailed = false
+			let status: number | undefined
 			let transport: Promise<void> = Promise.resolve()
 			const ensureActive = () => {
 				if (signal?.aborted === true || turn() !== input.turn) {
@@ -146,7 +148,10 @@ export const recordModelRequests = (
 					}
 					ensureActive()
 					dispatched = true
-					return send()
+					status = undefined
+					const response = await send()
+					status = response.status
+					return response
 				})
 				transport = sent.then(
 					() => undefined,
@@ -168,6 +173,9 @@ export const recordModelRequests = (
 							throw new Error("Model usage admission or settlement failed.")
 						}
 						const message = event.type === "done" ? event.message : event.error
+						if (event.type === "error" && status !== undefined && status >= 400) {
+							withProviderStatus(event.error, status)
+						}
 						const counts = countsOf(message)
 						settling = true
 						await recorder.settle({
