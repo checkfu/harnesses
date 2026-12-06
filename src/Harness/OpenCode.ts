@@ -5,6 +5,8 @@ import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
 import { DEFAULT_ANTHROPIC_BASE_URL } from "../Providers/Catalog.ts"
 import * as Schema from "effect/Schema"
 import type { SessionRequest } from "@opencode/plugin/promise/session"
+import type { OpenCodeInput } from "agents/harness/opencode"
+import { hasImages } from "./ImageInput.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type { CapabilityStartContext, LifecycleJobContext } from "agents/lifecycle"
@@ -492,7 +494,17 @@ export const openOpenCode = async (options: {
 			}
 			try {
 				assertActive(request, signal)
-				await harness.submit(operation.text, { operationId: operation.operation })
+				const input: OpenCodeInput =
+					operation.first && hasImages(request.images)
+						? {
+								text: operation.text,
+								files: request.images.map(({ media_type, data }) => ({
+									uri: `data:${media_type};base64,${data}`,
+									source: { type: "inline" },
+								})),
+						  }
+						: operation.text
+				await harness.submit(input, { operationId: operation.operation })
 			} catch (error) {
 				closePreviews()
 				throw error

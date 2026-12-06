@@ -23,6 +23,7 @@ export {
 	HarnessImage,
 	HarnessImages,
 	MAX_IMAGE_INPUT_BYTES,
+	harnessAcceptsImages,
 	HarnessTurnRequest,
 	HarnessTurnOutcome,
 	turnOperationId,

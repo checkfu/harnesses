@@ -8,6 +8,7 @@ export {
 	HarnessImage,
 	HarnessImages,
 	MAX_IMAGE_INPUT_BYTES,
+	harnessAcceptsImages,
 	HarnessRecoveredTurn,
 	HarnessTurnOutcome,
 	HarnessTurnRequest,

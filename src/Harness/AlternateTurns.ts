@@ -17,6 +17,7 @@ import type { SqliteTurnFence } from "../Pi/TurnFence.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
 import { failedHarnessTurn, interruptedTurn, unavailableModelCredential } from "./HarnessTurn.ts"
 import type { AlternateHarness, HarnessDriverOutcome, HarnessTurnDriver } from "./HarnessTurn.ts"
+import { hasImages, imageInputLimit } from "./ImageInput.ts"
 
 const HARNESS = "checkfu-session-harness"
 const MODEL_BINDING = "harness-model-binding"
@@ -29,7 +30,7 @@ const legacyUsageKey = (id: string, pause: string) => `harness-pause-usage:${id}
 const usageKey = (id: string, segment: number) => `harness-span-usage:${id}:${segment}`
 const IMAGES_UNSUPPORTED = {
 	error_type: "image_input_unsupported",
-	message: "This harness cannot pass images to its model. Use the Pi harness or send text only.",
+	message: "Choose a harness and model that support images, or send text only.",
 }
 const zeroUsage: ModelUsage = { input_tokens: 0, output_tokens: 0 }
 type Paused = Extract<HarnessTurnOutcome, { readonly ok: "paused" }>
@@ -70,6 +71,7 @@ type TurnStorage = Pick<DurableStorage, "transactionSync"> & {
 	readonly kv: Pick<DurableStorage["kv"], "get" | "put">
 }
 interface RuntimeControls {
+	readonly supportsImageInput: (request: AlternateTurnRequest) => boolean
 	readonly checkModelCredential?: (
 		request: AlternateTurnRequest,
 		signal: AbortSignal,
@@ -367,9 +369,6 @@ export const makeAlternateTurns = (
 				true,
 			)
 		}
-		if (input.images !== undefined && input.images.length > 0) {
-			return failedHarnessTurn(IMAGES_UNSUPPORTED.error_type, IMAGES_UNSUPPORTED.message, true)
-		}
 		const existing = receipt(id)
 		if (existing !== undefined) {
 			return existing
@@ -416,6 +415,14 @@ export const makeAlternateTurns = (
 			pending.turn !== input.turn
 		) {
 			return mismatch()
+		}
+		if (hasImages(pending.images)) {
+			const refusal = runtime.supportsImageInput(pending)
+				? imageInputLimit({ text: pending.text, images: pending.images })
+				: IMAGES_UNSUPPORTED
+			if (refusal !== undefined) {
+				return failedHarnessTurn(refusal.error_type, refusal.message, true)
+			}
 		}
 		const binding = readModelBinding(storage.kv, MODEL_BINDING)
 		const previousBinding = binding ?? lastRequest()
