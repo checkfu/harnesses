@@ -64,10 +64,12 @@ export const previewModelRequests = (
 	sessionId: string,
 	request: () => PreviewRequest | undefined,
 	publish: (packet: PreviewPacket) => void,
+	/** Model requests of subagents, whose text is not the turn's reply. */
+	unpreviewed: (providerSessionId: string | undefined) => boolean = () => false,
 ): MutableModels => ({
 	...models,
 	streamSimple: (model, context, options) => {
-		const owner = request()
+		const owner = unpreviewed(options?.sessionId) ? undefined : request()
 		const source = models.streamSimple(model, context, options)
 		return owner === undefined ? source : observeSessionPreviews(source, sessionId, owner, publish)
 	},

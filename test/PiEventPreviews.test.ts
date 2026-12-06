@@ -1,7 +1,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai"
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream"
 import { expect, it } from "vitest"
-import { observeSessionPreviews } from "../src/Pi/PiEventPreviews.ts"
+import { observeSessionPreviews, previewModelRequests } from "../src/Pi/PiEventPreviews.ts"
 import type { PreviewPacket } from "../src/Harness/TurnPreviews.ts"
 
 it("indexes the text blocks of one reply and emits only a thinking start", async () => {
@@ -59,4 +59,51 @@ it("indexes the text blocks of one reply and emits only a thinking start", async
 		[1, "Sec", 2],
 		[1, "ond", 3],
 	])
+})
+
+it("leaves a subagent's model requests out of the turn's previews", async () => {
+	const partial: AssistantMessage = {
+		role: "assistant",
+		content: [],
+		api: "openai-responses",
+		provider: "preview-fixture",
+		model: "preview-fixture",
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		stopReason: "stop",
+		timestamp: 7,
+	}
+	const streamSimple = () => {
+		const stream = createAssistantMessageEventStream()
+		stream.push({ type: "text_delta", contentIndex: 0, delta: "text", partial })
+		stream.push({ type: "done", reason: "stop", message: partial })
+		return stream
+	}
+	const packets: Array<PreviewPacket> = []
+	const models = previewModelRequests(
+		{ streamSimple } as unknown as Parameters<typeof previewModelRequests>[0],
+		"sess_preview",
+		() => ({ turn: 1, segment: 1 }),
+		(packet) => packets.push(packet),
+		(providerSessionId) => providerSessionId === "child",
+	)
+	const drain = async (sessionId: string) => {
+		for await (const _event of models.streamSimple(
+			undefined as never,
+			undefined as never,
+			{ sessionId },
+		)) {
+			// Draining runs the observer.
+		}
+	}
+	await drain("child")
+	expect(packets).toEqual([])
+	await drain("root")
+	expect(packets.length).toBeGreaterThan(0)
 })

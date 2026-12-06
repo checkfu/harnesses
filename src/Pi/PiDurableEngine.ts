@@ -64,6 +64,8 @@ import type {
 	HarnessTurnRequest,
 } from "../Harness/TurnContract.ts"
 import { hasImages, imageRefusal, userInput } from "./PiImages.ts"
+import { SUBAGENT_TOOL_NAME, subagentCredentialConflict } from "../Protocol/Subagents.ts"
+import { subagentChildren, subagentRequestId } from "./Subagent.ts"
 
 export interface PiDurableBackend {
 	readonly withLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
@@ -216,54 +218,103 @@ export const readTurnToolEvents = async (
 	if (head === undefined) {
 		return []
 	}
-	const bounds = boundToolEvents(turn, mcpToolOf, calls)
-	const askedBy = new Map<string, TaskId | undefined>()
-	const visit = (entry: EntryRecord) => {
-		for (const message of entry.model ?? []) {
-			if (message.role === "assistant") {
-				if (message.stopReason !== "toolUse") {
-					continue
-				}
-				bounds.round()
-				for (const block of message.content) {
-					if (block.type === "toolCall") {
-						askedBy.set(block.id, entry.byTaskId)
-						bounds.use({ id: block.id, name: block.name, input: block.arguments })
+	const base: McpToolOf = mcpToolOf ?? (() => undefined)
+	let scoped = base
+	const delegations = new Set<string>()
+	const delegatedBy = new Set<TaskId>()
+	const bounds = boundToolEvents(turn, (name) => scoped(name), calls)
+	const visitAll = async (
+		entries: AsyncIterable<EntryRecord>,
+		subagent_id: string | undefined,
+	): Promise<boolean> => {
+		const askedBy = new Map<string, TaskId | undefined>()
+		const visit = (entry: EntryRecord) => {
+			for (const message of entry.model ?? []) {
+				if (message.role === "assistant") {
+					if (message.stopReason !== "toolUse") {
+						continue
 					}
+					bounds.round()
+					for (const block of message.content) {
+						if (block.type === "toolCall") {
+							if (subagent_id === undefined && block.name === SUBAGENT_TOOL_NAME) {
+								delegations.add(block.id)
+							}
+							askedBy.set(block.id, entry.byTaskId)
+							bounds.use({
+								id: block.id,
+								name: block.name,
+								input: block.arguments,
+								...(subagent_id === undefined ? {} : { subagent_id }),
+							})
+						}
+					}
+				} else if (
+					message.role === "toolResult" &&
+					entry.byTaskId !== undefined &&
+					entry.byTaskId !== askedBy.get(message.toolCallId)
+				) {
+					if (subagent_id === undefined && delegations.has(message.toolCallId)) {
+						delegatedBy.add(entry.byTaskId)
+					}
+					const rejected = rejectionIn(message.details)
+					bounds.result({
+						id: message.toolCallId,
+						task_id: entry.byTaskId,
+						content: message.content.map((block) => ({
+							type: "text",
+							text: block.type === "text" ? block.text : `[${block.mimeType} image]`,
+						})),
+						is_error: message.isError,
+						...(cutBeforeStored(entry) || message.content.some((block) => block.type !== "text")
+							? { truncated: true as const }
+							: {}),
+						...(Predicate.hasProperty(message.details, MCP_UNCONFIRMED_KEY) &&
+						message.details[MCP_UNCONFIRMED_KEY] === true
+							? { unconfirmed: true as const }
+							: {}),
+						...(rejected === undefined ? {} : { rejected }),
+						...(waitedOnAnAnswer(message.details) ? { use_published: true as const } : {}),
+					})
 				}
-			} else if (
-				message.role === "toolResult" &&
-				entry.byTaskId !== undefined &&
-				entry.byTaskId !== askedBy.get(message.toolCallId)
-			) {
-				const rejected = rejectionIn(message.details)
-				bounds.result({
-					id: message.toolCallId,
-					task_id: entry.byTaskId,
-					content: message.content.map((block) => ({
-						type: "text",
-						text: block.type === "text" ? block.text : `[${block.mimeType} image]`,
-					})),
-					is_error: message.isError,
-					...(cutBeforeStored(entry) || message.content.some((block) => block.type !== "text")
-						? { truncated: true as const }
-						: {}),
-					...(Predicate.hasProperty(message.details, MCP_UNCONFIRMED_KEY) &&
-					message.details[MCP_UNCONFIRMED_KEY] === true
-						? { unconfirmed: true as const }
-						: {}),
-					...(rejected === undefined ? {} : { rejected }),
-					...(waitedOnAnAnswer(message.details) ? { use_published: true as const } : {}),
-				})
 			}
 		}
-	}
-	for await (const entry of turnEntries(conversation, record.entry, head)) {
-		if (AssistantEntry.is(entry) || ToolResultEntry.is(entry)) {
-			visit(entry)
-			if (bounds.complete()) {
-				break
+		for await (const entry of entries) {
+			if (AssistantEntry.is(entry) || ToolResultEntry.is(entry)) {
+				visit(entry)
+				if (bounds.complete()) {
+					return true
+				}
 			}
+		}
+		return false
+	}
+	if (
+		(await visitAll(turnEntries(conversation, record.entry, head), undefined)) ||
+		delegations.size === 0
+	) {
+		return bounds.events()
+	}
+	for (const child of await subagentChildren(pi, turn, record.entry)) {
+		// A settled turn's children all answered into it; a later turn's children are not this turn's.
+		if (record.status !== "placed" && !delegatedBy.has(child.owner)) {
+			continue
+		}
+		const [input, childConversation] = await Promise.all([
+			pi.commit(
+				(tx) =>
+					tx.submissionByRequest(child.conversation, subagentRequestId(child.owner)),
+				BACKGROUND_CONTEXT,
+			),
+			pi.conversation(child.conversation, BACKGROUND_CONTEXT),
+		])
+		if (input?.type !== "input" || input.entry === undefined || childConversation === undefined) {
+			continue
+		}
+		scoped = child.toolOf(base)
+		bounds.round()
+		if (await visitAll(turnEntries(childConversation, input.entry), child.subagent_id)) {
+			break
 		}
 	}
 	return bounds.events()
@@ -648,7 +699,7 @@ const admitPiTurn = (
 	)
 
 // Pi stores the filter by name and reads nothing else of a registration.
-const builtinFilter = (names: ReadonlyArray<string>): NonNullable<AgentChange["tools"]> | null =>
+const toolFilter = (names: ReadonlyArray<string>): NonNullable<AgentChange["tools"]> | null =>
 	names.length === 0
 		? null
 		: { remove: names.map((name) => ({ name }) as unknown as ToolRegistration) }
@@ -663,9 +714,10 @@ const admitPiTurnUnderWay = (
 		tools:
 			request.repliesOnly === true
 				? []
-				: builtinFilter(
-						request.builtins === undefined ? [] : disabledBuiltinTools(request.builtins),
-					),
+				: toolFilter([
+						...(request.builtins === undefined ? [] : disabledBuiltinTools(request.builtins)),
+						...(request.subagents === undefined ? [SUBAGENT_TOOL_NAME] : []),
+					]),
 		model: { provider: request.provider, modelId: request.modelId },
 		thinkingLevel: turnThinkingLevel(
 			request.effort,
@@ -977,6 +1029,10 @@ export const runPiDurableTurn = Effect.fn("PiDurableEngine.runTurn")(function* (
 	request: HarnessTurnRequest,
 ): Effect.fn.Return<HarnessTurnOutcome> {
 	const operationId = request.operationId
+	const conflict = subagentCredentialConflict(request, request.subagents)
+	if (conflict !== undefined) {
+		return failedHarnessTurn("subagent_credential_conflict", conflict, true)
+	}
 	if (hasImages(request.images)) {
 		const refusal = imageRefusal(
 			backend.model?.(request.provider, request.modelId),

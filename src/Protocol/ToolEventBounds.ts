@@ -40,6 +40,8 @@ export interface TranscriptToolUse {
 	readonly name: string
 	readonly input: Schema.Json
 	readonly truncated?: true
+	/** The tool use ID of the subagent call whose child made this call. */
+	readonly subagent_id?: string
 }
 
 export interface TranscriptToolResult {
@@ -160,6 +162,7 @@ export const boundToolEvents = (
 			}
 			const tool_use_id = toolUseId(turn, result.task_id)
 			const mcp = mcpToolOf(call.name)
+			const subagent = call.subagent_id === undefined ? {} : { subagent_id: call.subagent_id }
 			const resultEvent: ToolEvent = {
 				type: "tool_result",
 				tool_use_id,
@@ -169,6 +172,7 @@ export const boundToolEvents = (
 				...(result.unconfirmed === true ? { unconfirmed: true as const } : {}),
 				...(result.rejected === undefined ? {} : { rejected: result.rejected }),
 				...(mcp === undefined ? {} : { mcp: true as const }),
+				...subagent,
 			}
 			slots[slot] = waited
 				? [resultEvent]
@@ -181,6 +185,7 @@ export const boundToolEvents = (
 							...(fits && call.truncated !== true ? {} : { truncated: true as const }),
 							...(mcp === undefined ? {} : { mcp_server_name: mcp.server }),
 							...(mcp?.permission === "allow" ? { evaluated_permission: "allow" as const } : {}),
+							...subagent,
 						},
 						resultEvent,
 					]

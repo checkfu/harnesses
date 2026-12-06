@@ -53,6 +53,7 @@ export const ToolUse = Schema.Struct({
 	truncated: Schema.optionalKey(Schema.Literal(true)),
 	mcp_server_name: Schema.optionalKey(McpServerName),
 	evaluated_permission: Schema.optionalKey(Schema.Literal("allow")),
+	subagent_id: Schema.optionalKey(ResourceId),
 })
 export type ToolUse = typeof ToolUse.Type
 
@@ -65,6 +66,7 @@ export const ToolResult = Schema.Struct({
 	rejected: Schema.optionalKey(ToolRejection),
 	mcp: Schema.optionalKey(Schema.Literal(true)),
 	unconfirmed: Schema.optionalKey(Schema.Literal(true)),
+	subagent_id: Schema.optionalKey(ResourceId),
 })
 export type ToolResult = typeof ToolResult.Type
 

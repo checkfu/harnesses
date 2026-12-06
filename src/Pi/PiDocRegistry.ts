@@ -1,3 +1,4 @@
+import { BuiltinTools } from "../Protocol/BuiltinTools.ts"
 import { ModelUsage, NonNegativeInt } from "../Protocol/SessionFields.ts"
 
 import { defineDoc, defineDocFamily } from "@earendil-works/pi-durable"
@@ -104,12 +105,30 @@ export const SessionSystemContext = defineDoc<SystemContextState>({
 	initial: (): SystemContextState => ({ text: "", updated_at: 0 }),
 })
 
+const SubagentState = Schema.Struct({
+	agent: Schema.String,
+	builtins: Schema.optionalKey(BuiltinTools),
+})
+type SubagentState = typeof SubagentState.Type
+
+/** Which listed agent a child conversation runs as; `agent` is empty for a copy of the delegating agent. */
+export const SubagentDoc = defineDoc<SubagentState>({
+	kind: "checkfu.subagent",
+	version: 1,
+	checkpointWhen: () => true,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: (): SubagentState => ({ agent: "" }),
+})
+
 export const CHECKFU_PI_DOCS: ReadonlyArray<CheckfuPiDocSpec> = Object.freeze([
 	{ token: ActiveUsage, schema: ActiveUsageState },
 	{ token: SettledUsage, schema: SettledUsageState },
 	{ token: PausedUsage, schema: PausedUsageState },
 	{ token: OperationTurn, schema: OperationTurnState },
 	{ token: SessionSystemContext, schema: SystemContextState },
+	{ token: SubagentDoc, schema: SubagentState },
 ])
 
 type ServiceFreeSchema = Schema.Top & {

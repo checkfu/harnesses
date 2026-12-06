@@ -22,6 +22,15 @@ export {
 	BuiltinTools,
 } from "../Protocol/BuiltinTools.ts"
 export type { BuiltinToolConfig } from "../Protocol/BuiltinTools.ts"
+export {
+	MAX_CONCURRENT_SUBAGENTS,
+	MAX_SUBAGENT_AGENTS,
+	MAX_SUBAGENT_TOOL_ROUNDS,
+	SUBAGENT_TOOL_NAME,
+	SubagentAgent,
+	Subagents,
+	subagentCredentialConflict,
+} from "../Protocol/Subagents.ts"
 export type { PreviewPacket, PreviewRequest } from "../Harness/TurnPreviews.ts"
 export {
 	AgentToolsText,

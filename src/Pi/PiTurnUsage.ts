@@ -1,7 +1,7 @@
 import type { ModelUsage } from "../Protocol/SessionFields.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { ROOT_CONVERSATION_ID, UsageDoc } from "@earendil-works/pi-durable"
-import type { Harness, Tx } from "@earendil-works/pi-durable"
+import type { ConversationId, Cursor, Harness, Tx } from "@earendil-works/pi-durable"
 import {
 	ACTIVE_USAGE_DOC_VERSION,
 	ActiveUsage,
@@ -62,15 +62,36 @@ const copyModelUsage = (usage: ModelUsage): ModelUsage => ({
 			}),
 })
 
+const SUBAGENT_PAGE = 64
+
+/** The root conversation and its subagents' conversations, whose ledgers make up the session's spend. */
+const spendingConversations = async (tx: Tx): Promise<Array<ConversationId>> => {
+	const ids = [ROOT_CONVERSATION_ID]
+	let cursor: Cursor | undefined
+	do {
+		const page = await tx.scanConversations(
+			{ ownerConversationId: ROOT_CONVERSATION_ID },
+			SUBAGENT_PAGE,
+			cursor,
+		)
+		ids.push(...page.items.map(({ id }) => id))
+		cursor = page.next
+	} while (cursor !== undefined)
+	return ids
+}
+
 const totalUsage = async (tx: Tx): Promise<UsageCounters> => {
-	const ledger = await tx.doc(UsageDoc, ROOT_CONVERSATION_ID)
+	const ledgers = []
+	for (const id of await spendingConversations(tx)) {
+		ledgers.push(await tx.doc(UsageDoc, id))
+	}
 	let input_tokens = 0
 	let output_tokens = 0
 	let cache_read_input_tokens = 0
 	let cache_creation_input_tokens = 0
 	let cache_creation_5m_input_tokens = 0
 	let cache_creation_1h_input_tokens = 0
-	for (const usage of Object.values(ledger.models)) {
+	for (const usage of ledgers.flatMap((ledger) => Object.values(ledger.models))) {
 		input_tokens += usage.input
 		output_tokens += usage.output
 		cache_read_input_tokens += usage.cacheRead
