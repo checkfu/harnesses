@@ -19,12 +19,30 @@ describe("the gate before a tool runs", () => {
 		expect(gateDecision({ name: "read" }, asks)).toEqual({ kind: "run" })
 	})
 
-	it("refuses approval in an automation session and allows tools that do not need it", () => {
-		expect(gateDecision({ name: "mcp__docs__deploy" }, asks, true)).toMatchObject({
+	it("refuses approval when an automation session refuses approvals, and runs the rest", () => {
+		const refusing = { custom_tools: "wait", approvals: "refuse" } as const
+		expect(gateDecision({ name: "mcp__docs__deploy" }, asks, refusing)).toMatchObject({
 			kind: "refuse",
 			message: expect.stringContaining("started by an automation"),
 		})
-		expect(gateDecision({ name: "mcp__docs__search" }, asks, true)).toEqual({ kind: "run" })
+		expect(gateDecision({ name: "mcp__docs__search" }, asks, refusing)).toEqual({ kind: "run" })
+	})
+
+	it("asks when an automation session waits for approvals, but refuses a script's call", () => {
+		const waiting = { custom_tools: "refuse", approvals: "wait" } as const
+		expect(gateDecision({ name: "mcp__docs__deploy" }, asks, waiting)).toEqual({
+			kind: "ask",
+			server: "docs",
+			tool: "deploy",
+		})
+		const scripted = gateDecision(
+			{ name: "mcp__docs__deploy", parent: { taskId: 7 as never, callId: "c1" } },
+			asks,
+			waiting,
+		)
+		expect(scripted.kind === "refuse" ? scripted.message : "").toContain(
+			"which a script cannot wait for",
+		)
 	})
 
 	it("refuses a script's call to a tool that asks, telling the model to call it directly", () => {

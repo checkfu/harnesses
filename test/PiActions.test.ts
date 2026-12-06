@@ -558,6 +558,88 @@ describe("an operation that waits on a custom tool", () => {
 		}
 	})
 
+	it.each(["wait", "refuse"] as const)(
+		"lets an unattended session with approvals %s decide whether an MCP tool that asks waits",
+		async (approvals) => {
+			const executed: Array<string> = []
+			const toolOf = (name: string) =>
+				name === "mcp__docs__deploy"
+					? { server: "docs", tool: "deploy", permission: "ask" as const }
+					: undefined
+			const registry = createCheckfuRegistry()
+			registry.install(
+				actionsExtension(toolOf, undefined, undefined, () => ({
+					custom_tools: "refuse",
+					approvals,
+				})),
+			)
+			registry.install({
+				name: "docs",
+				tools: [
+					{
+						name: "mcp__docs__deploy",
+						description: "Deploy the docs.",
+						parameters: { type: "object", properties: {} },
+						execute: async () => {
+							executed.push("deploy")
+							return { output: [{ type: "text" as const, text: "deployed" }] }
+						},
+					},
+				],
+			})
+			const scripted = makeScriptedPiModels(async (model, context) => {
+				const last = context.messages.at(-1)
+				return last?.role === "toolResult"
+					? makeAssistantReply(
+							model,
+							null,
+							last.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+							1,
+							1,
+						)
+					: {
+							...makeAssistantReply(model, null, "", 1, 1),
+							content: [{ type: "toolCall", id: "d1", name: "mcp__docs__deploy", arguments: {} }],
+							stopReason: "toolUse",
+						}
+			})
+			const backend = await createInMemoryPiDurableBackend(scripted, 1, registry, undefined, {
+				mcpToolOf: toolOf,
+			})
+			try {
+				const outcome = await Effect.runPromise(runPiDurableTurn(backend, request))
+				if (approvals === "refuse") {
+					expect(outcome).toMatchObject({
+						ok: true,
+						reply: { text: expect.stringContaining("started by an automation") },
+					})
+					expect(executed).toEqual([])
+					return
+				}
+				expect(outcome).toMatchObject({
+					ok: "paused",
+					calls: [{ awaits: "confirmation", name: "deploy", mcp_server_name: "docs" }],
+				})
+				const id = outcome.ok === "paused" ? outcome.calls[0]!.tool_use_id : ""
+				expect(
+					await Effect.runPromise(
+						answerPiDurableCall(backend, id, {
+							type: "confirmation",
+							allow: true,
+							deny_message: "",
+						}),
+					),
+				).toBe("delivered")
+				expect(
+					await Effect.runPromise(recoverPiDurableTurn(backend, request.operationId)),
+				).toMatchObject({ ok: true, reply: { text: "deployed" } })
+				expect(executed).toEqual(["deploy"])
+			} finally {
+				await backend.close()
+			}
+		},
+	)
+
 	it("reports the parked call with its checked arguments, and settles once it is answered", async () => {
 		const backend = await open()
 		try {
