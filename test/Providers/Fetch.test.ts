@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
 import { PassThrough } from "node:stream"
+import { Dispatcher1Wrapper, MockAgent } from "undici"
 import { expect, it } from "vitest"
 import { createNoRedirectProviderFetch } from "../../src/Providers/Runtime.ts"
 
@@ -39,74 +40,40 @@ it.skipIf("Bun" in globalThis)(
 		const directPort = (directServer.address() as { port: number }).port
 		const directBaseUrl = `http://127.0.0.1:${directPort}/v1`
 		const directRequestUrl = `${directBaseUrl}/responses`
+		const mocks = new MockAgent()
+		mocks.disableNetConnect()
+		const dispatcher = new Dispatcher1Wrapper(mocks)
 		try {
-			interface NodeDispatchHandler {
-				readonly onConnect: (abort: () => void) => void
-				readonly onHeaders: (
-					statusCode: number,
-					headers: ReadonlyArray<Buffer>,
-					resume: () => void,
-					statusText: string,
-				) => void
-				readonly onData: (chunk: Buffer) => void
-				readonly onComplete: (trailers: ReadonlyArray<Buffer>) => void
-			}
 			const realGuardedFetch = createNoRedirectProviderFetch(directBaseUrl)
-
-			let dispatcherHits = 0
-			const customDispatcher = {
-				dispatch(_opts: unknown, handler: NodeDispatchHandler) {
-					dispatcherHits += 1
-					handler.onConnect(() => undefined)
-					handler.onHeaders(
-						200,
-						[Buffer.from("content-type"), Buffer.from("text/plain")],
-						() => undefined,
-						"OK",
-					)
-					handler.onData(Buffer.from("from-configured-transport"))
-					handler.onComplete([])
-					return true
-				},
-			}
-			const transportInit: RequestInit = {
+			const provider = mocks.get(new URL(directBaseUrl).origin)
+			const transportInit = {
 				method: "POST",
 				headers: { "x-provider-test": "transport-routing" },
 				body: JSON.stringify({ input: "routed" }),
 				keepalive: false,
 				redirect: "follow",
-			}
-			Object.defineProperty(transportInit, "dispatcher", {
-				value: customDispatcher,
-				enumerable: true,
-				configurable: true,
-			})
+				dispatcher,
+			} satisfies RequestInit & { readonly dispatcher: Dispatcher1Wrapper }
+			provider
+				.intercept({ path: "/v1/responses", method: "POST", headers: transportInit.headers })
+				.reply(200, "from-configured-transport", {
+					headers: { "content-type": "text/plain" },
+				})
+
 			const routedResponse = await realGuardedFetch(directRequestUrl, transportInit)
 			expect(routedResponse.status).toBe(200)
 			expect(await routedResponse.text()).toBe("from-configured-transport")
-			expect(dispatcherHits).toBe(1)
 			expect(directReceived).toHaveLength(0)
 
-			const redirectDispatcher = {
-				dispatch(_opts: unknown, handler: NodeDispatchHandler) {
-					handler.onConnect(() => undefined)
-					handler.onHeaders(
-						302,
-						[Buffer.from("location"), Buffer.from("https://evil.example/steal")],
-						() => undefined,
-						"Found",
-					)
-					handler.onComplete([])
-					return true
-				},
-			}
-			const redirectInit: RequestInit = { redirect: "follow" }
-			Object.defineProperty(redirectInit, "dispatcher", {
-				value: redirectDispatcher,
-				enumerable: true,
-				configurable: true,
+			provider.intercept({ path: "/v1/responses" }).reply(302, "", {
+				headers: { location: "https://example.invalid/redirected" },
 			})
+			const redirectInit = {
+				redirect: "follow",
+				dispatcher,
+			} satisfies RequestInit & { readonly dispatcher: Dispatcher1Wrapper }
 			await expect(realGuardedFetch(directRequestUrl, redirectInit)).rejects.toThrow(/redirect/i)
+			mocks.assertNoPendingInterceptors()
 			expect(directReceived).toHaveLength(0)
 
 			const directKeepaliveRes = await fetch(directRequestUrl, {
@@ -221,6 +188,7 @@ it.skipIf("Bun" in globalThis)(
 			expect(observedStreamErrors).toEqual([uploadError])
 		} finally {
 			directServer.close()
+			await dispatcher.close()
 		}
 	},
 )
