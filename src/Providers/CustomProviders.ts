@@ -25,17 +25,8 @@ const UTF8_ENCODER = new TextEncoder()
 
 export const utf8ByteLength = (value: string): number => UTF8_ENCODER.encode(value).byteLength
 
-/**
- * Computes the exact Alchemy-packed secret string written by
- * `WorkerRuntimeContext.set` (`packEnvValueKeepRedacted(Redacted.make(raw))`)
- * for plan-time `Config` bindings uploaded to Cloudflare Workers.
- */
-export const packAlchemyConfigEnvValue = (value: string): string =>
-	JSON.stringify({ _tag: "Redacted", value })
-
 export interface AssertWorkerEnvByteLimitOptions {
 	readonly maxBytes?: number
-	readonly packedConfigBinding?: boolean
 	readonly alreadyEncoded?: boolean
 }
 
@@ -45,10 +36,9 @@ export const assertCloudflareWorkerEnvByteLimit = (
 	options?: AssertWorkerEnvByteLimitOptions,
 ): void => {
 	const maxBytes = options?.maxBytes ?? CLOUDFLARE_WORKER_ENV_VAR_MAX_BYTES
-	const wireValue = options?.packedConfigBinding ? packAlchemyConfigEnvValue(value) : value
-	const bytes = utf8ByteLength(wireValue)
+	const bytes = utf8ByteLength(value)
 	if (bytes > maxBytes) {
-		const verb = options?.packedConfigBinding || options?.alreadyEncoded ? "encodes to" : "is"
+		const verb = options?.alreadyEncoded ? "encodes to" : "is"
 		throw new CustomProviderConfigError(
 			`${envName} ${verb} ${bytes} UTF-8 bytes, exceeding Cloudflare Workers' ${maxBytes}-byte environment variable limit. Reduce custom provider entries, headers, or model overrides and try again.`,
 		)
@@ -366,9 +356,14 @@ export interface CustomProviderCredentialsValidationResult {
 	readonly missingCredentialErrors: ReadonlyArray<string>
 }
 
+/**
+ * Validates raw header values. Supply the host's secret encoder when its
+ * deployed bindings wrap values before applying Cloudflare's byte limit.
+ */
 export const validateCustomProviderCredentials = (
 	customProviders: ReadonlyArray<ProviderSpec>,
 	env: Readonly<Record<string, string | undefined>>,
+	encodeSecret?: (value: string) => string,
 ): CustomProviderCredentialsValidationResult => {
 	const bearerSecretEnvs = new Set(
 		customProviders.flatMap((custom) => (custom.auth.kind === "bearer" ? [custom.auth.env] : [])),
@@ -392,10 +387,11 @@ export const validateCustomProviderCredentials = (
 			)
 			continue
 		}
-		const packedBytes = utf8ByteLength(packAlchemyConfigEnvValue(value))
-		if (packedBytes > CLOUDFLARE_WORKER_ENV_VAR_MAX_BYTES) {
+		const bytes = utf8ByteLength(encodeSecret?.(value) ?? value)
+		if (bytes > CLOUDFLARE_WORKER_ENV_VAR_MAX_BYTES) {
+			const verb = encodeSecret === undefined ? "is" : "encodes to"
 			invalidCredentialErrors.push(
-				`${secretEnv} encodes to ${packedBytes} UTF-8 bytes, exceeding Cloudflare Workers' ${CLOUDFLARE_WORKER_ENV_VAR_MAX_BYTES}-byte secret limit.`,
+				`${secretEnv} ${verb} ${bytes} UTF-8 bytes, exceeding Cloudflare Workers' ${CLOUDFLARE_WORKER_ENV_VAR_MAX_BYTES}-byte secret limit.`,
 			)
 		}
 	}
@@ -418,11 +414,12 @@ export const validateCustomProviderCredentials = (
 export const assertValidCustomProviderCredentials = (
 	customProviders: ReadonlyArray<ProviderSpec>,
 	env: Readonly<Record<string, string | undefined>>,
+	encodeSecret?: (value: string) => string,
 ): void => {
 	if (customProviders.length === 0) {
 		return
 	}
-	const result = validateCustomProviderCredentials(customProviders, env)
+	const result = validateCustomProviderCredentials(customProviders, env, encodeSecret)
 	if (result.invalidCredentialErrors.length > 0) {
 		throw new CustomProviderConfigError(result.invalidCredentialErrors.join(" "))
 	}

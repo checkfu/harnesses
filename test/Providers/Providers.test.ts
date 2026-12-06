@@ -46,7 +46,6 @@ import {
 	inferProviderForApiKey,
 	isCustomProviderSecretEnv,
 	isValidHeaderValue,
-	packAlchemyConfigEnvValue,
 	parseCustomProviderCatalog,
 	parseCustomProvidersManifest,
 	parseLoopbackBaseUrl,
@@ -4704,25 +4703,11 @@ describe("harness providers custom format-compatible providers", () => {
 		expect(() =>
 			assertCloudflareWorkerEnvByteLimit("CHECKFU_PROVIDERS", multibyteOverLimit),
 		).toThrow(/CHECKFU_PROVIDERS.*5121 UTF-8 bytes.*5120-byte/i)
-		const packedOverflowManifest = JSON.stringify({
-			acme: {
-				format: "openai-responses",
-				base_url: "https://api.acme.example/v1",
-				auth: { type: "none" },
-				headers: Object.fromEntries(
-					Array.from({ length: 300 }, (_, index) => [`x-h-${String(index).padStart(3, "0")}`, "v"]),
-				),
-			},
-		})
-		expect(utf8ByteLength(packedOverflowManifest)).toBeLessThan(CLOUDFLARE_WORKER_ENV_VAR_MAX_BYTES)
-		expect(utf8ByteLength(packAlchemyConfigEnvValue(packedOverflowManifest))).toBeGreaterThan(
-			CLOUDFLARE_WORKER_ENV_VAR_MAX_BYTES,
-		)
 		expect(() =>
-			assertCloudflareWorkerEnvByteLimit("CHECKFU_PROVIDERS", packedOverflowManifest, {
-				packedConfigBinding: true,
+			assertCloudflareWorkerEnvByteLimit("CHECKFU_PROVIDERS", multibyteOverLimit, {
+				alreadyEncoded: true,
 			}),
-		).toThrow(/CHECKFU_PROVIDERS encodes to \d+ UTF-8 bytes.*5120-byte/i)
+		).toThrow(/CHECKFU_PROVIDERS encodes to 5121 UTF-8 bytes.*5120-byte/i)
 		expect(isValidHeaderValue("Basic dXNlcjpwYXNz")).toBe(true)
 		expect(isValidHeaderValue("a\tb")).toBe(true)
 		expect(isValidHeaderValue("line1\nline2")).toBe(false)
@@ -4730,30 +4715,40 @@ describe("harness providers custom format-compatible providers", () => {
 		expect(isValidHeaderValue("nul\u0000byte")).toBe(false)
 		expect(isValidHeaderValue("tok-東京")).toBe(false)
 
-		// Packed 5 KiB secret binding limit & whitespace rejection on custom credentials
+		// The host supplies the encoder for packed secret bindings.
 		const xaiOnly = [fromObject[0]!]
-		expect(utf8ByteLength(packAlchemyConfigEnvValue("k".repeat(5090)))).toBe(
-			CLOUDFLARE_WORKER_ENV_VAR_MAX_BYTES,
-		)
 		expect(
 			validateCustomProviderCredentials(xaiOnly, {
-				CHECKFU_PROVIDER_SECRET_XAI_API_KEY: "k".repeat(5090),
-				CHECKFU_PROVIDER_SECRET_XAI_GW_TOKEN: "t".repeat(5090),
+				CHECKFU_PROVIDER_SECRET_XAI_API_KEY: "k".repeat(5120),
+				CHECKFU_PROVIDER_SECRET_XAI_GW_TOKEN: "t".repeat(5120),
 			}).ok,
 		).toBe(true)
+		const encodeSecret = (value: string) => "wrapped:" + value
+		expect(
+			validateCustomProviderCredentials(
+				xaiOnly,
+				{
+					CHECKFU_PROVIDER_SECRET_XAI_API_KEY: "k".repeat(5112),
+					CHECKFU_PROVIDER_SECRET_XAI_GW_TOKEN: "t".repeat(5112),
+				},
+				encodeSecret,
+			).ok,
+		).toBe(true)
 		const oversizedPrimaryCred = validateCustomProviderCredentials(xaiOnly, {
-			CHECKFU_PROVIDER_SECRET_XAI_API_KEY: "k".repeat(5091),
+			CHECKFU_PROVIDER_SECRET_XAI_API_KEY: "k".repeat(5121),
 			CHECKFU_PROVIDER_SECRET_XAI_GW_TOKEN: "gw-ok",
 		})
-		expect(oversizedPrimaryCred.ok).toBe(false)
 		expect(oversizedPrimaryCred.invalidCredentialErrors).toEqual([
-			"CHECKFU_PROVIDER_SECRET_XAI_API_KEY encodes to 5121 UTF-8 bytes, exceeding Cloudflare Workers' 5120-byte secret limit.",
+			"CHECKFU_PROVIDER_SECRET_XAI_API_KEY is 5121 UTF-8 bytes, exceeding Cloudflare Workers' 5120-byte secret limit.",
 		])
-		const oversizedHeaderCred = validateCustomProviderCredentials(xaiOnly, {
-			CHECKFU_PROVIDER_SECRET_XAI_API_KEY: "sk-ok",
-			CHECKFU_PROVIDER_SECRET_XAI_GW_TOKEN: "t".repeat(5091),
-		})
-		expect(oversizedHeaderCred.ok).toBe(false)
+		const oversizedHeaderCred = validateCustomProviderCredentials(
+			xaiOnly,
+			{
+				CHECKFU_PROVIDER_SECRET_XAI_API_KEY: "sk-ok",
+				CHECKFU_PROVIDER_SECRET_XAI_GW_TOKEN: "t".repeat(5113),
+			},
+			encodeSecret,
+		)
 		expect(oversizedHeaderCred.invalidCredentialErrors).toEqual([
 			"CHECKFU_PROVIDER_SECRET_XAI_GW_TOKEN encodes to 5121 UTF-8 bytes, exceeding Cloudflare Workers' 5120-byte secret limit.",
 		])
