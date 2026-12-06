@@ -31,10 +31,6 @@
 			"import": "./dist/Alchemy.js"
 		},
 		"./package.json": "./package.json",
-		"./internal/*": {
-			"types": "./dist/*.d.ts",
-			"import": "./dist/*.js"
-		},
 		"./container-image": {
 			"types": "./dist/ContainerImage.d.ts",
 			"import": "./dist/ContainerImage.js"

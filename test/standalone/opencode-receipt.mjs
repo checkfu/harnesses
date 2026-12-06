@@ -1,11 +1,7 @@
 import { DurableObject } from "cloudflare:workers"
-import { SessionId } from "@checkfu/sdk/Schemas"
-import { makeAlternateTurns } from "@checkfu/harnesses/internal/Harness/AlternateTurns"
-import { makeHarnessUsageReceipts } from "@checkfu/harnesses/internal/Harness/HarnessUsageReceipts"
-import { interruptedTurn } from "@checkfu/harnesses/internal/Harness/HarnessTurn"
-import { openOpenCode } from "@checkfu/harnesses/internal/Harness/OpenCode"
-import { cancelOpenCodeOperation } from "@checkfu/harnesses/internal/Harness/OpenCodeToolPauses"
-import { unknownRequest } from "@checkfu/harnesses/internal/Harness/ProviderUsageReceipts"
+import { makeHarnessSession } from "@checkfu/harnesses"
+import { emptyTokenCounts } from "@checkfu/harnesses/usage"
+import * as Effect from "effect/Effect"
 import { Lifecycle, LifecycleCapability } from "agents/lifecycle"
 import { ROOT_SESSION } from "agents/harness/opencode"
 
@@ -18,7 +14,6 @@ const wakeJob = "opencode-wake:" + ROOT_SESSION
 /** @typedef {import("@checkfu/harnesses/usage").SettleUsageInput} SettleUsageInput */
 
 const receiptKey = "checkfu/opencode/pending-model-receipt"
-const session = SessionId.make("sess_contract-opencode-receipt")
 /** @type {HarnessTurnRequest} */
 const request = {
 	harness: "opencode",
@@ -29,6 +24,7 @@ const request = {
 	system: null,
 	text: "Previously interrupted turn.",
 	unpublishedOperationIds: [],
+	mcp: { servers: [], networking: null },
 }
 
 class PriorOpenCodeJobs extends LifecycleCapability {
@@ -64,6 +60,7 @@ export class OpenCodeReceiptProbe extends DurableObject {
 	/** @type {Array<string>} */
 	#errors = []
 	#modelStarts = 0
+	#providerDispatches = 0
 	#toolDiscoveries = 0
 	#catalogBeforeSettlement = false
 	#alarms = 0
@@ -77,61 +74,53 @@ export class OpenCodeReceiptProbe extends DurableObject {
 		return Array.from(this.#storage.sql.exec("SELECT id, running FROM cf_agents_jobs"))
 	}
 
-	#receipts = makeHarnessUsageReceipts(this.#storage, {
-		begin: async () => {
-			this.#modelStarts++
-			throw new Error("The receipt alarm attempted another model request.")
+	#session = Effect.runPromise(makeHarnessSession({
+		harness: "opencode",
+		state: this.ctx,
+		providerConfig: {
+			env: { ANTHROPIC_API_KEY: "fixture" },
+			managedProviderFetch: () => async () => {
+				this.#providerDispatches++
+				throw new Error("The receipt alarm dispatched to the model provider.")
+			},
 		},
-		settle: async (receipt) => {
-			const fromJob = this.#jobs().some(({ id, running }) => id === recoveryJob && running === 1)
-			this.#settlements.push({ receipt, fromJob })
-			if (!fromJob) throw new Error("The ledger is unavailable outside its scheduled retry.")
+		usage: {
+			begin: async () => {
+				this.#modelStarts++
+				throw new Error("The receipt alarm attempted another model request.")
+			},
+			settle: async (receipt) => {
+				const fromJob = this.#jobs().some(({ id, running }) => id === recoveryJob && running === 1)
+				this.#settlements.push({ receipt, fromJob })
+				if (!fromJob) throw new Error("The ledger is unavailable outside its scheduled retry.")
+			},
 		},
-	})
-
-	/** @type {ReturnType<typeof makeAlternateTurns>} */
-	#alternate = makeAlternateTurns(
-		this.#storage,
-		{ isCancelled: () => !this.#catalogOutage(), markCancelled: () => {} },
-		async () => {
-			throw new Error("A cancelled turn opened the workspace.")
-		},
-		(first) =>
-			openOpenCode({
-				ctx: this.ctx,
-				first,
-				apiKey: "fixture",
-				baseUrl: "https://provider.invalid",
-				usage: { session, receipts: this.#receipts.openCode },
-				tools: {
-					list: async () => {
-						this.#toolDiscoveries++
-						this.#catalogBeforeSettlement ||= this.#storage.kv.get(receiptKey) !== undefined
-						if (this.#catalogOutage()) {
-							if (
-								this.#storage.kv.get("fixture-case") === "cold-catalog" &&
-								this.#toolDiscoveries > 1
-							) {
-								return []
-							}
-							throw new Error("The tool catalog is unavailable.")
-						}
-						throw new Error("A cancelled turn discovered tools.")
-					},
-					call: async () => {
-						throw new Error("A cancelled turn dispatched a tool.")
-					},
-				},
-				readRequest: (operation) => this.#alternate.request(operation),
-			}),
-		{ ready: () => false, events: () => [], answerCall: () => "gone" },
-		{
-			graceMs: 10_000,
-			markNativeCancelled: () => {},
-			reset: async () => {},
-			keepAlive: (work) => this.ctx.waitUntil(work),
-		},
-	)
+		workspace: () => ({
+			declarations: async () => [],
+			enter: async () => {
+				throw new Error("A cancelled turn opened the workspace.")
+			},
+			call: async () => {
+				throw new Error("A cancelled turn dispatched a tool.")
+			},
+			saveToolResultFiles: async () => false,
+		}),
+		createMcp: () => ({
+			publish: () => true,
+			discover: async () => {
+				this.#toolDiscoveries++
+				this.#catalogBeforeSettlement ||= this.#storage.kv.get(receiptKey) !== undefined
+				if (
+					this.#storage.kv.get("fixture-case") === "cold-catalog" &&
+					this.#toolDiscoveries > 1
+				) {
+					return
+				}
+				throw new Error("The tool catalog is unavailable.")
+			},
+			managedTools: () => [],
+		}),
+	}))
 
 	/** @override @param {Request} incoming */
 	async fetch(incoming) {
@@ -147,6 +136,7 @@ export class OpenCodeReceiptProbe extends DurableObject {
 			errors: this.#errors,
 			jobs: this.#jobs().map(({ id }) => id),
 			modelStarts: this.#modelStarts,
+			providerDispatches: this.#providerDispatches,
 			pending: this.#storage.kv.get(receiptKey) !== undefined,
 			settlements: this.#settlements,
 			toolDiscoveries: this.#toolDiscoveries,
@@ -160,23 +150,32 @@ export class OpenCodeReceiptProbe extends DurableObject {
 		this.#storage.kv.put("checkfu-session-harness", "opencode")
 		this.#storage.kv.put("harness-last-operation", operationId)
 		this.#storage.kv.put("harness-operation:" + operationId, request)
-		this.#storage.kv.put("harness-outcome:" + operationId, interruptedTurn)
+		this.#storage.kv.put("harness-outcome:" + operationId, { ok: false, error: { _tag: "TurnInterrupted" } })
 		this.#storage.kv.put("checkfu/opencode/active-operation", operationId)
-		if (this.#catalogOutage()) {
-			this.#storage.kv.put("checkfu/opencode/segment:" + operationId, {
-				status: "running",
-				number: 1,
-			})
-		} else {
-			cancelOpenCodeOperation(this.#storage, operationId)
+		const cancelled = !this.#catalogOutage()
+		this.#storage.kv.put("checkfu/opencode/segment:" + operationId, {
+			status: cancelled ? "cancelled" : "running",
+			number: 1,
+		})
+		if (cancelled) {
+			this.#storage.sql.exec("CREATE TABLE IF NOT EXISTS checkfu_cancelled_ops (operation_id TEXT PRIMARY KEY)")
+			this.#storage.sql.exec("INSERT INTO checkfu_cancelled_ops (operation_id) VALUES (?)", operationId)
 		}
-		if (mode === "warm" || mode === "idle-close") await this.#alternate.alarm()
+		if (mode === "warm" || mode === "idle-close") {
+			await Effect.runPromise((await this.#session).alarm())
+		}
 
+		const session = this.ctx.id.name
+		if (session === undefined) throw new Error("The receipt fixture requires a named object.")
+		/** @type {SettleUsageInput} */
 		const receipt = {
 			session_id: session,
 			request_id: "00000000-0000-4000-8000-000000000001",
-			...unknownRequest,
+			usage_known: false,
+			...emptyTokenCounts,
+			cost: { type: "unknown", micro_usd: null },
 		}
+
 		if (mode !== "idle-close") this.#storage.kv.put(receiptKey, receipt)
 		const prior = new PriorOpenCodeJobs()
 		new Lifecycle(this).use(prior)
@@ -189,7 +188,7 @@ export class OpenCodeReceiptProbe extends DurableObject {
 	async alarm() {
 		this.#alarms++
 		try {
-			await this.#alternate.alarm()
+			await Effect.runPromise((await this.#session).alarm())
 		} catch (error) {
 			// Disable platform retries. The receipt job must arrange its own wake.
 			this.#errors.push(String(error))
