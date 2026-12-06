@@ -6,7 +6,13 @@ import type {
 	CodemodeSandboxBase,
 } from "@earendil-works/pi-codemode/portable"
 import { describe, expect, it } from "@effect/vitest"
+import * as Effect from "effect/Effect"
 import { withScriptBounds } from "../src/Pi/Codemode.ts"
+import { mcpExtension, mcpRegistry } from "../src/Pi/PiMcp.ts"
+import { runPiDurableTurn } from "../src/Pi/PiDurableEngine.ts"
+import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
+import { makeAssistantReply, makeScriptedPiModels } from "../src/Testing/PiModels.ts"
+import { createInMemoryPiDurableBackend } from "../src/Testing/PiMemory.ts"
 import { SCRIPT_LIMITS } from "../src/Workspace/CodeModeLimits.ts"
 
 const ended = (result: CodemodeResult) =>
@@ -221,5 +227,87 @@ describe("What a script hands Pi to store", () => {
 		expect(signal?.aborted).toBe(false)
 		outer.abort()
 		expect(signal?.aborted).toBe(true)
+	})
+})
+
+describe("the MCP tools a script can call", () => {
+	it("leaves out a tool that asks, and keeps a tool that is allowed", async () => {
+		const binding = {
+			name: "docs",
+			url: "https://docs.mcp.example/mcp",
+			credential_id: null,
+			vault_id: null,
+		}
+		const tools = {
+			status: "listed" as const,
+			tools: ["search", "deploy"].map((name) => ({
+				name,
+				description: `Tool ${name}`,
+				inputSchema: { type: "object" },
+			})),
+		}
+		const policies = [
+			{
+				type: "mcp_toolset" as const,
+				mcp_server_name: "docs",
+				default_config: { permission_policy: { type: "always_ask" as const } },
+				configs: [{ name: "search", permission_policy: { type: "always_allow" as const } }],
+			},
+		]
+		const mcp = mcpRegistry([{ binding, tools }], policies)
+		const registry = createCheckfuRegistry()
+		registry.install(
+			mcpExtension(binding, tools, mcp, async () => ({ ok: true, content: [], isError: false })),
+		)
+		registry.install({
+			name: "script-probe",
+			tools: [
+				{
+					name: "script_probe",
+					description: "Lists the tools a script can call.",
+					parameters: { type: "object", properties: {} },
+					execute: async (_args, api, context) => {
+						const agent = await api.agent(context)
+						const names = agent.callable
+							.map(({ name }) => name)
+							.filter((name) => name.startsWith("mcp__"))
+						return { output: [{ type: "text" as const, text: names.join(",") }] }
+					},
+				},
+			],
+		})
+		const models = makeScriptedPiModels(async (model, context) => {
+			const last = context.messages.at(-1)
+			return last?.role === "toolResult"
+				? makeAssistantReply(
+						model,
+						null,
+						last.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+						1,
+						1,
+					)
+				: {
+						...makeAssistantReply(model, null, "", 1, 1),
+						content: [{ type: "toolCall", id: "p1", name: "script_probe", arguments: {} }],
+						stopReason: "toolUse",
+					}
+		})
+		const backend = await createInMemoryPiDurableBackend(models, 1, registry)
+		try {
+			const outcome = await Effect.runPromise(
+				runPiDurableTurn(backend, {
+					operationId: "turn:1",
+					unpublishedOperationIds: [],
+					turn: 1,
+					provider: "openai",
+					modelId: "gpt-4o-mini",
+					system: null,
+					text: "which tools can a script call?",
+				}),
+			)
+			expect(outcome).toMatchObject({ ok: true, reply: { text: "mcp__docs__search" } })
+		} finally {
+			await backend.close()
+		}
 	})
 })

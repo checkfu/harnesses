@@ -33,7 +33,9 @@ describe("the gate before a tool runs", () => {
 			asks,
 		)
 		expect(decision.kind).toBe("refuse")
-		expect(decision.kind === "refuse" ? decision.message : "").toContain("Call it directly")
+		expect(decision.kind === "refuse" ? decision.message : "").toContain(
+			"Call mcp__docs__deploy directly as its own tool call and it will ask the user for approval.",
+		)
 		expect(
 			gateDecision(
 				{ name: "mcp__docs__search", parent: { taskId: 7 as never, callId: "c1" } },
@@ -72,5 +74,44 @@ describe("an MCP tool's permission", () => {
 		expect(mcpPermission([toolset], "docs", tool)).toBe("ask")
 		expect(mcpPermission([toolset], "docs", { name: "deploy" })).toBe("allow")
 		expect(mcpPermission([toolset], "other", { name: "deploy" })).toBe("ask")
+	})
+})
+
+describe("a toolset that only sets a default", () => {
+	it("asks for every tool when the default policy is always_ask and no tool is named", () => {
+		const policy = { permission_policy: { type: "always_ask" as const } }
+		expect(
+			mcpPermission(
+				[{ type: "mcp_toolset", mcp_server_name: "docs", default_config: policy }],
+				"docs",
+				{ name: "deploy" },
+			),
+		).toBe("ask")
+		expect(
+			mcpPermission(
+				[
+					{
+						type: "openapi_toolset",
+						name: "billing",
+						base_url: "https://billing.example",
+						operations: [],
+						default_config: policy,
+					},
+				],
+				"billing",
+				{ name: "refund" },
+			),
+		).toBe("ask")
+	})
+
+	it("asks for a tool a named config enables under a disabled default", () => {
+		const toolset = {
+			type: "mcp_toolset" as const,
+			mcp_server_name: "docs",
+			default_config: { enabled: false },
+			configs: [{ name: "deploy", enabled: true }],
+		}
+		expect(mcpPermission([toolset], "docs", { name: "deploy" })).toBe("ask")
+		expect(mcpPermission([toolset], "docs", { name: "search" })).toBeNull()
 	})
 })

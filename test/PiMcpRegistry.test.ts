@@ -76,7 +76,12 @@ describe("MCP tool registry", () => {
 				MAX_TOOL_LIST_BYTES,
 			)
 		}
-		const kept = withinCatalog(servers)
+		const allowed = servers.map(({ binding }) => ({
+			type: "mcp_toolset" as const,
+			mcp_server_name: binding.name,
+			default_config: { permission_policy: { type: "always_allow" as const } },
+		}))
+		const kept = withinCatalog(servers, allowed)
 		const listedNow = kept.filter(({ tools }) => tools.status === "listed")
 		const left = kept.filter(({ tools }) => tools.status === "unavailable")
 		expect(listedNow.length).toBeGreaterThan(0)
@@ -85,7 +90,7 @@ describe("MCP tool registry", () => {
 			...listedNow.map(() => "listed"),
 			...left.map(() => "unavailable"),
 		])
-		const registry = mcpRegistry(kept)
+		const registry = mcpRegistry(kept, allowed)
 		const dispatch = async (): Promise<McpCallOutcome> => ({
 			ok: true,
 			content: [],
@@ -96,6 +101,7 @@ describe("MCP tool registry", () => {
 		)
 		const written = extensions
 			.flatMap((extension) => extension.tools ?? [])
+			.filter((tool) => tool.callers === undefined)
 			.reduce((total, tool) => {
 				const sample = renderToolSample({
 					name: tool.name,
@@ -126,7 +132,7 @@ describe("MCP tool registry", () => {
 		}
 	})
 
-	it("charges the catalog budget only for enabled tools on each server", () => {
+	it("charges the catalog budget only for tools a script can call", () => {
 		const servers: ReadonlyArray<McpServerEntry> = Array.from({ length: 5 }, (_, index) => ({
 			binding: { ...binding, name: `server_${index}` },
 			tools: {
@@ -150,10 +156,74 @@ describe("MCP tool registry", () => {
 				configs: [{ name: "tool_0", enabled: true }],
 			},
 		]
-		expect(withinCatalog(servers).at(-1)?.tools.status).toBe("unavailable")
+		const allowed = servers.map(({ binding }) => ({
+			type: "mcp_toolset" as const,
+			mcp_server_name: binding.name,
+			default_config: { permission_policy: { type: "always_allow" as const } },
+		}))
+		expect(withinCatalog(servers, allowed).at(-1)?.tools.status).toBe("unavailable")
+		expect(withinCatalog(servers).map(({ tools }) => tools.status)).toEqual(
+			servers.map(() => "listed"),
+		)
 		const registry = mcpRegistry(withinCatalog(servers, policies), policies)
 		expect([...registry.byName.keys()]).toEqual(["mcp__server_4__tool_0"])
 		expect(registry.toolOf("mcp__server_4__tool_0")?.permission).toBe("ask")
+	})
+
+	it("lets the model alone call a tool that asks, and a script call a tool that is allowed", () => {
+		const policies = [
+			{
+				type: "mcp_toolset" as const,
+				mcp_server_name: "docs",
+				default_config: { permission_policy: { type: "always_ask" as const } },
+				configs: [{ name: "search", permission_policy: { type: "always_allow" as const } }],
+			},
+		]
+		const servers = listed("search", "deploy")
+		const registry = mcpRegistry(servers, policies)
+		expect(registry.toolOf("mcp__docs__deploy")?.permission).toBe("ask")
+		const dispatch = async (): Promise<McpCallOutcome> => ({
+			ok: true,
+			content: [],
+			isError: false,
+		})
+		const extension = mcpExtension(binding, servers[0]!.tools, registry, dispatch)
+		const callers = new Map(extension.tools?.map((tool) => [tool.name, tool.callers]))
+		expect(callers.get("mcp__docs__deploy")).toEqual(["model"])
+		expect(callers.get("mcp__docs__search")).toBeUndefined()
+		const hidden = mcpExtension(
+			binding,
+			servers[0]!.tools,
+			registry,
+			dispatch,
+			undefined,
+			undefined,
+			false,
+		)
+		expect(hidden.tools?.map((tool) => tool.callers)).toEqual([["model"], ["model"]])
+	})
+
+	it("offers a tool that asks when the toolset only sets an always_ask default", () => {
+		const policies = [
+			{
+				type: "mcp_toolset" as const,
+				mcp_server_name: "docs",
+				default_config: { permission_policy: { type: "always_ask" as const } },
+			},
+		]
+		const registry = mcpRegistry(listed("deploy"), policies)
+		expect(registry.toolOf("mcp__docs__deploy")?.permission).toBe("ask")
+		const reEnabled = [
+			{
+				type: "mcp_toolset" as const,
+				mcp_server_name: "docs",
+				default_config: { enabled: false },
+				configs: [{ name: "deploy", enabled: true }],
+			},
+		]
+		const named = mcpRegistry(listed("deploy", "search"), reEnabled)
+		expect([...named.byName.keys()]).toEqual(["mcp__docs__deploy"])
+		expect(named.toolOf("mcp__docs__deploy")?.permission).toBe("ask")
 	})
 
 	it("gives a long or unusual tool name a stable alias the model can call", async () => {

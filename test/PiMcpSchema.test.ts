@@ -96,7 +96,12 @@ it("keeps later catalogs available for model lookup when scripts reach their cat
 			},
 		}
 	})
-	expect(withinCatalog(sources).at(-1)?.tools.status).toBe("unavailable")
+	const allowed = sources.map(({ binding }) => ({
+		type: "mcp_toolset" as const,
+		mcp_server_name: binding.name,
+		default_config: { permission_policy: { type: "always_allow" as const } },
+	}))
+	expect(withinCatalog(sources, allowed).at(-1)?.tools.status).toBe("unavailable")
 	const kv = new Map(
 		sources.map(({ binding, tools }) => [
 			`mcp-catalog:${binding.name}`,
@@ -106,7 +111,7 @@ it("keeps later catalogs available for model lookup when scripts reach their cat
 	const session = makeSessionMcp({
 		kv: { get: (key) => kv.get(key), put: (key, value) => kv.set(key, value) },
 		admittedTurn: () => 1,
-		agentTools: () => [],
+		agentTools: () => allowed,
 		vaults: {
 			list: async () => {
 				throw new Error("Expected the retained catalog.")

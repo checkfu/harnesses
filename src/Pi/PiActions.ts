@@ -136,7 +136,7 @@ export const gateDecision = (
 	if (call.parent !== undefined) {
 		return {
 			kind: "refuse",
-			message: `${mcp.tool} needs a person's approval, which a script cannot wait for. Call it directly.`,
+			message: `${mcp.tool} needs a person's approval, which a script cannot wait for. Call ${call.name} directly as its own tool call and it will ask the user for approval.`,
 		}
 	}
 	if (!publishable(mcp.tool)) {
