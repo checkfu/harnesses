@@ -6,7 +6,11 @@ import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/harnesses"
 import {
 	HarnessTurnRequest as hostTurnRequest,
+	MAX_MESSAGE_TEXT_LENGTH,
+	MAX_QUERY_INTEGER,
+	MAX_TOOL_CALLS_PER_TURN,
 	harnessAcceptsImages,
+	truncateText,
 } from "@checkfu/harnesses/session-protocol"
 import { harnessStorageManifest } from "@checkfu/harnesses/storage-manifest"
 import { ModelPricingSnapshot } from "@checkfu/harnesses/usage"
@@ -20,6 +24,10 @@ import { verifySessionWorker } from "./verify-session-worker.mjs"
 import { verifyOpenCodeReceipt } from "./verify-opencode-receipt.mjs"
 
 assert.equal(hostTurnRequest, HarnessTurnRequest)
+assert.equal(MAX_MESSAGE_TEXT_LENGTH, 16_384)
+assert.equal(MAX_QUERY_INTEGER, 999_999_999_999_999)
+assert.equal(MAX_TOOL_CALLS_PER_TURN, 64)
+assert.equal(truncateText("a😊b", 2), "a")
 assert.equal(harnessAcceptsImages("opencode", "user_message"), true)
 assert.equal(harnessAcceptsImages("opencode", "custom_tool_result"), false)
 assert.ok(harnessStorageManifest.some(({ id }) => id === "session-table:checkfu_turn_calls"))
