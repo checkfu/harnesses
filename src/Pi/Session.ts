@@ -289,6 +289,10 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				workspaceTools,
 				...(mcp?.extensions({
 					admittedTurn,
+					acceptsImages: (provider, modelId) =>
+						(catalog ??= sessionProviders.createModels())
+							.getModel(provider, modelId)
+							?.input.includes("image") === true,
 					saveFiles: (files, turn, taskId, signal) =>
 						workspace.saveToolResultFiles(turn, files, taskId, signal),
 				}) ?? []),

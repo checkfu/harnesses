@@ -237,6 +237,7 @@ export type McpDispatch = (
 
 export interface McpResultWorkspace {
 	readonly admittedTurn: () => number
+	readonly acceptsImages: (provider: string, modelId: string) => boolean
 	readonly saveFiles: (
 		files: ReadonlyArray<ToolResultFile>,
 		turn: number,
@@ -365,12 +366,13 @@ export const mcpExtension = (
 					// Nested scripts receive their existing typed or schema-less output.
 					const input = (await api.getTask(api.taskId, context))?.input
 					if (isJsonObject(input) && input["kind"] === "model") {
+						const model = (await api.agent(context)).model
 						signal?.throwIfAborted()
 						prepared = await prepareMcpToolResult(
 							outcome,
 							{ turn, taskId: api.taskId },
 							(files) => workspace.saveFiles(files, turn, api.taskId, signal),
-							true,
+							model !== undefined && workspace.acceptsImages(model.provider, model.modelId),
 						)
 					}
 				}

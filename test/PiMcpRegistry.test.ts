@@ -456,6 +456,7 @@ describe("MCP tool registry", () => {
 				"MCP server",
 				{
 					admittedTurn: () => turn,
+					acceptsImages: () => true,
 					saveFiles: async (files, originTurn, taskId, active) => {
 						saves++
 						expect([originTurn, taskId, active]).toEqual([7, 12, signal])
@@ -467,7 +468,11 @@ describe("MCP tool registry", () => {
 		const execute = (kind: "model" | "nested") =>
 			tool!.execute(
 				{},
-				{ taskId: 12, getTask: async () => ({ input: { kind } }) } as never,
+				{
+					taskId: 12,
+					getTask: async () => ({ input: { kind } }),
+					agent: async () => ({ model: { provider: "openai", modelId: "gpt-4o" } }),
+				} as never,
 				{ abortSignal: signal } as never,
 			)
 		expect(await execute("model")).toEqual({
@@ -555,6 +560,7 @@ describe("MCP tool registry", () => {
 					"MCP server",
 					{
 						admittedTurn: () => 7,
+						acceptsImages: () => true,
 						saveFiles: async (files, turn, taskId, active) => {
 							saves++
 							expect([turn, taskId, active]).toEqual([7, 12, signal])
@@ -569,7 +575,11 @@ describe("MCP tool registry", () => {
 			const execute = (kind: "model" | "nested") =>
 				tool!.execute(
 					{},
-					{ taskId: 12, getTask: async () => ({ input: { kind } }) } as never,
+					{
+					taskId: 12,
+					getTask: async () => ({ input: { kind } }),
+					agent: async () => ({ model: { provider: "openai", modelId: "gpt-4o" } }),
+				} as never,
 					{ abortSignal: signal } as never,
 				)
 			const references =
@@ -604,6 +614,45 @@ describe("MCP tool registry", () => {
 			expect(saves).toBe(names.length === 0 ? 0 : 1)
 		},
 	)
+
+	it("gives a model without image input only the saved image's path", async () => {
+		const tools = { status: "listed" as const, tools: [descriptor("report")] }
+		const asked: Array<string> = []
+		const [tool] =
+			mcpExtension(
+				binding,
+				tools,
+				mcpRegistry([{ binding, tools }]),
+				async () => ({ ok: true, content: [before, first.part], isError: false }),
+				"MCP server",
+				{
+					admittedTurn: () => 7,
+					acceptsImages: (provider, modelId) => {
+						asked.push(`${provider}/${modelId}`)
+						return false
+					},
+					saveFiles: async () => true,
+				},
+			).tools ?? []
+		const result = await tool!.execute(
+			{},
+			{
+				taskId: 12,
+				getTask: async () => ({ input: { kind: "model" } }),
+				agent: async () => ({ model: { provider: "deepseek", modelId: "deepseek-chat" } }),
+			} as never,
+			{ abortSignal: new AbortController().signal } as never,
+		)
+		expect(asked).toEqual(["deepseek/deepseek-chat"])
+		expect(result).toMatchObject({
+			output: [
+				{ type: "text", text: "Tool result image: /workspace/.checkfu/tool-results/7/12/2.gif" },
+				before,
+			],
+			isError: false,
+		})
+		expect(JSON.stringify(result)).not.toContain(first.part.data)
+	})
 
 	it("tells the model why a server's tools are missing, without hiding the other servers'", () => {
 		const other = {
