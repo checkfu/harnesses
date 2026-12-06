@@ -46,6 +46,7 @@ import { recordModelRequests } from "./PiModelUsage.ts"
 import { createCheckfuRegistry } from "./PiRefusals.ts"
 import { turnCallLog } from "./PiTurnCalls.ts"
 import type { PiProviderRuntimeService } from "./Providers.ts"
+import { subagentExtension } from "./Subagent.ts"
 import { SqliteTurnFence } from "./TurnFence.ts"
 
 type RawDurableObjectState = WorkerObjectState
@@ -247,7 +248,13 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 		const modelCredentials = options.modelCredentials
 		const managedProviderFetch = (provider: string): typeof fetch | undefined => {
 			const execution = admittedExecution()
-			const binding = execution?.modelCredential
+			const listed = execution?.subagents?.agents?.find(
+				(agent) => agent.provider === provider && agent.modelCredentialId !== undefined,
+			)?.modelCredentialId
+			const binding =
+				execution?.modelCredential?.provider !== provider && listed !== undefined
+					? { id: listed, provider }
+					: execution?.modelCredential
 			if (execution === undefined || binding === undefined) {
 				return undefined
 			}
@@ -274,6 +281,8 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			options.workspacePrompt,
 			(call, signal, taskId) => workspace.call(admittedTurn(), call, taskId, signal),
 		)
+		const subagentRequests = new Set<string>()
+		let catalog: ReturnType<typeof sessionProviders.createModels> | undefined
 		let registry = createCheckfuRegistry()
 		const installTools = () => {
 			for (const extension of withToolSurface(sandbox, [
@@ -289,6 +298,16 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			])) {
 				registry.install(extension)
 			}
+			registry.install(
+				subagentExtension({
+					config: () => admittedExecution()?.subagents,
+					model: (provider, modelId) =>
+						(catalog ??= sessionProviders.createModels()).getModel(provider, modelId),
+					onChild: (providerSessionId) => {
+						subagentRequests.add(providerSessionId)
+					},
+				}),
+			)
 			registry.install(
 				actionsExtension(
 					gatedToolOf,
@@ -320,6 +339,8 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 					(packet) => {
 						PubSub.publishUnsafe(previews, packet)
 					},
+					(providerSessionId) =>
+						providerSessionId !== undefined && subagentRequests.has(providerSessionId),
 				)
 				registry = createCheckfuRegistry()
 				installTools()
@@ -365,7 +386,6 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			},
 			(provider) => sessionProviders.checkCredentials(provider),
 		)
-		let catalog: ReturnType<typeof sessionProviders.createModels> | undefined
 		const backend: PiDurableBackend = {
 			...harnessBackend,
 			hasModelCredential: modelCredentials?.has ?? (async () => false),
@@ -385,7 +405,9 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				const execution = admittedExecution()
 				if (
 					execution?.operationId === request.operationId &&
-					(request.modelCredentialId !== undefined || request.builtins !== undefined)
+					(request.modelCredentialId !== undefined ||
+						request.builtins !== undefined ||
+						request.subagents !== undefined)
 				) {
 					rawCtx.storage.kv.put<PiAdmittedExecution>(ADMITTED_EXECUTION, {
 						...execution,
@@ -395,6 +417,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 									modelCredential: { id: request.modelCredentialId, provider: request.provider },
 								}),
 						...(request.builtins === undefined ? {} : { builtins: request.builtins }),
+						...(request.subagents === undefined ? {} : { subagents: request.subagents }),
 					})
 				}
 				if (request.unattended !== undefined && unattended === undefined) {

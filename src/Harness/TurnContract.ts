@@ -8,10 +8,12 @@ import {
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import { AgentToolsText, McpServerBinding } from "../Protocol/Connectors.ts"
 import { BuiltinTools } from "../Protocol/BuiltinTools.ts"
+import { Subagents } from "../Protocol/Subagents.ts"
 import { ModelStopReason, TurnInterrupted } from "../Protocol/TurnStops.ts"
 import {
 	ModelReplyBlockLengths,
 	ModelUsage,
+	ResourceId,
 	ToolEvent,
 	Unattended,
 } from "../Protocol/SessionFields.ts"
@@ -64,6 +66,7 @@ export const HarnessTurnRequest = Schema.Struct({
 	mcp: Schema.optionalKey(McpTurn),
 	tools: Schema.optionalKey(AgentToolsText),
 	builtins: Schema.optionalKey(BuiltinTools),
+	subagents: Schema.optionalKey(Subagents),
 })
 export type HarnessTurnRequest = typeof HarnessTurnRequest.Type
 
@@ -90,6 +93,7 @@ export const HarnessParkedCall = Schema.Struct({
 	name: Schema.String,
 	mcp_server_name: Schema.String,
 	input: Schema.JsonObject,
+	subagent_id: Schema.optionalKey(ResourceId),
 })
 export type HarnessParkedCall = typeof HarnessParkedCall.Type
 

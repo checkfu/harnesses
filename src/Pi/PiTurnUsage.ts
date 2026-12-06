@@ -1,7 +1,7 @@
 import type { ModelUsage } from "../Protocol/SessionFields.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { ROOT_CONVERSATION_ID, UsageDoc } from "@earendil-works/pi-durable"
-import type { Harness, Tx } from "@earendil-works/pi-durable"
+import type { ConversationId, Cursor, Harness, Tx } from "@earendil-works/pi-durable"
 import {
 	ACTIVE_USAGE_DOC_VERSION,
 	ActiveUsage,
@@ -62,15 +62,58 @@ const copyModelUsage = (usage: ModelUsage): ModelUsage => ({
 			}),
 })
 
-const totalUsage = async (tx: Tx): Promise<UsageCounters> => {
-	const ledger = await tx.doc(UsageDoc, ROOT_CONVERSATION_ID)
+const SUBAGENT_PAGE = 64
+
+/**
+ * The root conversation and the subagents spawned by `operation`'s input: they are the newest children of the root,
+ * created after the input's entry, so the scan stops at the first older one.
+ */
+const spendingConversations = async (
+	tx: Tx,
+	operation: string | null,
+): Promise<Array<ConversationId>> => {
+	const ids = [ROOT_CONVERSATION_ID]
+	const scan = (cursor?: Cursor) =>
+		tx.scanConversations(
+			{ ownerConversationId: ROOT_CONVERSATION_ID, order: "descending" },
+			SUBAGENT_PAGE,
+			cursor,
+		)
+	let page = await scan()
+	if (page.items.length === 0 || operation === null) {
+		return ids
+	}
+	const input = await tx.submissionByRequest(ROOT_CONVERSATION_ID, operation)
+	if (input?.type !== "input" || input.entry === undefined) {
+		return ids
+	}
+	while (true) {
+		for (const { id } of page.items) {
+			if (id <= input.entry) {
+				return ids
+			}
+			ids.push(id)
+		}
+		if (page.next === undefined) {
+			return ids
+		}
+		page = await scan(page.next)
+	}
+}
+
+/** The root's spend so far plus what this operation's subagents spent. */
+const totalUsage = async (tx: Tx, operation: string | null): Promise<UsageCounters> => {
+	const ledgers = []
+	for (const id of await spendingConversations(tx, operation)) {
+		ledgers.push(await tx.doc(UsageDoc, id))
+	}
 	let input_tokens = 0
 	let output_tokens = 0
 	let cache_read_input_tokens = 0
 	let cache_creation_input_tokens = 0
 	let cache_creation_5m_input_tokens = 0
 	let cache_creation_1h_input_tokens = 0
-	for (const usage of Object.values(ledger.models)) {
+	for (const usage of ledgers.flatMap((ledger) => Object.values(ledger.models))) {
 		input_tokens += usage.input
 		output_tokens += usage.output
 		cache_read_input_tokens += usage.cacheRead
@@ -183,10 +226,11 @@ export const beginTurnUsage = (
 		) {
 			return { status: "finalize" as const, operationId: previousOperation }
 		}
-		const total = await totalUsage(tx)
 		if (previousOperation !== null && previous !== undefined) {
-			await closeUsage(tx, previousOperation, active, total)
+			await closeUsage(tx, previousOperation, active, await totalUsage(tx, previousOperation))
 		}
+		// The new operation has no input yet, so its start counts the root alone.
+		const total = await totalUsage(tx, operation)
 		// Retain the turn before admission can yield to MCP discovery or submit the input.
 		await tx.doc(OperationTurn, operation, turn)
 		active.operation = operation
@@ -201,7 +245,7 @@ export const settleTurnUsage = async (pi: Harness, operation: string): Promise<M
 		if (active.operation !== operation) {
 			return undefined
 		}
-		const usage = await closeUsage(tx, operation, active, await totalUsage(tx))
+		const usage = await closeUsage(tx, operation, active, await totalUsage(tx, operation))
 		active.operation = null
 		return usage
 	}, BACKGROUND_CONTEXT)
@@ -236,7 +280,7 @@ export const pauseTurnUsage = async (
 			if (active.operation !== operation) {
 				return undefined
 			}
-			const total = await totalUsage(tx)
+			const total = await totalUsage(tx, operation)
 			const usage = await closeUsage(tx, legacyKey, active, total)
 			setActiveCounters(active, total)
 			return usage
@@ -254,7 +298,7 @@ export const pauseTurnUsage = async (
 		if (active.operation !== operation) {
 			return undefined
 		}
-		const watermark = await totalUsage(tx)
+		const watermark = await totalUsage(tx, operation)
 		const { usage } = await tx.doc(PausedUsage, key, {
 			usage: usageSince(active, watermark),
 			watermark,

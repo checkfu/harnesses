@@ -9,8 +9,15 @@ import {
 import type { Unattended } from "../Protocol/SessionFields.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { isJsonValue } from "@earendil-works/chord/json"
-import { ToolTask, defineExtension, defineSignal, hook } from "@earendil-works/pi-durable"
+import {
+	ROOT_CONVERSATION_ID,
+	ToolTask,
+	defineExtension,
+	defineSignal,
+	hook,
+} from "@earendil-works/pi-durable"
 import type {
+	ConversationId,
 	Extension,
 	Harness,
 	JsonObject,
@@ -27,6 +34,12 @@ import { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import { BUILTIN_TOOL_SERVER } from "../Protocol/BuiltinTools.ts"
 import { MCP_UNCONFIRMED_KEY, mcpFailureText } from "./PiMcpTypes.ts"
 import { blockAtGate } from "./PiRejection.ts"
+import {
+	SUBAGENT_MEMO,
+	subagentConversationOf,
+	subagentRequestId,
+	subagentToolOf,
+} from "./Subagent.ts"
 import type { HarnessImage } from "../Harness/TurnContract.ts"
 import { contentWithImages, hasImages } from "./PiImages.ts"
 
@@ -160,7 +173,7 @@ const NOBODY_ANSWERS =
 const TURN_FULL = `This turn has recorded ${MAX_TOOL_CALLS_PER_TURN} tool calls, its limit, so a call that waits for an answer cannot start in it. Finish the turn; the call can be made in the next one.`
 
 export const actionsExtension = (
-	toolOf: Parameters<typeof gateDecision>[1],
+	baseToolOf: Parameters<typeof gateDecision>[1],
 	calls: Pick<TurnCalls, "admit"> = turnCalls(),
 	waitsForAResult: (name: string) => boolean = () => false,
 	unattended: () => Unattended | undefined = () => undefined,
@@ -170,6 +183,7 @@ export const actionsExtension = (
 		hooks: [
 			hook(ToolTask, {
 				beforeTool: async (call, api, context) => {
+					const toolOf = await subagentToolOf(api, baseToolOf, context)
 					const placed = () =>
 						(call.parent === undefined || calls.admit(call.parent.taskId)) &&
 						calls.admit(api.taskId)
@@ -220,6 +234,7 @@ export const actionsExtension = (
 							)
 				},
 				afterTool: async (call, result, api, context) => {
+					const toolOf = await subagentToolOf(api, baseToolOf, context)
 					const waited = (await api.memo(ACTION_MEMO, context)) !== undefined
 					// Pi reports an interrupted execution intent on recovery and never reruns it.
 					const gated = toolOf(call.name)
@@ -307,6 +322,20 @@ export const customToolsExtension = (tools: ReadonlyArray<CustomTool>): Extensio
 
 export interface ParkedAction extends ActionMemo {
 	readonly tool_use_id: string
+	readonly subagent_id?: string
+}
+
+/** A subagent call waits on its child; it is parked when the child's input is still in progress. */
+const childAtWork = async (pi: Harness, taskId: TaskId, memos: unknown): Promise<boolean> => {
+	const child = subagentConversationOf(memos)
+	if (child === undefined) {
+		return false
+	}
+	const input = await pi.commit(
+		(tx) => tx.submissionByRequest(child, subagentRequestId(taskId)),
+		BACKGROUND_CONTEXT,
+	)
+	return input?.status === "placed"
 }
 
 export const parkedActions = async (
@@ -315,18 +344,46 @@ export const parkedActions = async (
 ): Promise<ReadonlyArray<ParkedAction> | undefined> => {
 	const inspection = await pi.inspect(BACKGROUND_CONTEXT)
 	const parked: Array<ParkedAction> = []
+	const owners = new Map<ConversationId, string | undefined>()
+	const subagentOf = async (conversation: ConversationId) => {
+		if (conversation === ROOT_CONVERSATION_ID) {
+			return undefined
+		}
+		if (!owners.has(conversation)) {
+			const record = await pi.commit((tx) => tx.conversation(conversation), BACKGROUND_CONTEXT)
+			owners.set(
+				conversation,
+				record?.owner === undefined ? undefined : toolUseId(turn, record.owner.taskId),
+			)
+		}
+		return owners.get(conversation)
+	}
 	for (const task of inspection.tasks) {
-		if (task.record.kind === "pi.generation" && task.state.kind === "running") {
+		if (
+			task.record.kind === "pi.generation" &&
+			(task.state.kind === "running" || task.state.kind === "pending")
+		) {
 			return undefined
 		}
 		if (task.record.kind !== "pi.tool") {
 			continue
 		}
+		if (task.record.memos?.[SUBAGENT_MEMO] !== undefined) {
+			if (await childAtWork(pi, task.record.id, task.record.memos)) {
+				continue
+			}
+			return undefined
+		}
 		const memo = readMemo(task.record.memos?.[ACTION_MEMO])
 		if (task.state.kind !== "sleeping" || memo._tag === "None") {
 			return undefined
 		}
-		parked.push({ tool_use_id: toolUseId(turn, task.record.id), ...memo.value })
+		const subagent_id = await subagentOf(task.record.conversationId)
+		parked.push({
+			tool_use_id: toolUseId(turn, task.record.id),
+			...memo.value,
+			...(subagent_id === undefined ? {} : { subagent_id }),
+		})
 	}
 	return parked.length === 0
 		? undefined
