@@ -75,6 +75,7 @@ export type ToolEvent = typeof ToolEvent.Type
 
 export const Unattended = Schema.Struct({
 	custom_tools: Schema.Literals(["refuse", "wait"]),
-	approvals: Schema.Literals(["refuse", "wait"]),
+	// Earlier unattended Sessions refused approvals without storing a policy.
+	approvals: Schema.optionalKey(Schema.Literals(["refuse", "wait"])),
 })
 export type Unattended = typeof Unattended.Type

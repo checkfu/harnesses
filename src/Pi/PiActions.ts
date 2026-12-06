@@ -127,7 +127,7 @@ export const gateDecision = (
 	if (mcp === undefined || mcp.permission !== "ask") {
 		return { kind: "run" }
 	}
-	if (attendance?.approvals === "refuse") {
+	if (attendance !== undefined && attendance.approvals !== "wait") {
 		return {
 			kind: "refuse",
 			message: `${mcp.tool} needs a person's approval. This session was started by an automation. Continue without the tool and explain what you could not do.`,

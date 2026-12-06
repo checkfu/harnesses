@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite"
 import { getCurrentTools } from "@earendil-works/pi-ai"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { describe, expect, it, vi } from "vitest"
 import { actionsExtension, customToolsExtension } from "../src/Pi/PiActions.ts"
 import {
@@ -12,6 +13,7 @@ import {
 	runPiDurableTurn,
 } from "../src/Pi/PiDurableEngine.ts"
 import { makeSessionMcp } from "../src/Host/Mcp.ts"
+import { Unattended } from "../src/Host/SessionProtocol.ts"
 import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
 import { makeAssistantReply, makeScriptedPiModels } from "../src/Testing/PiModels.ts"
 import { createInMemoryPiDurableBackend } from "../src/Testing/PiMemory.ts"
@@ -558,21 +560,22 @@ describe("an operation that waits on a custom tool", () => {
 		}
 	})
 
-	it.each(["wait", "refuse"] as const)(
-		"lets an unattended session with approvals %s decide whether an MCP tool that asks waits",
-		async (approvals) => {
+	it.each([
+		{ approval: "wait", attendance: { custom_tools: "refuse", approvals: "wait" } },
+		{ approval: "refuse", attendance: { custom_tools: "refuse", approvals: "refuse" } },
+		{ approval: "legacy", attendance: { custom_tools: "refuse" } },
+	])(
+		"keeps the $approval approval policy for an unattended MCP call",
+		async ({ attendance }) => {
+			const unattended = Schema.decodeUnknownSync(Unattended)(attendance)
+			expect(Schema.encodeSync(Unattended)(unattended)).toEqual(attendance)
 			const executed: Array<string> = []
 			const toolOf = (name: string) =>
 				name === "mcp__docs__deploy"
 					? { server: "docs", tool: "deploy", permission: "ask" as const }
 					: undefined
 			const registry = createCheckfuRegistry()
-			registry.install(
-				actionsExtension(toolOf, undefined, undefined, () => ({
-					custom_tools: "refuse",
-					approvals,
-				})),
-			)
+			registry.install(actionsExtension(toolOf, undefined, undefined, () => unattended))
 			registry.install({
 				name: "docs",
 				tools: [
@@ -608,7 +611,7 @@ describe("an operation that waits on a custom tool", () => {
 			})
 			try {
 				const outcome = await Effect.runPromise(runPiDurableTurn(backend, request))
-				if (approvals === "refuse") {
+				if (attendance.approvals !== "wait") {
 					expect(outcome).toMatchObject({
 						ok: true,
 						reply: { text: expect.stringContaining("started by an automation") },
