@@ -31,6 +31,7 @@ import { makeNativeRelay } from "./Native/NativeRelay.ts"
 import { cancelOpenCodeOperation } from "./OpenCodeToolPauses.ts"
 import { canonicalSessionOf } from "./RuntimeConversation.ts"
 import { makeHarnessToolActions } from "./ToolActions.ts"
+import { harnessAcceptsImages } from "./TurnContract.ts"
 import type { HarnessActionAnswer, HarnessTurnRequest } from "./TurnContract.ts"
 import { makeTurnPreviews } from "./TurnPreviews.ts"
 import type { PreviewPacket } from "./TurnPreviews.ts"
@@ -332,6 +333,8 @@ export const makeAlternateSession = (
 			},
 			actions,
 			{
+				supportsImageInput: (request) =>
+					harnessAcceptsImages(request.harness, "user_message") && hasNativeVision(request),
 				checkModelCredential: async (request, signal) => {
 					const id = request.modelCredentialId
 					const provider = harnessModelProvider(

@@ -24,7 +24,7 @@ const fixture = (
 		events: () => [],
 		answerCall: () => "gone",
 	},
-	stop: Parameters<typeof makeAlternateTurns>[5] = {
+	stop: Omit<Parameters<typeof makeAlternateTurns>[5], "supportsImageInput"> = {
 		graceMs: 1000,
 		markNativeCancelled: () => {},
 		reset: async () => {},
@@ -52,7 +52,7 @@ const fixture = (
 		enter,
 		open,
 		actions,
-		stop,
+		{ ...stop, supportsImageInput: () => false },
 	)
 	return { cancelled, enter, turns }
 }

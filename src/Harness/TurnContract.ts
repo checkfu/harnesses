@@ -46,6 +46,12 @@ export const HarnessImages = Schema.Array(HarnessImage)
 /** The most bytes one user input or one custom tool result with images takes as JSON, text included. */
 export const MAX_IMAGE_INPUT_BYTES = 1_500_000
 
+/** The harness-side capability. The selected model must also accept images. */
+export const harnessAcceptsImages = (
+	harness: string,
+	source: "user_message" | "custom_tool_result",
+): boolean => harness === "pi" || (harness === "opencode" && source === "user_message")
+
 /** Use one operation ID per numbered turn and reuse it when retrying that turn. */
 export const HarnessTurnRequest = Schema.Struct({
 	harness: Schema.optionalKey(NonEmptyString),

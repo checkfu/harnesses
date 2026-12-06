@@ -4,7 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/harnesses"
-import { HarnessTurnRequest as hostTurnRequest } from "@checkfu/harnesses/session-protocol"
+import {
+	HarnessTurnRequest as hostTurnRequest,
+	harnessAcceptsImages,
+} from "@checkfu/harnesses/session-protocol"
 import { harnessStorageManifest } from "@checkfu/harnesses/storage-manifest"
 import { ModelPricingSnapshot } from "@checkfu/harnesses/usage"
 import { harnessWorkerdPlugins } from "@checkfu/harnesses/workerd"
@@ -17,6 +20,8 @@ import { verifySessionWorker } from "./verify-session-worker.mjs"
 import { verifyOpenCodeReceipt } from "./verify-opencode-receipt.mjs"
 
 assert.equal(hostTurnRequest, HarnessTurnRequest)
+assert.equal(harnessAcceptsImages("opencode", "user_message"), true)
+assert.equal(harnessAcceptsImages("opencode", "custom_tool_result"), false)
 assert.ok(harnessStorageManifest.some(({ id }) => id === "session-table:checkfu_turn_calls"))
 assert.deepEqual(HARNESS_IDS, [
 	"pi",
@@ -38,6 +43,22 @@ const hostWorkspacePrompt = "The host collects deliverables in /customer/exports
 let deepSeekRequests = 0
 let custodiedDeepSeekRequests = 0
 const openCodeEfforts = []
+const openCodeMessages = []
+const png =
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+const openCodeImagePrompt = "Read the attached image in OpenCode."
+const expectOpenCodeImage = (messages) => {
+	const input = messages.find(
+		({ role, content }) =>
+			role === "user" &&
+			Array.isArray(content) &&
+			content.some(({ type, text }) => type === "text" && text === openCodeImagePrompt),
+	)
+	assert.ok(input, "OpenCode did not send the image's owning user message.")
+	assert.deepEqual(input.content.filter(({ type }) => type === "image"), [
+		{ type: "image", source: { type: "base64", media_type: "image/png", data: png } },
+	])
+}
 const startWorker = () =>
 	new Miniflare(
 		convertV4MiniflareOptions({
@@ -64,6 +85,7 @@ const startWorker = () =>
 					const payload = await request.clone().json()
 					assert.ok(JSON.stringify(payload).includes(hostWorkspacePrompt))
 					openCodeEfforts.push(payload.output_config?.effort)
+					openCodeMessages.push(payload.messages)
 					return modelResponse(request, "Installed OpenCode reply.")
 				}
 				return new Response("Unexpected outbound traffic.", { status: 502 })
@@ -321,19 +343,61 @@ try {
 	assert.equal(continued.reply?.text, "Installed DeepSeek reply.", JSON.stringify(continued))
 	assert.equal(deepSeekRequests, requestsBeforeChange + 1)
 	assert.deepEqual(openCodeEfforts, ["low"])
-	const nextOpenCode = await post(worker, "/opencode", {
+	const openCodeTurn = {
 		operationId: turnOperationId(2),
 		turn: 2,
 		provider: "anthropic",
 		modelId: "claude-sonnet-4-6",
 		effort: "high",
 		system: null,
-		text: "Continue OpenCode after the restart.",
+		text: openCodeImagePrompt,
+		images: [{ media_type: "image/png", data: png }],
+		systemContext: hostWorkspacePrompt,
+		unpublishedOperationIds: [],
+	}
+	const oversized = await post(worker, "/opencode", {
+		...openCodeTurn,
+		images: [{ media_type: "image/png", data: png.repeat(16_000) }],
+	})
+	assert.equal(oversized.error?.error_type, "images_too_large")
+	assert.deepEqual(openCodeEfforts, ["low"])
+
+	const nextOpenCode = await post(worker, "/opencode", openCodeTurn)
+	assert.equal(nextOpenCode.reply?.text, "Installed OpenCode reply.", JSON.stringify(nextOpenCode))
+	assert.deepEqual(openCodeEfforts, ["low", "high"])
+	expectOpenCodeImage(openCodeMessages.at(-1))
+
+	await worker.dispose()
+	worker = startWorker()
+	const afterOpenCodeImage = await post(worker, "/opencode", {
+		operationId: turnOperationId(3),
+		turn: 3,
+		provider: "anthropic",
+		modelId: "claude-sonnet-4-6",
+		system: null,
+		text: "Recall the OpenCode attachment after a restart.",
 		systemContext: hostWorkspacePrompt,
 		unpublishedOperationIds: [],
 	})
-	assert.equal(nextOpenCode.reply?.text, "Installed OpenCode reply.", JSON.stringify(nextOpenCode))
-	assert.deepEqual(openCodeEfforts, ["low", "high"])
+	assert.equal(
+		afterOpenCodeImage.reply?.text,
+		"Installed OpenCode reply.",
+		JSON.stringify(afterOpenCodeImage),
+	)
+	expectOpenCodeImage(openCodeMessages.at(-1))
+
+	const imageOnly = await post(worker, "/opencode", {
+		...openCodeTurn,
+		operationId: turnOperationId(4),
+		turn: 4,
+		text: "",
+	})
+	assert.equal(imageOnly.reply?.text, "Installed OpenCode reply.", JSON.stringify(imageOnly))
+	const lastUser = openCodeMessages.at(-1).findLast(({ role }) => role === "user")
+	assert.deepEqual(
+		lastUser.content.filter(({ type }) => type === "image").map(({ source }) => source),
+		[{ type: "base64", media_type: "image/png", data: png }],
+	)
 	await verifyOpenCodeReceipt(worker)
 } finally {
 	await worker?.dispose()
