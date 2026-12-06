@@ -1,3 +1,4 @@
+import { CodexAppServerClient } from "@jaminzhou/codex-app-server-client"
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -19,8 +20,29 @@ const finalText = `Received ${receipt}.`
 await it(
 	"continues Codex with a retained tool result in a new App Server process",
 	{ timeout: 60_000 },
-	async () => {
-		const provider = await startFakeOpenAIResponsesServer(({ body, toolNames }) => {
+	async ({ mock }) => {
+		const connect = CodexAppServerClient.prototype.connect
+		const pluginsEnabled = async (client: CodexAppServerClient, threadId: string | null = null) => {
+			const { data } = await client.call("experimentalFeature/list", { threadId })
+			return data.find(({ name }) => name === "plugins")?.enabled
+		}
+		const threadPlugins: Array<ReturnType<typeof pluginsEnabled>> = []
+		mock.method(
+			CodexAppServerClient.prototype,
+			"connect",
+			async function (this: CodexAppServerClient) {
+				const initialized = await connect.call(this)
+				assert.equal(await pluginsEnabled(this), false, "App Server startup configuration")
+				this.onNotification("thread/started", ({ thread }) => {
+					const feature = pluginsEnabled(this, thread.id)
+					void feature.catch(() => undefined)
+					threadPlugins.push(feature)
+				})
+				return initialized
+			},
+		)
+		const provider = await startFakeOpenAIResponsesServer(async ({ body, toolNames }) => {
+			await threadPlugins.at(-1)
 			const earlier = JSON.stringify(body["input"])
 			if (earlier.includes(finalText)) {
 				return { kind: "reply", text: "The receipt was confirmed." }
@@ -119,15 +141,19 @@ await it(
 				prior.some((message) => message.includes(commentary)),
 				false,
 			)
-			provider.setHandler(() => ({
-				kind: "reply",
-				text: "",
-				messages: [
-					{ text: "", phase: "final_answer" },
-					{ text: "", phase: "final_answer" },
-				],
-			}))
+			provider.setHandler(async () => {
+				await threadPlugins.at(-1)
+				return {
+					kind: "reply",
+					text: "",
+					messages: [
+						{ text: "", phase: "final_answer" },
+						{ text: "", phase: "final_answer" },
+					],
+				}
+			})
 			assert.deepEqual(await runCodexStep({ ...request, results: [] }), { type: "reply", text: "" })
+			assert.deepEqual(await Promise.all(threadPlugins), [false, false, false, false])
 		} finally {
 			await provider.close()
 			await rm(cwd, { recursive: true, force: true })

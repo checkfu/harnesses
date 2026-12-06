@@ -121,6 +121,8 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			`${binding}.env_key="${routeToken}"`,
 			`${binding}.requires_openai_auth=false`,
 			'shell_environment_policy.inherit="core"',
+			// App Server warms up plugins before opening a thread.
+			"features.plugins=false",
 			"skills.bundled.enabled=false",
 		],
 		env: {
