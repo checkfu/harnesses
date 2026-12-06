@@ -14,6 +14,8 @@ Run coding agents on Cloudflare Workers with one session API for streaming repli
 npm install @checkfu/harnesses effect@4.1.7
 ```
 
+If npm has `engine-strict` enabled, use Node 26.4 or later for OpenCode's dependencies.
+
 This install includes DeepSeek through the [`@checkfu/deepseek-durable-objects`](https://www.npmjs.com/package/@checkfu/deepseek-durable-objects) dependency.
 
 Enable `nodejs_compat`. Run `makeHarnessSession` inside a SQLite Durable Object and forward its alarm to the session. Your app supplies credentials, workspace access, and tools. [Run the session starter](examples/session-worker) · [Model providers](Providers.md)
