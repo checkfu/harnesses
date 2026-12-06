@@ -5,9 +5,11 @@ import { turnCalls } from "../src/Protocol/ToolEventBounds.ts"
 import { sqliteExecutor } from "./fixtures/SqliteExecutor.ts"
 import { MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
 import { REJECTED_KEY } from "../src/Pi/PiRejection.ts"
+import { MCP_PUBLISHED_KEY } from "../src/Pi/PiMcpTypes.ts"
 import {
+	MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH,
 	MAX_TOOL_RESULT_TEXT_LENGTH,
-	MAX_TURN_TOOL_TEXT_LENGTH,
+	MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH,
 } from "../src/Protocol/SessionFields.ts"
 import type { EntryId, EntryRecord, Harness, TaskId } from "@earendil-works/pi-durable"
 import { describe, expect, it } from "@effect/vitest"
@@ -56,6 +58,7 @@ const toolResult = (
 	task: number | undefined,
 	text: string,
 	diagnostics: ReadonlyArray<{ severity: string; message: string; code?: string }> = [],
+	details?: unknown,
 ) => ({
 	id,
 	kind: "pi.tool-result",
@@ -67,6 +70,7 @@ const toolResult = (
 			toolName: "read",
 			content: [{ type: "text", text }],
 			isError: false,
+			...(details === undefined ? {} : { details }),
 		},
 	],
 	data: { diagnostics },
@@ -153,6 +157,43 @@ describe("Reading a settled turn's tool events", () => {
 			["tu_5_11", true],
 			["tu_5_12", undefined],
 		])
+	})
+
+	it("publishes the server's own answer, not the model's view of it", async () => {
+		const answer = JSON.stringify({ items: ["x".repeat(60_000)] })
+		const note =
+			"[The result of list is 60014 bytes of JSON, more than the 51200 bytes a tool result can show, so it is left out rather than cut.]"
+		const events = await readTurnToolEvents(
+			fakePi([
+				toolCall(2 as EntryId, "whole", {}),
+				toolResult(
+					3 as EntryId,
+					"whole",
+					11,
+					`Full tool result (60014 bytes): /workspace/.checkfu/tool-results/5/11/content.json\n${note}`,
+					[],
+					{ [MCP_PUBLISHED_KEY]: { content: [{ type: "text", text: answer }] } },
+				),
+				toolCall(4 as EntryId, "cut", {}),
+				toolResult(5 as EntryId, "cut", 12, note, [], {
+					[MCP_PUBLISHED_KEY]: {
+						content: [{ type: "text", text: answer.slice(0, 100) }],
+						truncated: true,
+					},
+				}),
+				toolCall(6 as EntryId, "dropped", {}),
+				toolResult(7 as EntryId, "dropped", 13, note, [], { truncated: true }),
+			]),
+			"op-1",
+			5,
+		)
+		const results = events.flatMap((event) => (event.type === "tool_result" ? [event] : []))
+		expect(results.map((event) => [event.content, event.truncated])).toEqual([
+			[[{ type: "text", text: answer }], undefined],
+			[[{ type: "text", text: answer.slice(0, 100) }], true],
+			[[{ type: "text", text: note }], true],
+		])
+		expect(JSON.stringify(results)).not.toContain("Structured tool result:")
 	})
 
 	it("says a result was cut when an image in it was left out of the event", async () => {
@@ -396,7 +437,7 @@ describe("Reading a settled turn's tool events", () => {
 				(3 + index * 2) as EntryId,
 				`call-${index}`,
 				100 + index,
-				"r".repeat(MAX_TOOL_RESULT_TEXT_LENGTH * 8),
+				"r".repeat(MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH * 2),
 			),
 		]).flat()
 		const pagesRead = { count: 0 }
@@ -413,7 +454,7 @@ describe("Reading a settled turn's tool events", () => {
 					: 0),
 			0,
 		)
-		expect(text).toBeLessThanOrEqual(MAX_TURN_TOOL_TEXT_LENGTH)
+		expect(text).toBeLessThanOrEqual(MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH)
 		const pageSize = 8
 		expect(pagesRead.count).toBeLessThanOrEqual(
 			Math.ceil((MAX_TOOL_CALLS_PER_TURN * 2) / pageSize) + 1,

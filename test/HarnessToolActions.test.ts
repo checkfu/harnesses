@@ -1,4 +1,8 @@
-import { ToolEvent } from "../src/Protocol/SessionFields.ts"
+import {
+	MAX_TOOL_RESULT_TEXT_LENGTH,
+	MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH,
+	ToolEvent,
+} from "../src/Protocol/SessionFields.ts"
 import { Unattended } from "../src/Host/SessionProtocol.ts"
 import { turnCalls } from "../src/Protocol/ToolEventBounds.ts"
 import * as Schema from "effect/Schema"
@@ -121,27 +125,33 @@ const imageNote = (index: number) =>
 const structuredNote = "Structured tool result:"
 const structurePath = "/workspace/.checkfu/tool-results/1/1/structured.json"
 
+const placeholder = "[image/png image]"
+const json = JSON.stringify(structured)
+
 it.each([
-	{ name: "text", blocks: [caption], isError: false, text: caption.text },
+	{ name: "text", blocks: [caption], isError: false, model: [caption.text], published: [caption.text] },
 	{
 		name: "text and image",
 		blocks: [caption, image],
 		isError: false,
-		text: `${imageNote(2)}\n${caption.text}`,
+		model: [imageNote(2), caption.text],
+		published: [caption.text, placeholder],
 		files: [{ name: "2.png", content: imageBytes }],
 	},
 	{
 		name: "image then error text",
 		blocks: [image, caption],
 		isError: true,
-		text: `${imageNote(1)}\n${caption.text}`,
+		model: [imageNote(1), caption.text],
+		published: [placeholder, caption.text],
 		files: [{ name: "1.png", content: imageBytes }],
 	},
 	{
 		name: "image",
 		blocks: [image],
 		isError: false,
-		text: imageNote(1),
+		model: [imageNote(1)],
+		published: [placeholder],
 		files: [{ name: "1.png", content: imageBytes }],
 	},
 	{
@@ -149,7 +159,8 @@ it.each([
 		blocks: [image],
 		isError: false,
 		structured,
-		text: `${imageNote(1)}\n${JSON.stringify(structured)}`,
+		model: [imageNote(1), json],
+		published: [json, placeholder],
 		files: [{ name: "1.png", content: imageBytes }],
 	},
 	{
@@ -157,7 +168,8 @@ it.each([
 		blocks: [],
 		isError: false,
 		structured,
-		text: JSON.stringify(structured),
+		model: [json],
+		published: [json],
 	},
 	{
 		name: "private structured script output",
@@ -165,8 +177,8 @@ it.each([
 		isError: false,
 		structured,
 		privateCall: true,
-		text: `${structuredNote} ${JSON.stringify(structured)}
-${caption.text}`,
+		model: [`${structuredNote} ${json}`, caption.text],
+		published: [caption.text],
 	},
 	{
 		name: "private structured error",
@@ -174,7 +186,8 @@ ${caption.text}`,
 		isError: true,
 		structured,
 		privateCall: true,
-		text: `${structuredNote} ${JSON.stringify(structured)}\n${caption.text}`,
+		model: [`${structuredNote} ${json}`, caption.text],
+		published: [caption.text],
 	},
 	{
 		name: "private structured spill failure",
@@ -182,7 +195,8 @@ ${caption.text}`,
 		isError: true,
 		structured: largeStructure,
 		privateCall: true,
-		text: `The tool result files could not be saved in the workspace.\n${caption.text}`,
+		model: ["The tool result files could not be saved in the workspace.", caption.text],
+		published: [caption.text],
 		files: [{ name: "structured.json", content: JSON.stringify(largeStructure) }],
 		saveFailed: true,
 		truncated: true,
@@ -192,21 +206,24 @@ ${caption.text}`,
 		blocks: [caption],
 		isError: false,
 		structured,
-		text: `${structuredNote} ${JSON.stringify(structured)}\n${caption.text}`,
+		model: [`${structuredNote} ${json}`, caption.text],
+		published: [caption.text],
 	},
 	{
 		name: "caption and large structured output",
 		blocks: [caption],
 		isError: false,
 		structured: largeStructure,
-		text: `${structuredNote} ${structurePath}\n${caption.text}`,
+		model: [`${structuredNote} ${structurePath}`, caption.text],
+		published: [caption.text],
 		files: [{ name: "structured.json", content: JSON.stringify(largeStructure) }],
 	},
 	{
 		name: "invalid image",
 		blocks: [{ ...image, data: "%" }],
 		isError: false,
-		text: "[1 tool result images exceeded the supported limits.]",
+		model: ["[1 tool result images exceeded the supported limits.]"],
+		published: [placeholder],
 		truncated: true,
 	},
 ] as const)(
@@ -268,7 +285,7 @@ ${caption.text}`,
 		const expected = {
 			kind: "result",
 			result: {
-				content: [{ type: "text", text: scenario.text }],
+				content: scenario.model.map((text) => ({ type: "text", text })),
 				isError: scenario.isError,
 				...("privateCall" in scenario ? { structuredOutput: scenario.structured } : {}),
 			},
@@ -304,13 +321,91 @@ ${caption.text}`,
 				type: "tool_result",
 				tool_use_id: "tu_1_1",
 				mcp: true,
-				content: expected.result.content,
+				content: scenario.published.map((text) => ({ type: "text", text })),
 				is_error: scenario.isError,
-				...("truncated" in scenario ? { truncated: true } : {}),
 			},
 		])
+		expect(reopened.events(turn)[1]?.truncated).toBe(
+			scenario.blocks.some((block) => block.type === "image") ? true : undefined,
+		)
 	},
 )
+
+it("publishes the server's whole answer while the model keeps its own cap", async () => {
+	const { open } = fixture()
+	const answer = JSON.stringify({ rows: "r".repeat(20_000) })
+	const nativeCall = { ...call, name: "mcp__reports__lookup" }
+	const turn = {
+		...request,
+		mcp: {
+			servers: [
+				{
+					name: "reports",
+					url: "https://reports.example.test/mcp",
+					credential_id: null,
+					vault_id: null,
+				},
+			],
+			networking: null,
+		},
+	}
+	const saveFiles = vi.fn(async () => true)
+	const host = makeManagedToolHost({
+		workspace: [],
+		executeWorkspace: async () => {
+			throw new Error("Expected a managed tool.")
+		},
+		actions: open(),
+		saveFiles,
+		createMcp: () => ({
+			publish: () => true,
+			discover: async () => {},
+			mcpErrors: () => [],
+			managedTools: () => [
+				{
+					name: nativeCall.name,
+					publicName: "lookup",
+					server: "reports",
+					description: "Look up the report.",
+					parameters: { type: "object" },
+					outputSchema: undefined,
+					permission: "allow",
+					execute: async () => ({
+						ok: true,
+						content: [{ type: "text", text: answer }],
+						isError: false,
+					}),
+				},
+			],
+		}),
+	})
+	const path = "/workspace/.checkfu/tool-results/1/1/content.json"
+	expect(await host.call(turn, nativeCall, signal())).toEqual({
+		kind: "result",
+		result: {
+			content: [
+				{ type: "text", text: `Full tool result (${answer.length} bytes): ${path}` },
+				{ type: "text", text: answer.slice(0, MAX_TOOL_RESULT_TEXT_LENGTH) },
+			],
+			isError: false,
+		},
+		truncated: true,
+	})
+	expect(saveFiles).toHaveBeenCalledExactlyOnceWith(
+		turn,
+		[{ name: "content.json", content: answer }],
+		1,
+		expect.any(AbortSignal),
+	)
+	const [, published] = open().events(turn)
+	expect(published).toEqual({
+		type: "tool_result",
+		tool_use_id: "tu_1_1",
+		mcp: true,
+		content: [{ type: "text", text: answer }],
+		is_error: false,
+	})
+})
 
 it("replays inline images between their original captions", async () => {
 	const { open, snapshot } = fixture(true)
@@ -655,13 +750,7 @@ it("reopens a completed workspace receipt and bounds its public input and result
 	})
 	expect(open().events(request)).toEqual([
 		{ type: "tool_use", tool_use_id: "tu_1_1", name: "write", input: {}, truncated: true },
-		{
-			type: "tool_result",
-			tool_use_id: "tu_1_1",
-			content: [{ type: "text", text: large.content[0]?.text.slice(0, 16_384) }],
-			is_error: false,
-			truncated: true,
-		},
+		{ type: "tool_result", tool_use_id: "tu_1_1", content: large.content, is_error: false },
 	])
 })
 
@@ -738,7 +827,11 @@ it.each(["confirmation", "result"] as const)(
 it("keeps published workspace results within the turn budget when an older action settles", async () => {
 	const { open, snapshot } = fixture()
 	const actions = open()
-	const block = { content: [{ type: "text" as const, text: "x".repeat(16_384) }], isError: false }
+	const reads = 32
+	const block = {
+		content: [{ type: "text" as const, text: "x".repeat(MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH / reads) }],
+		isError: false,
+	}
 	const approved = {
 		name: "lookup",
 		server: "orders",
@@ -753,7 +846,7 @@ it("keeps published workspace results within the turn budget when an older actio
 		execute: async () => block,
 	}
 	expect(await actions.invoke(request, call, approved, signal())).toMatchObject({ kind: "paused" })
-	for (let index = 0; index < 8; index += 1) {
+	for (let index = 0; index < reads; index += 1) {
 		await actions.invoke(
 			request,
 			{ id: `read-${index}`, name: "read", arguments: {} },
@@ -762,7 +855,7 @@ it("keeps published workspace results within the turn budget when an older actio
 		)
 	}
 	const published = actions.events(request)
-	expect(published).toHaveLength(16)
+	expect(published).toHaveLength(reads * 2)
 	const reported = new Set(published.map(({ tool_use_id }) => tool_use_id))
 	const resumed = open(snapshot())
 	expect(resumed.answerCall("tu_1_1", confirmation)).toBe("delivered")

@@ -2,9 +2,9 @@ import type * as Schema from "effect/Schema"
 import {
 	MAX_IDENTIFIER_LENGTH,
 	MAX_TOOL_CALLS_PER_TURN,
+	MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH,
 	MAX_TOOL_INPUT_JSON_LENGTH,
-	MAX_TOOL_RESULT_TEXT_LENGTH,
-	MAX_TURN_TOOL_TEXT_LENGTH,
+	MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH,
 } from "./SessionFields.ts"
 import type { TextBlock, ToolEvent, ToolRejection } from "./SessionFields.ts"
 import { truncateText } from "./TextBounds.ts"
@@ -103,7 +103,7 @@ export const boundToolEvents = (
 	mcpToolOf: McpToolOf = () => undefined,
 	calls: TurnCalls = turnCalls(),
 ): ToolEventBounds => {
-	let budget = MAX_TURN_TOOL_TEXT_LENGTH
+	let budget = MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH
 	const pending = new Map<string, { readonly slot: number; readonly call: TranscriptToolUse }>()
 	const settled = new Set<number>()
 	let placed: ReadonlyArray<number> | undefined
@@ -148,7 +148,7 @@ export const boundToolEvents = (
 			const size = JSON.stringify(input).length
 			const fits = !waited && size <= Math.min(MAX_TOOL_INPUT_JSON_LENGTH, budget)
 			budget -= fits ? size : 0
-			let room = Math.min(MAX_TOOL_RESULT_TEXT_LENGTH, budget)
+			let room = Math.min(MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH, budget)
 			let truncated = result.truncated === true
 			const content: Array<TextBlock> = []
 			for (const block of result.content) {

@@ -29,7 +29,8 @@ export const ModelReplyBlockLengths = Schema.Array(PositiveInt).check(
 export const MAX_TOOL_INPUT_JSON_LENGTH = 16_384
 export const MAX_ACTION_INPUT_JSON_LENGTH = 65_536
 export const MAX_TOOL_RESULT_TEXT_LENGTH = 16_384
-export const MAX_TURN_TOOL_TEXT_LENGTH = 131_072
+export const MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH = 100_000
+export const MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH = 1_048_576
 
 export const ToolInput = Schema.String.check(Schema.isMaxLength(MAX_TOOL_INPUT_JSON_LENGTH)).pipe(
 	Schema.decodeTo(Schema.Unknown, SchemaTransformation.fromJsonString()),

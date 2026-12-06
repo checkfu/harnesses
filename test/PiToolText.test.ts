@@ -1,6 +1,6 @@
 import { utf8ByteLength } from "@earendil-works/chord/output"
 import { describe, expect, it } from "@effect/vitest"
-import { MODEL_TEXT_LIMITS, boundModelText } from "../src/Pi/PiToolText.ts"
+import { MODEL_TEXT_LIMITS, boundModelOutput, boundModelText } from "../src/Pi/PiToolText.ts"
 
 const subject = "The result of lookup"
 
@@ -49,5 +49,26 @@ describe("tool text shown to the model", () => {
 
 	it("keeps the beginning of an incomplete JSON document", () => {
 		keepsBeginning(`["${"x".repeat(60_000)}`, '["')
+	})
+
+	it("points the JSON note at the saved whole result", () => {
+		const path = "/workspace/.checkfu/tool-results/3/7/content.json"
+		const bounded = boundModelText(JSON.stringify(["x".repeat(60_000)]), subject, path)
+		expect(bounded).toContain(`The whole result is saved at ${path}; read it with read or jq.`)
+		expect(bounded).not.toContain("Narrow the request")
+	})
+
+	it("bounds only the answer and keeps its own lines in front", () => {
+		const answer = JSON.stringify(["x".repeat(60_000)])
+		const preface = { type: "text" as const, text: "Full tool result (60008 bytes): /path" }
+		const output = boundModelOutput([{ type: "text", text: answer }], subject, {
+			preface: [preface],
+			saved: "/path",
+		})
+		expect(output).toHaveLength(2)
+		expect(output[0]).toEqual(preface)
+		expect(output[1]?.type === "text" && output[1].text).toContain("of JSON")
+		const small = { type: "text" as const, text: '{"rows":1}' }
+		expect(boundModelOutput([small], subject, { preface: [preface] })).toEqual([preface, small])
 	})
 })

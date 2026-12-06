@@ -55,6 +55,13 @@ const isObject = (value: JsonValue): value is Readonly<Record<string, JsonValue>
 
 const DETAILS_CUT: JsonValue = { truncated: true }
 
+export const detailsWereCut = (details: unknown): boolean =>
+	typeof details === "object" &&
+	details !== null &&
+	Object.keys(details).length === 1 &&
+	"truncated" in details &&
+	details.truncated === true
+
 export const boundResultDetails = (
 	details: JsonValue | undefined,
 	room: number,

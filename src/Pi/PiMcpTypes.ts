@@ -37,6 +37,19 @@ export const unconfirmedMcp = (failure: McpFailure) => ({ ...failure, unconfirme
 
 export const MCP_UNCONFIRMED_KEY = "checkfu.mcp-outcome-unconfirmed"
 
+export const MCP_PUBLISHED_KEY = "checkfu.mcp-published"
+
+const PublishedResult = Schema.Struct({
+	content: Schema.Array(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })),
+	truncated: Schema.optionalKey(Schema.Literal(true)),
+})
+const decodePublished = Schema.decodeUnknownOption(PublishedResult)
+
+export const publishedIn = (details: unknown): typeof PublishedResult.Type | undefined =>
+	typeof details === "object" && details !== null && MCP_PUBLISHED_KEY in details
+		? Option.getOrUndefined(decodePublished(details[MCP_PUBLISHED_KEY]))
+		: undefined
+
 const MCP_CHECK_OUTCOME =
 	"The tool may have changed provider state. Check the provider before retrying."
 

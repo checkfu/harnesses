@@ -6,6 +6,7 @@ import { formats } from "@earendil-works/pi-schema/formats"
 import type * as Schema from "effect/Schema"
 import type { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import { mcpFailureText } from "../Pi/PiMcpTypes.ts"
+import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import type { McpCallOutcome } from "../Pi/PiMcpTypes.ts"
 import type { HarnessTurnRequest, McpServerError, McpTurn } from "./TurnContract.ts"
 import type { WorkspaceTool } from "../Workspace/Tools.ts"
@@ -17,7 +18,7 @@ import type {
 	ConnectorDiscovery,
 } from "./ConnectorSearch.ts"
 import type { HarnessToolDeclaration, HarnessToolHost, HarnessToolOutcome } from "./HarnessTools.ts"
-import { prepareMcpToolResult } from "./McpToolResult.ts"
+import { prepareMcpToolResult, publishedMcpResult } from "./McpToolResult.ts"
 import { toolError } from "./ToolActions.ts"
 import type { ManagedTool, ManagedToolResult, makeHarnessToolActions } from "./ToolActions.ts"
 
@@ -55,9 +56,11 @@ const resultOf = async (
 		{ turn: request.turn, taskId },
 		(files) => save(request, files, taskId, signal),
 		inlineImages,
+		(text) => text.length <= MAX_TOOL_RESULT_TEXT_LENGTH,
 	)
 	return {
 		...result,
+		published: publishedMcpResult(outcome),
 		...(outputSchema === undefined || outcome.structuredContent === undefined
 			? {}
 			: { structuredOutput: outcome.structuredContent }),

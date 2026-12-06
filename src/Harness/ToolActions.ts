@@ -11,7 +11,7 @@ import { APPROVAL_AUTHORIZATION_CHANGED, ToolAuthorization } from "../Protocol/T
 import { boundToolEvents, toolUseId, toolUseOf } from "../Protocol/ToolEventBounds.ts"
 import type { TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { ToolEvent } from "../Protocol/SessionFields.ts"
-import { PositiveInt } from "@checkfu/sdk/Schemas"
+import { PositiveInt, TextBlock } from "@checkfu/sdk/Schemas"
 import * as Hex from "effect/encoding/Hex"
 import * as Schema from "effect/Schema"
 import { HarnessActionAnswer, turnOperationId } from "./TurnContract.ts"
@@ -26,6 +26,7 @@ import {
 	MAX_HARNESS_TOOL_IMAGE_CHARS,
 } from "./HarnessTools.ts"
 import type { HarnessToolOutcome, HarnessToolResult } from "./HarnessTools.ts"
+import type { PublishedToolResult } from "./McpToolResult.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
 
 type Storage = WorkerObjectState["storage"]
@@ -34,6 +35,8 @@ type ActionStorage = Pick<Storage, "sync" | "transactionSync"> & {
 }
 
 export type ManagedToolResult = HarnessToolResult & {
+	readonly preface?: ReadonlyArray<TextBlock>
+	readonly published?: PublishedToolResult
 	readonly truncated?: true
 	readonly unconfirmed?: true
 }
@@ -80,6 +83,12 @@ const CapturedResult = Schema.Struct({
 		unconfirmed: Schema.optionalKey(Schema.Literal(true)),
 	}),
 	truncated: Schema.optionalKey(Schema.Literal(true)),
+	published: Schema.optionalKey(
+		Schema.Struct({
+			content: Schema.Array(TextBlock),
+			truncated: Schema.optionalKey(Schema.Literal(true)),
+		}),
+	),
 })
 type CapturedResult = typeof CapturedResult.Type
 
@@ -172,12 +181,17 @@ export const makeHarnessToolActions = (
 		const fitsStructuredOutput =
 			structuredOutput !== undefined &&
 			encoder.encode(JSON.stringify(structuredOutput)).length <= SCRIPT_LIMITS.resultBytes
+		const answer =
+			retained.length === 0
+				? [{ type: "text" as const, text: bounded }]
+				: interleaveToolImages(output.content, retained, bounded.length)
+		const preface = output.preface ?? []
 		const captured: CapturedResult = {
 			result: {
 				content:
-					retained.length === 0
-						? [{ type: "text", text: bounded }]
-						: interleaveToolImages(output.content, retained, bounded.length),
+					preface.length === 0
+						? answer
+						: [...preface, ...answer.filter((part) => part.type !== "text" || part.text !== "")],
 				isError: output.isError,
 				...(output.unconfirmed === true ? { unconfirmed: true as const } : {}),
 				...(fitsStructuredOutput ? { structuredOutput } : {}),
@@ -188,6 +202,7 @@ export const makeHarnessToolActions = (
 			parts.length + retained.length === output.content.length
 				? {}
 				: { truncated: true }),
+			...(output.published === undefined ? {} : { published: output.published }),
 		}
 		save(id, { ...row, state: "finished", ...captured })
 		return captured
@@ -508,13 +523,16 @@ export const makeHarnessToolActions = (
 				input: row.input,
 				...(row.inputHash === undefined ? {} : { truncated: true }),
 			})
+			const truncated = row.published === undefined ? row.truncated : row.published.truncated
 			bounds.result({
 				id,
 				task_id: taskId,
-				content: row.result.content.flatMap((part) => (part.type === "text" ? [part] : [])),
+				content:
+					row.published?.content ??
+					row.result.content.flatMap((part) => (part.type === "text" ? [part] : [])),
 				is_error: row.result.isError,
 				...(row.result.unconfirmed === true ? { unconfirmed: true as const } : {}),
-				...(row.truncated ? { truncated: true } : {}),
+				...(truncated ? { truncated: true } : {}),
 				...(row.answer?.type === "confirmation" && !row.answer.allow
 					? { rejected: "blocked" as const }
 					: {}),

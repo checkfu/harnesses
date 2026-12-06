@@ -47,7 +47,8 @@ import {
 	mapUnansweredToError,
 } from "./PiRefusals.ts"
 import { ActiveUsage, OperationTurn, SessionSystemContext } from "./PiDocRegistry.ts"
-import { MCP_UNCONFIRMED_KEY } from "./PiMcpTypes.ts"
+import { MCP_UNCONFIRMED_KEY, publishedIn } from "./PiMcpTypes.ts"
+import { detailsWereCut } from "./PiResultBounds.ts"
 import { disabledBuiltinTools } from "../Protocol/BuiltinTools.ts"
 import { rejectionIn } from "./PiRejection.ts"
 import {
@@ -284,17 +285,24 @@ export const readTurnToolEvents = async (
 						delegatedBy.add(entry.byTaskId)
 					}
 					const rejected = rejectionIn(message.details)
+					const published = publishedIn(message.details)
+					const truncated =
+						published === undefined
+							? cutBeforeStored(entry) ||
+								detailsWereCut(message.details) ||
+								message.content.some((block) => block.type !== "text")
+							: published.truncated === true
 					bounds.result({
 						id: message.toolCallId,
 						task_id: entry.byTaskId,
-						content: message.content.map((block) => ({
-							type: "text",
-							text: block.type === "text" ? block.text : `[${block.mimeType} image]`,
-						})),
+						content:
+							published?.content ??
+							message.content.map((block) => ({
+								type: "text",
+								text: block.type === "text" ? block.text : `[${block.mimeType} image]`,
+							})),
 						is_error: message.isError,
-						...(cutBeforeStored(entry) || message.content.some((block) => block.type !== "text")
-							? { truncated: true as const }
-							: {}),
+						...(truncated ? { truncated: true as const } : {}),
 						...(Predicate.hasProperty(message.details, MCP_UNCONFIRMED_KEY) &&
 						message.details[MCP_UNCONFIRMED_KEY] === true
 							? { unconfirmed: true as const }
