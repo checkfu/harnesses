@@ -179,6 +179,7 @@ export const createInMemoryPiDurableBackend = async (
 		readonly turnCalls?: PiDurableBackend["turnCalls"]
 		readonly publishMcp?: PiDurableBackend["publishMcp"]
 		readonly mcpToolOf?: PiDurableBackend["mcpToolOf"]
+		readonly model?: PiDurableBackend["model"]
 	} = {},
 ): Promise<InMemoryPiDurableBackend> => {
 	const shared = object.storage ?? new InstrumentedMemoryStorage()
@@ -214,6 +215,7 @@ export const createInMemoryPiDurableBackend = async (
 		...(object.turnCalls === undefined ? {} : { turnCalls: object.turnCalls }),
 		...(object.publishMcp === undefined ? {} : { publishMcp: object.publishMcp }),
 		...(object.mcpToolOf === undefined ? {} : { mcpToolOf: object.mcpToolOf }),
+		...(object.model === undefined ? {} : { model: object.model }),
 		signal: (taskId, token, key, value) => pi.signal(taskId, token, key, value, BACKGROUND_CONTEXT),
 		isCancelled: (operationId) => cancelledOps.has(operationId),
 		enterWorkspace: () => Promise.resolve(true),
@@ -226,12 +228,12 @@ export const createInMemoryPiDurableBackend = async (
 				await existing.configure(agent, BACKGROUND_CONTEXT)
 			}
 		},
-		submit: async (text, operationId) => {
+		submit: async (input, operationId) => {
 			const conversation = await pi.root(BACKGROUND_CONTEXT)
 			await conversation.submit(
 				{
 					type: "input",
-					content: text,
+					content: input,
 					whenBusy: "followUp",
 					onAbort: "keep",
 					requestId: operationId,

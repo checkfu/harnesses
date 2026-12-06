@@ -17,7 +17,12 @@ export { staticPiProviderRuntime } from "./Pi/Providers.ts"
 export type { PiProviderRuntimeService, PiSessionProviders } from "./Pi/Providers.ts"
 export {
 	AgentEffort,
+	HARNESS_IMAGE_MEDIA_TYPES,
 	HarnessActionAnswer,
+	HarnessAnswerRefused,
+	HarnessImage,
+	HarnessImages,
+	MAX_IMAGE_INPUT_BYTES,
 	HarnessTurnRequest,
 	HarnessTurnOutcome,
 	turnOperationId,

@@ -370,7 +370,9 @@ export const makeAlternateSession = (
 			pauseUsage: (operation: string, pause: string, segment?: number) =>
 				Effect.sync(() => alternate.pauseUsage(operation, pause, segment)),
 			answerCall: (toolUseId: string, answer: typeof HarnessActionAnswer.Type) =>
-				Effect.sync(() => alternate.answerCall(toolUseId, answer)),
+				Effect.flatMap(Effect.sync(() => alternate.answerCall(toolUseId, answer)), (outcome) =>
+					typeof outcome === "string" ? Effect.succeed(outcome) : Effect.fail(outcome),
+				),
 			closeUnsubmittedTurn: (operation: string) =>
 				Effect.sync(() => alternate.closeUnsubmitted(operation)),
 			alarm: () =>

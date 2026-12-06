@@ -20,13 +20,15 @@ import type {
 	ToolHookCall,
 	ToolRegistration,
 } from "@earendil-works/pi-durable"
-import { bool, obj, str } from "@earendil-works/pi-schema"
+import { arr, bool, obj, opt, str } from "@earendil-works/pi-schema"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import { BUILTIN_TOOL_SERVER } from "../Protocol/BuiltinTools.ts"
 import { MCP_UNCONFIRMED_KEY, mcpFailureText } from "./PiMcpTypes.ts"
 import { blockAtGate } from "./PiRejection.ts"
+import type { HarnessImage } from "../Harness/TurnContract.ts"
+import { contentWithImages, hasImages } from "./PiImages.ts"
 
 export const ToolConfirmationSignal = defineSignal({
 	name: "checkfu.tool_confirmation",
@@ -37,7 +39,11 @@ export const ToolConfirmationSignal = defineSignal({
 export const CustomToolResultSignal = defineSignal({
 	name: "checkfu.custom_tool_result",
 	version: 1,
-	schema: obj({ text: str(), is_error: bool() }),
+	schema: obj({
+		text: str(),
+		is_error: bool(),
+		images: opt(arr(obj({ media_type: str(), data: str() }))),
+	}),
 })
 
 const ANSWER = "answer"
@@ -277,7 +283,10 @@ export const customToolsExtension = (tools: ReadonlyArray<CustomTool>): Extensio
 				if (answer !== undefined) {
 					return answer.kind === "value"
 						? {
-								output: [{ type: "text", text: answer.value.text }],
+								output:
+									answer.value.images === undefined
+										? [{ type: "text", text: answer.value.text }]
+										: contentWithImages(answer.value.text, answer.value.images),
 								isError: answer.value.is_error,
 							}
 						: { output: [{ type: "text", text: "No result arrived." }], isError: true }
@@ -326,7 +335,12 @@ export const parkedActions = async (
 
 export type ActionAnswer =
 	| { readonly type: "confirmation"; readonly allow: boolean; readonly deny_message: string }
-	| { readonly type: "result"; readonly text: string; readonly is_error: boolean }
+	| {
+			readonly type: "result"
+			readonly text: string
+			readonly images?: ReadonlyArray<HarnessImage>
+			readonly is_error: boolean
+	  }
 
 export const deliverAnswer = async (
 	pi: Harness,
@@ -359,6 +373,9 @@ export const deliverAnswer = async (
 			: signal(task, CustomToolResultSignal, ANSWER, {
 					text: answer.text,
 					is_error: answer.is_error,
+					...(hasImages(answer.images)
+						? { images: answer.images.map(({ media_type, data }) => ({ media_type, data })) }
+						: {}),
 				})
 	return delivered.then((result) =>
 		result === "delivered" || result === "duplicate" ? "delivered" : "gone",

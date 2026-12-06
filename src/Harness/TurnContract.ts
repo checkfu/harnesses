@@ -30,6 +30,20 @@ export type McpTurn = typeof McpTurn.Type
 
 export { AgentEffort } from "../Protocol/ModelEffort.ts"
 
+export const HARNESS_IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const
+
+/** An image the model reads, as base64 bytes. */
+export const HarnessImage = Schema.Struct({
+	media_type: Schema.Literals(HARNESS_IMAGE_MEDIA_TYPES),
+	data: Schema.String.check(Schema.isMinLength(1)),
+})
+export type HarnessImage = typeof HarnessImage.Type
+
+export const HarnessImages = Schema.Array(HarnessImage)
+
+/** The most bytes one user input or one custom tool result with images takes as JSON, text included. */
+export const MAX_IMAGE_INPUT_BYTES = 1_500_000
+
 /** Use one operation ID per numbered turn and reuse it when retrying that turn. */
 export const HarnessTurnRequest = Schema.Struct({
 	harness: Schema.optionalKey(NonEmptyString),
@@ -44,6 +58,7 @@ export const HarnessTurnRequest = Schema.Struct({
 	systemContext: Schema.optionalKey(Schema.String),
 	unattended: Schema.optionalKey(Unattended),
 	text: Schema.String,
+	images: Schema.optionalKey(HarnessImages),
 	unpublishedOperationIds: Schema.Array(Schema.String),
 	published: Schema.optionalKey(Schema.Array(PublishedTurn)),
 	mcp: Schema.optionalKey(McpTurn),
@@ -106,7 +121,18 @@ export const HarnessActionAnswer = Schema.Union([
 		allow: Schema.Boolean,
 		deny_message: Schema.String,
 	}),
-	Schema.Struct({ type: Schema.Literal("result"), text: Schema.String, is_error: Schema.Boolean }),
+	Schema.Struct({
+		type: Schema.Literal("result"),
+		text: Schema.String,
+		images: Schema.optionalKey(HarnessImages),
+		is_error: Schema.Boolean,
+	}),
 ])
+
+/** The harness cannot take this answer as given, so it delivered nothing. */
+export class HarnessAnswerRefused extends Schema.TaggedError<
+	HarnessAnswerRefused,
+	{ readonly brand: unique symbol }
+>()("HarnessAnswerRefused", { error_type: Schema.String, message: Schema.String }) {}
 
 export const HarnessRecoveredTurn = Schema.NullOr(HarnessTurnOutcome)

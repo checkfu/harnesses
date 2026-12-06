@@ -4,6 +4,7 @@ import { toolUseOf } from "../Protocol/ToolEventBounds.ts"
 import { isAgentHarness } from "../Protocol/HarnessIds.ts"
 import { ModelUsage, PositiveInt, addModelUsage } from "@checkfu/sdk/Schemas"
 import {
+	HarnessAnswerRefused,
 	HarnessPausedTurn,
 	HarnessSettledTurn,
 	HarnessTurnRequest,
@@ -26,6 +27,10 @@ const pauseKey = (id: string) => `harness-paused:${id}`
 const eventKey = (id: string) => `harness-reported-tools:${id}`
 const legacyUsageKey = (id: string, pause: string) => `harness-pause-usage:${id}:${pause}`
 const usageKey = (id: string, segment: number) => `harness-span-usage:${id}:${segment}`
+const IMAGES_UNSUPPORTED = {
+	error_type: "image_input_unsupported",
+	message: "This harness cannot pass images to its model. Use the Pi harness or send text only.",
+}
 const zeroUsage: ModelUsage = { input_tokens: 0, output_tokens: 0 }
 type Paused = Extract<HarnessTurnOutcome, { readonly ok: "paused" }>
 export const HarnessPauseRow = Schema.Struct({
@@ -176,7 +181,14 @@ export const makeAlternateTurns = (
 		storage.kv.put(eventKey(id), [...known])
 		return { ...pause, outcome }
 	}
-	const answerCall = (id: string, answer: typeof HarnessActionAnswer.Type) =>
+	const answerCall = (
+		id: string,
+		answer: typeof HarnessActionAnswer.Type,
+	): "delivered" | "gone" | HarnessAnswerRefused =>
+		answer.type === "result" && answer.images !== undefined && answer.images.length > 0
+			? new HarnessAnswerRefused(IMAGES_UNSUPPORTED)
+			: answerWithoutImages(id, answer)
+	const answerWithoutImages = (id: string, answer: typeof HarnessActionAnswer.Type) =>
 		storage.transactionSync(() => {
 			const call = toolUseOf(id)
 			if (call === undefined) {
@@ -354,6 +366,9 @@ export const makeAlternateTurns = (
 				"The operation ID must identify its Session turn.",
 				true,
 			)
+		}
+		if (input.images !== undefined && input.images.length > 0) {
+			return failedHarnessTurn(IMAGES_UNSUPPORTED.error_type, IMAGES_UNSUPPORTED.message, true)
 		}
 		const existing = receipt(id)
 		if (existing !== undefined) {

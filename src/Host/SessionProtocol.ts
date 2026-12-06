@@ -2,7 +2,12 @@ export { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
 export { canonicalSessionOf, conversationName } from "../Harness/RuntimeConversation.ts"
 export {
 	AgentEffort,
+	HARNESS_IMAGE_MEDIA_TYPES,
 	HarnessActionAnswer,
+	HarnessAnswerRefused,
+	HarnessImage,
+	HarnessImages,
+	MAX_IMAGE_INPUT_BYTES,
 	HarnessRecoveredTurn,
 	HarnessTurnOutcome,
 	HarnessTurnRequest,

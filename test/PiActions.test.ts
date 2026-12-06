@@ -636,7 +636,7 @@ describe("an operation that waits on a custom tool", () => {
 	it.each(["turn:1", "retry:scheduled-operation", "turn:91"])(
 		"recovers the original turn for admitted operation %s after reopening and advancing",
 		async (operationId) => {
-			const wait = <A>(effect: Effect.Effect<A>) =>
+			const wait = <A, E>(effect: Effect.Effect<A, E>) =>
 				Effect.runPromise(Effect.timeout(effect, "3 seconds"))
 			const admitted = { ...request, operationId }
 			const backend = await open()
@@ -737,7 +737,7 @@ describe("an operation that waits on a custom tool", () => {
 		const backend = await open()
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
-		const wait = <A>(effect: Effect.Effect<A>) =>
+		const wait = <A, E>(effect: Effect.Effect<A, E>) =>
 			Effect.runPromise(Effect.timeout(effect, "3 seconds"))
 		try {
 			const operationId = "settling-operation"
