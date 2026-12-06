@@ -672,6 +672,7 @@ describe("MCP tool registry", () => {
 		const [docs, files] = servers.map((server) =>
 			mcpExtension(server.binding, server.tools, registry, async () => ({
 				ok: false,
+				kind: "connection",
 				message: "unused",
 			})),
 		)

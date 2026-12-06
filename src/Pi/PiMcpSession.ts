@@ -60,7 +60,14 @@ import {
 } from "./PiMcpTypes.ts"
 import type { McpFailure, McpToolDescriptor } from "./PiMcpTypes.ts"
 import { MCP_TURN_KEY } from "./Admission.ts"
-import { McpTurn } from "../Harness/TurnContract.ts"
+import {
+	MAX_MCP_ERROR_MESSAGE_LENGTH,
+	McpServerErrorType,
+	McpServerErrors,
+	McpTurn,
+} from "../Harness/TurnContract.ts"
+import type { McpServerError } from "../Harness/TurnContract.ts"
+import { truncateText } from "../Protocol/TextBounds.ts"
 
 const MCP_DISCOVERY_RETRY_MS = 300_000
 const MCP_SLOW_FAILURE_MS = 5000
@@ -80,10 +87,16 @@ export const McpCatalogEntry = Schema.Struct({
 		Schema.Struct({
 			status: Schema.Literal("unavailable"),
 			reason: Schema.String,
+			error_type: McpServerErrorType,
 			retryAt: Schema.NullOr(Schema.Finite),
 		}),
 	]),
 })
+const MCP_ERRORS_KEY = "mcp-errors"
+export const McpTurnErrors = Schema.Struct({ turn: Schema.Finite, errors: McpServerErrors })
+const turnErrorsJson = Schema.fromJsonString(McpTurnErrors)
+const encodeTurnErrors = Schema.encodeSync(turnErrorsJson)
+const decodeTurnErrors = Schema.decodeOption(turnErrorsJson)
 const catalogJson = Schema.fromJsonString(McpCatalogEntry)
 const encodeCatalog = Schema.encodeSync(catalogJson)
 const decodeCatalog = Schema.decodeOption(catalogJson)
@@ -100,6 +113,7 @@ export interface SessionKv {
 
 const INTERRUPTED: McpFailure = {
 	ok: false,
+	kind: "connection",
 	message: "The turn was interrupted before this call finished.",
 	interrupted: true,
 }
@@ -176,10 +190,12 @@ const decodeCall = Schema.decodeUnknownOption(McpCallOutcome)
 const decodeAnswer = Schema.decodeUnknownOption(ApiAnswer)
 const unreadable = (): McpFailure => ({
 	ok: false,
+	kind: "connection",
 	message: "The MCP server's answer could not be returned.",
 })
 const unreached = (): McpFailure => ({
 	ok: false,
+	kind: "connection",
 	message: "The MCP server's connection could not be reached.",
 })
 
@@ -222,6 +238,7 @@ export const vaultsOver = (
 				if (access !== "held") {
 					return {
 						ok: false,
+						kind: "authentication",
 						message: access === "empty" ? MCP_CREDENTIAL_EMPTY : MCP_CREDENTIAL_ENDED,
 						...(options.type === "list" && access === "ended" ? { credentialEnded: true } : {}),
 					}
@@ -321,10 +338,10 @@ export const vaultsOver = (
 					vault.apiCall(credentialId, request, callId, ...authorizationArgs(expectedAuthorization)),
 				{
 					type: "api",
-					responseFailure: uncertainApiAnswer(
-						request.method,
-						"The API response could not be read.",
-					),
+					responseFailure: {
+						...uncertainApiAnswer(request.method, "The API response could not be read."),
+						kind: "connection",
+					},
 				},
 			),
 	}
@@ -387,7 +404,7 @@ export const makeSessionMcp = (options: {
 		url: binding.url,
 		exit: (_url, scope) => {
 			const refused = refusal(binding, scope.turn, scope.signal)
-			return refused === undefined ? NO_CREDENTIAL : { refused }
+			return refused === undefined ? NO_CREDENTIAL : { refused, kind: "connection" }
 		},
 	})
 
@@ -405,6 +422,13 @@ export const makeSessionMcp = (options: {
 		return saved !== undefined && sameBinding(binding, saved.binding) ? saved : undefined
 	}
 
+	const turnErrors = (turn: number): ReadonlyArray<McpServerError> => {
+		const text = kv.get(MCP_ERRORS_KEY)
+		const saved =
+			text === undefined ? undefined : Option.getOrUndefined(decodeTurnErrors(text))
+		return saved?.turn === turn ? saved.errors : []
+	}
+
 	const listed = async (
 		binding: McpServerBinding,
 		turn: number,
@@ -417,7 +441,7 @@ export const makeSessionMcp = (options: {
 		}
 		const { vault_id, credential_id, url } = binding
 		return vault_id === null
-			? { ok: false, message: MCP_CREDENTIAL_ENDED }
+			? { ok: false, kind: "authentication", message: MCP_CREDENTIAL_ENDED }
 			: withMcpDeadline(
 					(deadline) =>
 						options.vaults.list(
@@ -470,7 +494,7 @@ export const makeSessionMcp = (options: {
 		}
 		const outcome: McpListOutcome =
 			refused !== undefined
-				? { ok: false as const, message: refused }
+				? { ok: false as const, kind: "connection" as const, message: refused }
 				: apiOf(binding) === undefined
 					? await listed(binding, turn, signal, currentGeneration)
 					: { ok: true as const, tools: [] }
@@ -496,6 +520,7 @@ export const makeSessionMcp = (options: {
 				: {
 						status: "unavailable",
 						reason: kept.unavailable,
+						error_type: kept.error_type,
 						retryAt: kept.retry ? finished + (slow ? MCP_DISCOVERY_RETRY_MS : 0) : null,
 					}
 		kv.put(
@@ -508,6 +533,24 @@ export const makeSessionMcp = (options: {
 				...(credential_id === null ? {} : { generation: currentGeneration ?? null }),
 			}),
 		)
+		if (!("tools" in kept)) {
+			const recorded = turnErrors(turn)
+			kv.put(
+				MCP_ERRORS_KEY,
+				encodeTurnErrors({
+					turn,
+					errors: [
+						...recorded,
+						{
+							mcp_server_name: binding.name,
+							type: kept.error_type,
+							message: truncateText(kept.message, MAX_MCP_ERROR_MESSAGE_LENGTH),
+							attempt: finished,
+						},
+					],
+				}),
+			)
+		}
 	}
 
 	const listOnce = async (
@@ -648,11 +691,15 @@ export const makeSessionMcp = (options: {
 	): Promise<McpCallOutcome> => {
 		const operation = toolset.operations.find((declared) => declared.name === tool.name)
 		if (operation === undefined) {
-			return { ok: false, message: `${tool.name} is not an operation of ${toolset.name}.` }
+			return {
+				ok: false,
+				kind: "connection",
+				message: `${tool.name} is not an operation of ${toolset.name}.`,
+			}
 		}
 		const built = Effect.runSync(Effect.result(buildRequest(operation, args, toolset.base_url)))
 		if (Result.isFailure(built)) {
-			return { ok: false, message: built.failure.message }
+			return { ok: false, kind: "connection", message: built.failure.message }
 		}
 		const request: ApiRequest = {
 			...built.success,
@@ -672,7 +719,7 @@ export const makeSessionMcp = (options: {
 						() => timedOut,
 					)
 				: vault_id === null
-					? { ok: false as const, message: MCP_CREDENTIAL_ENDED }
+					? { ok: false as const, kind: "authentication" as const, message: MCP_CREDENTIAL_ENDED }
 					: await withMcpDeadline(
 							(deadline) =>
 								options.vaults.api(
@@ -686,14 +733,16 @@ export const makeSessionMcp = (options: {
 							API_CALL_TIMEOUT_MS,
 							() => timedOut,
 						)
-		return answer.ok ? outcomeOf(operation, answer) : answer
+		return answer.ok
+			? outcomeOf(operation, answer)
+			: { ok: false, kind: "kind" in answer ? answer.kind : "connection", message: answer.message }
 	}
 
 	const dispatch: McpDispatch = async (binding, tool, args, signal, authorization) => {
 		const turn = options.admittedTurn()
 		const refused = refusal(binding, turn, signal)
 		if (refused !== undefined) {
-			return { ok: false, message: refused }
+			return { ok: false, kind: "connection", message: refused }
 		}
 		if (
 			authorization === null ||
@@ -702,7 +751,7 @@ export const makeSessionMcp = (options: {
 					authorization.credentialId !== binding.credential_id ||
 					authorization.url !== binding.url))
 		) {
-			return { ok: false, message: APPROVAL_AUTHORIZATION_CHANGED }
+			return { ok: false, kind: "authentication", message: APPROVAL_AUTHORIZATION_CHANGED }
 		}
 		const generation = authorization?.generation
 		const toolset = apiOf(binding)
@@ -715,7 +764,7 @@ export const makeSessionMcp = (options: {
 		}
 		const { vault_id, credential_id, url } = binding
 		return vault_id === null
-			? { ok: false, message: MCP_CREDENTIAL_ENDED }
+			? { ok: false, kind: "authentication", message: MCP_CREDENTIAL_ENDED }
 			: options.vaults.call(
 					vault_id,
 					credential_id,
@@ -770,15 +819,16 @@ export const makeSessionMcp = (options: {
 		kept: ReadonlyArray<McpServerEntry>,
 	): ReadonlyArray<ConnectorDiscovery> => {
 		const available = new Set(Array.from(registry.byName.values(), ({ binding }) => binding.name))
-		return kept.map(({ binding, tools }) => ({
-			name: binding.name,
-			status:
-				tools.status === "unavailable"
-					? "unavailable"
-					: available.has(binding.name)
-						? "listed"
-						: "empty",
-		}))
+		return kept.map(({ binding, tools }) =>
+			tools.status === "unavailable"
+				? {
+						name: binding.name,
+						status: "unavailable",
+						reason: tools.reason,
+						...(tools.error_type === undefined ? {} : { error_type: tools.error_type }),
+					}
+				: { name: binding.name, status: available.has(binding.name) ? "listed" : "empty" },
+		)
 	}
 	const managedCatalog = () => {
 		const { discovered, scriptSources } = refresh()
@@ -811,6 +861,7 @@ export const makeSessionMcp = (options: {
 	return {
 		managedTools: () => managedCatalog().tools,
 		managedCatalog,
+		mcpErrors: turnErrors,
 		extensions: (workspace?: McpResultWorkspace): ReadonlyArray<Extension> => {
 			const { discovered, scriptSources } = refresh()
 			if (discovered.length === 0) {

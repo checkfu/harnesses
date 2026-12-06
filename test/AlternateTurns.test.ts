@@ -3,7 +3,11 @@ import { makeAlternateTurns } from "../src/Harness/AlternateTurns.ts"
 import { interruptedTurn } from "../src/Harness/HarnessTurn.ts"
 import { cancelOpenCodeOperation, openCodeToolPauses } from "../src/Harness/OpenCodeToolPauses.ts"
 import type { HarnessTurnDriver } from "../src/Harness/HarnessTurn.ts"
-import type { HarnessTurnOutcome, HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
+import * as Schema from "effect/Schema"
+import { HarnessTurnOutcome, MCP_CONNECTION_FAILED } from "../src/Harness/TurnContract.ts"
+import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
+
+type Paused = Extract<HarnessTurnOutcome, { readonly ok: "paused" }>
 
 const request: HarnessTurnRequest = {
 	harness: "opencode",
@@ -24,7 +28,9 @@ const fixture = (
 		events: () => [],
 		answerCall: () => "gone",
 	},
-	stop: Omit<Parameters<typeof makeAlternateTurns>[5], "supportsImageInput"> = {
+	stop: Omit<Parameters<typeof makeAlternateTurns>[5], "supportsImageInput" | "mcpErrors"> & {
+		readonly mcpErrors?: Parameters<typeof makeAlternateTurns>[5]["mcpErrors"]
+	} = {
 		graceMs: 1000,
 		markNativeCancelled: () => {},
 		reset: async () => {},
@@ -52,7 +58,7 @@ const fixture = (
 		enter,
 		open,
 		actions,
-		{ ...stop, supportsImageInput: () => false },
+		{ mcpErrors: () => [], ...stop, supportsImageInput: () => false },
 	)
 	return { cancelled, enter, turns }
 }
@@ -317,10 +323,29 @@ it.each([
 			abort: async () => true,
 			alarm: async () => {},
 		}))
-		const initial = fixture(open, data, actions).turns
-		expect(await initial.run(deepSeek)).toMatchObject(paused)
-		const restarted = fixture(open, data, actions).turns
-		expect(await restarted.recover(request.operationId)).toMatchObject(paused)
+		const mcpError = {
+			mcp_server_name: "docs",
+			type: MCP_CONNECTION_FAILED,
+			message: "The MCP server refused the request (403).",
+			attempt: 1,
+		} as const
+		const stop = {
+			graceMs: 1000,
+			markNativeCancelled: () => {},
+			reset: async () => {},
+			keepAlive: () => {},
+			mcpErrors: () => [mcpError],
+		}
+		const initial = fixture(open, data, actions, stop).turns
+		const first = await initial.run(deepSeek)
+		expect(first).toMatchObject({ ...paused, mcp_errors: [mcpError] })
+		const { tool_events: _fixtureEvents, ...reported } = first as Paused
+		expect(Schema.decodeUnknownSync(HarnessTurnOutcome)(reported)).toEqual(reported)
+		const restarted = fixture(open, data, actions, stop).turns
+		expect(await restarted.recover(request.operationId)).toMatchObject({
+			...paused,
+			mcp_errors: [mcpError],
+		})
 		await restarted.alarm()
 		expect(open).toHaveBeenCalledTimes(1)
 		expect(submit).toHaveBeenCalledTimes(1)
@@ -370,6 +395,7 @@ it.each([
 			},
 		})
 		expect(reply).not.toHaveProperty("tool_events")
+		expect(reply).not.toHaveProperty("mcp_errors")
 		expect(await restarted.recover(request.operationId)).toEqual(reply)
 		expect(submit).toHaveBeenCalledTimes(2)
 	},

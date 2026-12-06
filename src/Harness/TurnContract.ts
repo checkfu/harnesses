@@ -32,6 +32,27 @@ export type McpTurn = typeof McpTurn.Type
 
 export { AgentEffort } from "../Protocol/ModelEffort.ts"
 
+export const MCP_CONNECTION_FAILED = "mcp_connection_failed_error"
+export const MCP_AUTHENTICATION_FAILED = "mcp_authentication_failed_error"
+export const MAX_MCP_ERROR_MESSAGE_LENGTH = 1024
+
+export const McpServerErrorType = Schema.Literals([MCP_CONNECTION_FAILED, MCP_AUTHENTICATION_FAILED])
+export type McpServerErrorType = typeof McpServerErrorType.Type
+
+/** An MCP server this turn tried and could not use. `attempt` identifies the try. */
+export const McpServerError = Schema.Struct({
+	mcp_server_name: Schema.String,
+	type: McpServerErrorType,
+	message: Schema.String.check(Schema.isMaxLength(MAX_MCP_ERROR_MESSAGE_LENGTH)),
+	attempt: Schema.Finite,
+})
+export type McpServerError = typeof McpServerError.Type
+
+export const McpServerErrors = Schema.Array(McpServerError)
+
+export const mcpServerErrorKey = (error: McpServerError): string =>
+	`${error.mcp_server_name}\n${error.attempt}`
+
 export const HARNESS_IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const
 
 /** An image the model reads, as base64 bytes. */
@@ -108,6 +129,7 @@ export const HarnessPausedTurn = Schema.Struct({
 	calls: Schema.Array(HarnessParkedCall),
 	pause_usage: Schema.optionalKey(ModelUsage),
 	tool_events: Schema.optionalKey(Schema.Array(ToolEvent)),
+	mcp_errors: Schema.optionalKey(McpServerErrors),
 })
 
 export const HarnessSettledTurn = Schema.Union([
@@ -115,11 +137,13 @@ export const HarnessSettledTurn = Schema.Union([
 		ok: Schema.Literal(true),
 		reply: HarnessTurnReply,
 		tool_events: Schema.optionalKey(Schema.Array(ToolEvent)),
+		mcp_errors: Schema.optionalKey(McpServerErrors),
 	}),
 	Schema.Struct({
 		ok: Schema.Literal(false),
 		error: Schema.Union([HarnessTurnFailed, TurnInterrupted]),
 		tool_events: Schema.optionalKey(Schema.Array(ToolEvent)),
+		mcp_errors: Schema.optionalKey(McpServerErrors),
 	}),
 ])
 export const HarnessTurnOutcome = Schema.Union([...HarnessSettledTurn.members, HarnessPausedTurn])

@@ -17,7 +17,12 @@ import { canonicalSessionOf } from "../Harness/RuntimeConversation.ts"
 import { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
 import { makeProviderUsageReceipts } from "../Harness/ProviderUsageReceipts.ts"
 import type { PreviewPacket } from "../Harness/TurnPreviews.ts"
-import type { HarnessTurnOutcome, HarnessTurnRequest, McpTurn } from "../Harness/TurnContract.ts"
+import type {
+	HarnessTurnOutcome,
+	HarnessTurnRequest,
+	McpServerError,
+	McpTurn,
+} from "../Harness/TurnContract.ts"
 import { builtinToolOf } from "../Protocol/BuiltinTools.ts"
 import { decodeAgentTools } from "../Protocol/Connectors.ts"
 import type { AgentTool, CustomTool } from "../Protocol/Connectors.ts"
@@ -67,6 +72,7 @@ export interface PiConnectorSession {
 	readonly undiscovered: () => boolean
 	readonly extensions: (workspace?: McpResultWorkspace) => ReadonlyArray<Extension>
 	readonly toolOf: Parameters<typeof actionsExtension>[0]
+	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
 }
 
 type SessionMcp = PiConnectorSession
@@ -443,6 +449,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				installTools()
 			},
 			mcpToolOf: gatedToolOf,
+			mcpErrors: (turn) => mcp?.mcpErrors(turn) ?? [],
 		}
 
 		return {

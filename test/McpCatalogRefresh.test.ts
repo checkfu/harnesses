@@ -1,5 +1,6 @@
 import { expect, it } from "vitest"
-import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
+import { MCP_AUTHENTICATION_FAILED, MCP_CONNECTION_FAILED } from "../src/Harness/TurnContract.ts"
+import { makeSessionMcp, vaultsOver } from "../src/Pi/PiMcpSession.ts"
 import { MCP_CREDENTIAL_ENDED } from "../src/Pi/PiMcpTypes.ts"
 import type { McpListOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
 
@@ -46,7 +47,7 @@ const failedDiscovery = (
 			list: async (_vault, _credential, _url, _limit, signal) => {
 				time.attempts += 1
 				time.now += durationMs
-				return list === undefined ? { ok: false, message } : list(time.attempts, signal)
+				return list === undefined ? { ok: false, kind: "connection", message } : list(time.attempts, signal)
 			},
 			call: async () => {
 				throw new Error("unexpected tool call")
@@ -133,11 +134,11 @@ it("refreshes tool descriptors on the first eligible new turn, including an empt
 	clock += 300_000
 	await admit(5)
 	expect(offered()[0]?.name).toBe("mcp__docs__echo")
-	outcome = { ok: false, message: MCP_CREDENTIAL_ENDED }
+	outcome = { ok: false, kind: "authentication", message: MCP_CREDENTIAL_ENDED }
 	await admit(6, "cred_rotated")
 	expect(offered().map((tool) => tool.name)).toEqual(["tool_search"])
 	expect(mcp.extensions()[0]?.namespace?.description).toContain(MCP_CREDENTIAL_ENDED)
-	outcome = { ok: false, tooLarge: true, message: "oversized" }
+	outcome = { ok: false, kind: "connection", tooLarge: true, message: "oversized" }
 	await admit(7, "cred_rotated")
 	expect(mcp.extensions()[0]?.namespace?.description).toContain("more than")
 	expect(offered().map((tool) => tool.name)).toEqual(["tool_search"])
@@ -171,7 +172,7 @@ it("refreshes a cached catalog only after its bound authorization changes", asyn
 				requests.push(expected)
 				return { ok: true, tools: [{ ...echo, name: generation }] }
 			},
-			call: async () => ({ ok: false, message: "Unexpected tool call" }),
+			call: async () => ({ ok: false, kind: "connection", message: "Unexpected tool call" }),
 			api: async () => ({ ok: false, message: "Unexpected API call" }),
 		},
 	})
@@ -241,19 +242,19 @@ it("stops waiting and signals cancellation when a vault listing does not settle"
 		expect(deadline?.aborted).toBe(true)
 		expect(mcp.extensions().at(0)?.namespace?.description).toContain("within 0.1 seconds")
 	} finally {
-		held.resolve({ ok: false, message: "Too late" })
+		held.resolve({ ok: false, kind: "connection", message: "Too late" })
 	}
 })
 
 it("ignores a slow listing failure from a superseded turn", async () => {
 	const old = Promise.withResolvers<McpListOutcome>()
 	const { mcp, time, discover } = failedDiscovery(0, "", async (attempt) =>
-		attempt === 1 ? old.promise : { ok: false, message: "Failed quickly" },
+		attempt === 1 ? old.promise : { ok: false, kind: "connection", message: "Failed quickly" },
 	)
 	const first = discover(1)
 	time.now += 6000
 	await discover(2)
-	old.resolve({ ok: false, message: "Failed slowly" })
+	old.resolve({ ok: false, kind: "connection", message: "Failed slowly" })
 	await first
 	expect(time.attempts).toBe(2)
 	expect(mcp.undiscovered()).toBe(false)
@@ -285,10 +286,94 @@ it("shares an overlapping listing and keeps the slow failure cooldown", async ()
 	const slow = discover(1)
 	time.now += 6000
 	const fast = discover(1)
-	first.resolve({ ok: false, message: "Failed slowly" })
+	first.resolve({ ok: false, kind: "connection", message: "Failed slowly" })
 	await slow
 	await fast
 	expect(time.attempts).toBe(1)
 	expect(mcp.undiscovered()).toBe(false)
 	expect(mcp.extensions().at(0)?.namespace?.description).toContain("Failed slowly")
+})
+
+it("shows why a connection is unavailable and reports each attempted listing once", async () => {
+	const { mcp, time, discover } = failedDiscovery(0, "The server could not be reached.")
+	await discover(1)
+	const { connections } = mcp.managedCatalog()
+	expect(connections).toEqual([
+		{
+			name: "docs",
+			status: "unavailable",
+			reason: "its tools could not be listed (The server could not be reached.)",
+			error_type: MCP_CONNECTION_FAILED,
+		},
+	])
+	const search = mcp
+		.extensions()
+		.flatMap((extension) => extension.tools ?? [])
+		.find((tool) => tool.name === "tool_search")
+	const result = await search?.execute({ query: "docs" }, {
+		agent: async () => ({ deferred: [] }),
+	} as never, {} as never)
+	expect(JSON.stringify(result)).toContain("its tools could not be listed")
+	expect(mcp.mcpErrors(1)).toEqual([
+		{
+			mcp_server_name: "docs",
+			type: MCP_CONNECTION_FAILED,
+			message: "The server could not be reached.",
+			attempt: 0,
+		},
+	])
+	time.now += 6000
+	await discover(2)
+	expect(mcp.mcpErrors(2)).toHaveLength(1)
+	expect(mcp.mcpErrors(1)).toEqual([])
+})
+
+it("reports no error for a failure cached within its back-off, and one after it", async () => {
+	const { mcp, time, discover } = failedDiscovery(6000, "The server could not be reached.")
+	await discover(1)
+	expect(mcp.mcpErrors(1)).toEqual([
+		expect.objectContaining({ mcp_server_name: "docs", attempt: 6000 }),
+	])
+	await discover(2)
+	expect(time.attempts).toBe(1)
+	expect(mcp.mcpErrors(2)).toEqual([])
+	time.now += 300_000
+	await discover(3)
+	expect(time.attempts).toBe(2)
+	expect(mcp.mcpErrors(3)).toEqual([
+		expect.objectContaining({ mcp_server_name: "docs", attempt: 312_000 }),
+	])
+})
+
+it("reports a refused credential as an authentication failure", async () => {
+	const kv = new Map<string, string>()
+	const mcp = makeSessionMcp({
+		kv: { get: (key) => kv.get(key), put: (key, value) => kv.set(key, value) },
+		vaults: vaultsOver(
+			() => {
+				throw new Error("The Vault must not be asked.")
+			},
+			"session",
+			async () => "ended",
+		),
+		admittedTurn: () => 1,
+		agentTools: () => [],
+		now: () => 5,
+	})
+	await prepare(
+		mcp,
+		turn([{ name: "docs", url: URL_, credential_id: "cred_1", vault_id: "vlt_1" }]),
+		1,
+	)
+	expect(mcp.managedCatalog().connections).toEqual([
+		expect.objectContaining({ status: "unavailable", error_type: MCP_AUTHENTICATION_FAILED }),
+	])
+	expect(mcp.mcpErrors(1)).toEqual([
+		{
+			mcp_server_name: "docs",
+			type: MCP_AUTHENTICATION_FAILED,
+			message: MCP_CREDENTIAL_ENDED,
+			attempt: 5,
+		},
+	])
 })

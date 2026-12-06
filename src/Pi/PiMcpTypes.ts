@@ -19,8 +19,12 @@ export const McpContent = Schema.Union([
 ])
 export type McpContent = typeof McpContent.Type
 
+export const McpFailureKind = Schema.Literals(["connection", "authentication"])
+export type McpFailureKind = typeof McpFailureKind.Type
+
 export const McpFailure = Schema.Struct({
 	ok: Schema.Literal(false),
+	kind: McpFailureKind,
 	message: Schema.String,
 	tooLarge: Schema.optionalKey(Schema.Boolean),
 	interrupted: Schema.optionalKey(Schema.Boolean),
@@ -36,7 +40,7 @@ export const MCP_UNCONFIRMED_KEY = "checkfu.mcp-outcome-unconfirmed"
 const MCP_CHECK_OUTCOME =
 	"The tool may have changed provider state. Check the provider before retrying."
 
-export const mcpFailureText = (failure: McpFailure): string =>
+export const mcpFailureText = (failure: Pick<McpFailure, "message" | "unconfirmed">): string =>
 	failure.unconfirmed === true ? `${MCP_CHECK_OUTCOME} ${failure.message}` : failure.message
 
 export const McpListOutcome = Schema.Union([
@@ -71,6 +75,7 @@ export const MCP_LIST_TIMEOUT_MS = 10_000
 
 export const mcpTimedOut = (ms: number): McpFailure => ({
 	ok: false,
+	kind: "connection",
 	message: `The MCP server did not answer within ${ms / 1000} seconds.`,
 })
 
@@ -78,7 +83,7 @@ export const withMcpDeadline = <A>(
 	request: (signal: AbortSignal) => Promise<A>,
 	signal: AbortSignal | undefined,
 	ms = MCP_LIST_TIMEOUT_MS,
-	timedOut = () => mcpTimedOut(ms),
+	timedOut: () => A | McpFailure = () => mcpTimedOut(ms),
 ): Promise<A | McpFailure> =>
 	Effect.runPromise(
 		Effect.promise((deadline) =>
@@ -118,7 +123,12 @@ export interface McpPass {
 
 export const NO_CREDENTIAL: McpPass = { headers: [], secrets: [] }
 
+export interface McpRefusal {
+	readonly refused: string
+	readonly kind: McpFailureKind
+}
+
 export type McpExit = (
 	url: string,
 	scope: McpCallScope,
-) => McpPass | { readonly refused: string } | Promise<McpPass | { readonly refused: string }>
+) => McpPass | McpRefusal | Promise<McpPass | McpRefusal>

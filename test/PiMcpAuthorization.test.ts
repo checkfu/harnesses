@@ -68,6 +68,7 @@ it("refuses a known tool name after credential archive until its original catalo
 	expect(revoked?.authorization).toEqual(available?.authorization)
 	expect(await revoked?.execute({}, new AbortController().signal)).toEqual({
 		ok: false,
+		kind: "authentication",
 		message: MCP_CREDENTIAL_ENDED,
 	})
 	clock = 300_000
@@ -96,10 +97,12 @@ it("distinguishes a lost Vault receipt from refusal before dispatch", async () =
 	const tool = { name: "echo", description: "Echo text.", inputSchema: { type: "object" } }
 	await expect(outcome.call("vlt_1", "cred_1", url, tool, {}, undefined)).resolves.toEqual({
 		ok: false,
+		kind: "authentication",
 		message: MCP_CREDENTIAL_ENDED,
 	})
 	await expect(outcome.list("vlt_1", "cred_1", url, 1000, undefined)).resolves.toEqual({
 		ok: false,
+		kind: "authentication",
 		message: MCP_CREDENTIAL_ENDED,
 		credentialEnded: true,
 	})
@@ -108,6 +111,7 @@ it("distinguishes a lost Vault receipt from refusal before dispatch", async () =
 	access = "held"
 	await expect(outcome.call("vlt_1", "cred_1", url, tool, {}, undefined)).resolves.toEqual({
 		ok: false,
+		kind: "connection",
 		message: "The MCP server's answer could not be returned.",
 		unconfirmed: true,
 	})
@@ -142,6 +146,7 @@ it("gives a relayed call a few seconds past the Connection's own deadline", asyn
 		await vi.advanceTimersByTimeAsync(MCP_RELAY_TIMEOUT_MS - MCP_CALL_TIMEOUT_MS)
 		expect(settled).toEqual({
 			ok: false,
+			kind: "connection",
 			message: "The MCP server did not answer within 300 seconds.",
 			unconfirmed: true,
 		})

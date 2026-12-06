@@ -26,6 +26,9 @@ export {
 	harnessAcceptsImages,
 	HarnessTurnRequest,
 	HarnessTurnOutcome,
+	MCP_AUTHENTICATION_FAILED,
+	MCP_CONNECTION_FAILED,
+	McpServerError,
 	turnOperationId,
 } from "./Harness/TurnContract.ts"
 export type { HarnessParkedCall, McpTurn } from "./Harness/TurnContract.ts"

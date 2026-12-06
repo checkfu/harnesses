@@ -176,7 +176,7 @@ const structuredOf = (
 
 export const outcomeOf = (operation: OpenApiOperation, answer: ApiAnswer): McpCallOutcome => {
 	if (!answer.ok) {
-		return { ok: false, message: answer.message }
+		return { ok: false, kind: "connection", message: answer.message }
 	}
 	const head = [
 		`HTTP ${answer.status}`,
