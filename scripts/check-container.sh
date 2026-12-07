@@ -11,5 +11,6 @@ docker run --rm --network none \
   --env CHECKFU_ANTIGRAVITY_PYTHON=/opt/checkfu-antigravity/bin/python \
   --env CHECKFU_GROK_BUILD_BIN=/opt/checkfu-grok/grok \
   --volume "$PWD/container/test:/srv/container/test:ro" \
+  --volume "$PWD/src/Testing/OpenAIResponses.ts:/srv/src/Testing/OpenAIResponses.ts:ro" \
   --entrypoint sh "$(cat "$scratch/image")" \
   -c 'node --report-exclude-network --test /srv/container/test/*.test.ts'

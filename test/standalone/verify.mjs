@@ -13,6 +13,7 @@ import {
 	truncateText,
 } from "@checkfu/harnesses/session-protocol"
 import { harnessStorageManifest } from "@checkfu/harnesses/storage-manifest"
+import { startFakeOpenAIResponsesServer } from "@checkfu/harnesses/testing/openai-responses"
 import { ModelPricingSnapshot } from "@checkfu/harnesses/usage"
 import { harnessWorkerdPlugins } from "@checkfu/harnesses/workerd"
 import * as Schema from "effect/Schema"
@@ -41,6 +42,23 @@ assert.deepEqual(HARNESS_IDS, [
 	"antigravity",
 	"grok-build",
 ])
+
+const responses = await startFakeOpenAIResponsesServer(() => ({
+	kind: "reply",
+	text: "Installed Responses fixture.",
+}))
+try {
+	const reply = await fetch(`${responses.baseUrl}/responses`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ input: [{ role: "user", content: "Test the installed fixture." }] }),
+	})
+	assert.equal(reply.status, 200)
+	assert.match(await reply.text(), /event: response\.completed/u)
+	assert.equal(responses.requests[0]?.lastUserText, "Test the installed fixture.")
+} finally {
+	await responses.close()
+}
 
 const compatibilityDate = "2026-11-17"
 const compatibilityFlags = ["nodejs_compat"]
