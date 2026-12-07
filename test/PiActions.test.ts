@@ -186,7 +186,14 @@ describe("an operation that waits on a custom tool", () => {
 			return { output: [{ type: "text" as const, text: "The issue was created." }] }
 		})
 		const toolOf = (name: string) =>
-			name === "fixture_write" ? { server: "delivery", tool: "write" } : undefined
+			name === "fixture_write"
+				? {
+						server: "delivery",
+						tool: "write",
+						title: "Write issue",
+						annotations: { destructive: true },
+					}
+				: undefined
 		const registry = createCheckfuRegistry()
 		registry.install(actionsExtension(toolOf))
 		registry.install({
@@ -225,7 +232,13 @@ describe("an operation that waits on a custom tool", () => {
 			).toMatchObject({
 				ok: true,
 				tool_events: [
-					{ type: "tool_use", mcp_server_name: "delivery", name: "write" },
+					{
+						type: "tool_use",
+						mcp_server_name: "delivery",
+						name: "write",
+						tool_title: "Write issue",
+						tool_annotations: { destructive: true },
+					},
 					{
 						type: "tool_result",
 						is_error: true,
@@ -575,7 +588,13 @@ describe("an operation that waits on a custom tool", () => {
 			const executed: Array<string> = []
 			const toolOf = (name: string) =>
 				name === "mcp__docs__deploy"
-					? { server: "docs", tool: "deploy", permission: "ask" as const }
+					? {
+							server: "docs",
+							tool: "deploy",
+							permission: "ask" as const,
+							title: "Deploy docs",
+							annotations: { read_only: false, destructive: true },
+						}
 					: undefined
 			const registry = createCheckfuRegistry()
 			registry.install(actionsExtension(toolOf, undefined, undefined, () => unattended))
@@ -624,7 +643,15 @@ describe("an operation that waits on a custom tool", () => {
 				}
 				expect(outcome).toMatchObject({
 					ok: "paused",
-					calls: [{ awaits: "confirmation", name: "deploy", mcp_server_name: "docs" }],
+					calls: [
+						{
+							awaits: "confirmation",
+							name: "deploy",
+							mcp_server_name: "docs",
+							tool_title: "Deploy docs",
+							tool_annotations: { read_only: false, destructive: true },
+						},
+					],
 				})
 				const id = outcome.ok === "paused" ? outcome.calls[0]!.tool_use_id : ""
 				expect(

@@ -11,6 +11,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { MAX_MCP_RESPONSE_BYTES, McpCall, McpToolDescriptors } from "./PiMcpTypes.ts"
+import { clampToolTitle } from "../Protocol/ToolEventBounds.ts"
 import type {
 	McpCallOutcome,
 	McpCallScope,
@@ -213,6 +214,7 @@ export const connectMcp = (
 }
 
 const decodeTools = Schema.decodeUnknownOption(McpToolDescriptors)
+const MCP_TOOL_HINTS = ["readOnlyHint", "destructiveHint", "idempotentHint"] as const
 
 export const listMcpTools = (
 	client: Pick<McpClient.McpClient, "listTools">,
@@ -221,12 +223,19 @@ export const listMcpTools = (
 		decodeTools(
 			tools.map((tool) => {
 				const title = tool.title ?? tool.annotations?.title
+				const hints = Object.fromEntries(
+					MCP_TOOL_HINTS.flatMap((hint) => {
+						const value: unknown = tool.annotations?.[hint]
+						return typeof value === "boolean" ? [[hint, value]] : []
+					}),
+				)
 				return {
 					name: tool.name,
-					...(title === undefined ? {} : { title }),
+					...(title === undefined ? {} : { title: clampToolTitle(title) }),
 					description: tool.description ?? "",
 					inputSchema: tool.inputSchema,
 					...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
+					...(Object.keys(hints).length === 0 ? {} : { annotations: hints }),
 				}
 			}),
 		),

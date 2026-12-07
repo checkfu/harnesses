@@ -5,6 +5,7 @@ import { compile } from "@earendil-works/pi-schema"
 import { formats } from "@earendil-works/pi-schema/formats"
 import type * as Schema from "effect/Schema"
 import type { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
+import type { ToolDisplay } from "../Protocol/ToolEventBounds.ts"
 import { mcpFailureText } from "../Pi/PiMcpTypes.ts"
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import type { McpCallOutcome } from "../Pi/PiMcpTypes.ts"
@@ -63,7 +64,7 @@ const resultOf = async (
 	}
 }
 
-export interface ManagedConnector {
+export interface ManagedConnector extends ToolDisplay {
 	readonly name: string
 	readonly publicName: string
 	readonly server: string
@@ -177,6 +178,8 @@ export const makeManagedToolHost = (options: {
 					name: tool.publicName,
 					server: tool.server,
 					awaits: tool.permission === "ask" ? "confirmation" : null,
+					...(tool.title === undefined ? {} : { title: tool.title }),
+					...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
 					...(tool.authorization === undefined ? {} : { authorization: tool.authorization }),
 					execute: async (args, active, taskId, authorization) =>
 						resultOf(

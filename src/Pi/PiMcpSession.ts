@@ -45,6 +45,7 @@ import {
 	NO_CREDENTIAL,
 	mcpCallScope,
 	mcpTimedOut,
+	toolDisplay,
 	unconfirmedMcp,
 	withMcpDeadline,
 } from "./PiMcpTypes.ts"
@@ -800,6 +801,7 @@ export const makeSessionMcp = (options: {
 				permission,
 				...(authorization === undefined ? {} : { authorization }),
 				...mcpToolDeclaration(tool),
+				...toolDisplay(tool),
 				...(scriptSources.has(binding.name) ? {} : { scriptDiscoverable: false as const }),
 				...(httpServers.has(binding.name) ? { structuredOutputOptional: true as const } : {}),
 				execute: (

@@ -1,10 +1,12 @@
 import type { AgentTool, CustomTool } from "../Protocol/Connectors.ts"
-import { toolUseId, toolUseOf, turnCalls } from "../Protocol/ToolEventBounds.ts"
-import type { TurnCalls } from "../Protocol/ToolEventBounds.ts"
+import { toolUseDisplay, toolUseId, toolUseOf, turnCalls } from "../Protocol/ToolEventBounds.ts"
+import type { ToolDisplay, TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import {
 	MAX_ACTION_INPUT_JSON_LENGTH,
 	MAX_TOOL_CALLS_PER_TURN,
 	ResourceId,
+	ToolAnnotations,
+	ToolTitle,
 } from "../Protocol/SessionFields.ts"
 import type { Unattended } from "../Protocol/SessionFields.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
@@ -67,6 +69,8 @@ export const ActionMemo = Schema.Struct({
 	awaits: Schema.Literals(["confirmation", "result"]),
 	name: Schema.String,
 	mcp_server_name: Schema.String,
+	tool_title: Schema.optionalKey(ToolTitle),
+	tool_annotations: Schema.optionalKey(ToolAnnotations),
 	authorization: Schema.optionalKey(ToolAuthorization),
 	input: Schema.JsonObject,
 })
@@ -103,23 +107,23 @@ const publishable = Schema.is(ResourceId)
 
 export type GateDecision =
 	| { readonly kind: "run" }
-	| {
+	| (ToolDisplay & {
 			readonly kind: "ask"
 			readonly server: string
 			readonly tool: string
 			readonly authorization?: ToolAuthorization | null
-	  }
+	  })
 	| { readonly kind: "refuse"; readonly message: string }
 
 export const gateDecision = (
 	call: Pick<ToolHookCall, "name" | "parent">,
 	toolOf: (name: string) =>
-		| {
+		| (ToolDisplay & {
 				readonly server: string
 				readonly tool: string
 				readonly permission?: Permission
 				readonly authorization?: ToolAuthorization | null
-		  }
+		  })
 		| undefined,
 	attendance?: Unattended,
 ): GateDecision => {
@@ -149,6 +153,8 @@ export const gateDecision = (
 		kind: "ask",
 		server: mcp.server,
 		tool: mcp.tool,
+		...(mcp.title === undefined ? {} : { title: mcp.title }),
+		...(mcp.annotations === undefined ? {} : { annotations: mcp.annotations }),
 		...(mcp.authorization === undefined ? {} : { authorization: mcp.authorization }),
 	}
 }
@@ -215,6 +221,7 @@ export const actionsExtension = (
 								awaits: "confirmation",
 								name: decision.tool,
 								mcp_server_name: decision.server,
+								...toolUseDisplay(decision),
 								input,
 								...(!decision.authorization ? {} : { authorization: decision.authorization }),
 							},

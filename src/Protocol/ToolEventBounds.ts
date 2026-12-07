@@ -4,9 +4,10 @@ import {
 	MAX_TOOL_CALLS_PER_TURN,
 	MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH,
 	MAX_TOOL_INPUT_JSON_LENGTH,
+	MAX_TOOL_TITLE_LENGTH,
 	MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH,
 } from "./SessionFields.ts"
-import type { TextBlock, ToolEvent, ToolRejection } from "./SessionFields.ts"
+import type { TextBlock, ToolAnnotations, ToolEvent, ToolRejection } from "./SessionFields.ts"
 import { truncateText } from "./TextBounds.ts"
 
 const TOOL_USE_ID_PREFIX = "tu"
@@ -55,12 +56,25 @@ export interface TranscriptToolResult {
 	readonly use_published?: true
 }
 
+export interface ToolDisplay {
+	readonly title?: string
+	readonly annotations?: ToolAnnotations
+}
+
+export const clampToolTitle = (title: string): string =>
+	Array.from(title).slice(0, MAX_TOOL_TITLE_LENGTH).join("")
+
+export const toolUseDisplay = (display: ToolDisplay | undefined) => ({
+	...(display?.title === undefined ? {} : { tool_title: display.title }),
+	...(display?.annotations === undefined ? {} : { tool_annotations: display.annotations }),
+})
+
 export type McpToolOf = (name: string) =>
-	| {
+	| (ToolDisplay & {
 			readonly server: string
 			readonly tool: string
 			readonly permission?: "allow" | "ask"
-	  }
+	  })
 	| undefined
 
 export interface TurnCalls {
@@ -184,6 +198,7 @@ export const boundToolEvents = (
 							input: fits ? input : {},
 							...(fits && call.truncated !== true ? {} : { truncated: true as const }),
 							...(mcp === undefined ? {} : { mcp_server_name: mcp.server }),
+							...toolUseDisplay(mcp),
 							...(mcp?.permission === "allow" ? { evaluated_permission: "allow" as const } : {}),
 							...subagent,
 						},

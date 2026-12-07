@@ -2,6 +2,14 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { clampToolTitle } from "../Protocol/ToolEventBounds.ts"
+import type { ToolDisplay } from "../Protocol/ToolEventBounds.ts"
+
+export const McpToolAnnotations = Schema.Struct({
+	readOnlyHint: Schema.optionalKey(Schema.Boolean),
+	destructiveHint: Schema.optionalKey(Schema.Boolean),
+	idempotentHint: Schema.optionalKey(Schema.Boolean),
+})
 
 export const McpToolDescriptor = Schema.Struct({
 	name: Schema.String,
@@ -9,8 +17,25 @@ export const McpToolDescriptor = Schema.Struct({
 	description: Schema.String,
 	inputSchema: Schema.JsonObject,
 	outputSchema: Schema.optionalKey(Schema.JsonObject),
+	annotations: Schema.optionalKey(McpToolAnnotations),
 })
 export type McpToolDescriptor = typeof McpToolDescriptor.Type
+
+export const toolDisplay = ({ title, annotations }: McpToolDescriptor): ToolDisplay => {
+	const shown = {
+		...(annotations?.readOnlyHint === undefined ? {} : { read_only: annotations.readOnlyHint }),
+		...(annotations?.destructiveHint === undefined
+			? {}
+			: { destructive: annotations.destructiveHint }),
+		...(annotations?.idempotentHint === undefined
+			? {}
+			: { idempotent: annotations.idempotentHint }),
+	}
+	return {
+		...(title === undefined ? {} : { title: clampToolTitle(title) }),
+		...(Object.keys(shown).length === 0 ? {} : { annotations: shown }),
+	}
+}
 
 export const McpToolDescriptors = Schema.Array(McpToolDescriptor)
 

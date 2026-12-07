@@ -13,6 +13,7 @@ import {
 	MCP_UNCONFIRMED_KEY,
 	McpToolDescriptors,
 	mcpFailureText,
+	toolDisplay,
 } from "./PiMcpTypes.ts"
 import type {
 	McpCallOutcome,
@@ -230,6 +231,7 @@ export const mcpRegistry = (
 					server: registered.binding.name,
 					tool: registered.names.public,
 					permission: registered.permission,
+					...toolDisplay(registered.tool),
 					...(registered.authorization === undefined
 						? {}
 						: { authorization: registered.authorization }),

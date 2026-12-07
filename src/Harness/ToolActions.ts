@@ -5,11 +5,18 @@ import {
 	MAX_TOOL_RESULT_TEXT_LENGTH,
 	MAX_TOOL_INPUT_JSON_LENGTH,
 	ResourceId,
+	ToolAnnotations,
+	ToolTitle,
 } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { APPROVAL_AUTHORIZATION_CHANGED, ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
-import { boundToolEvents, toolUseId, toolUseOf } from "../Protocol/ToolEventBounds.ts"
-import type { TurnCalls } from "../Protocol/ToolEventBounds.ts"
+import {
+	boundToolEvents,
+	toolUseDisplay,
+	toolUseId,
+	toolUseOf,
+} from "../Protocol/ToolEventBounds.ts"
+import type { ToolDisplay, TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { ToolEvent } from "../Protocol/SessionFields.ts"
 import { PositiveInt, TextBlock } from "@checkfu/sdk/Schemas"
 import * as Hex from "effect/encoding/Hex"
@@ -42,7 +49,7 @@ export type ManagedToolResult = HarnessToolResult & {
 }
 type CommitToolResult = () => ManagedToolResult
 
-export interface ManagedTool {
+export interface ManagedTool extends ToolDisplay {
 	readonly name: string
 	readonly server: string
 	readonly awaits: HarnessParkedCall["awaits"] | null
@@ -69,6 +76,8 @@ const Action = {
 		inlineImages: Schema.optionalKey(Schema.Literal(true)),
 		resumable: Schema.optionalKey(Schema.Literal(true)),
 		visibility: Schema.optionalKey(Schema.Literal("private")),
+		title: Schema.optionalKey(ToolTitle),
+		annotations: Schema.optionalKey(ToolAnnotations),
 	}),
 	input: Schema.JsonObject,
 	inputHash: Schema.optionalKey(Schema.String),
@@ -361,6 +370,8 @@ export const makeHarnessToolActions = (
 						...(inlineImages(request) ? { inlineImages: true } : {}),
 						...(tool.resumable ? { resumable: true } : {}),
 						...(visibility === undefined ? {} : { visibility }),
+						...(tool.title === undefined ? {} : { title: tool.title }),
+						...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
 					},
 					input: inputHash === undefined ? input : {},
 					...(inputHash === undefined ? {} : { inputHash }),
@@ -413,6 +424,7 @@ export const makeHarnessToolActions = (
 					awaits: row.tool.awaits,
 					name: row.tool.name,
 					mcp_server_name: row.tool.server,
+					...toolUseDisplay(row.tool),
 					input: row.input,
 				},
 			}
@@ -493,6 +505,8 @@ export const makeHarnessToolActions = (
 							server: row.tool.server,
 							tool: row.tool.name,
 							permission: row.tool.awaits === "confirmation" ? "ask" : "allow",
+							...(row.tool.title === undefined ? {} : { title: row.tool.title }),
+							...(row.tool.annotations === undefined ? {} : { annotations: row.tool.annotations }),
 						}
 			},
 			calls,
