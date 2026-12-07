@@ -9,7 +9,7 @@ import { it } from "node:test"
 import * as Schema from "effect/Schema"
 import { hostNoteReply, hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
 import { runAntigravityStep } from "../src/Antigravity.ts"
-import { assertManagedPrompt, decodeChatRequest, managedHostNote } from "./ManagedHostNote.ts"
+import { assertManagedPrompt, decodeChatRequest, managedHostNote, managedVisionInput } from "./ManagedHostNote.ts"
 import { antigravityFunctionPrefix } from "../../src/Protocol/Native.ts"
 
 const readChild = Schema.decodeUnknownSync(
@@ -112,7 +112,7 @@ if (python !== undefined) {
 				const body = decodeChatRequest(await text(request))
 				const completing = committed !== undefined
 				assert.equal(++requests, completing ? 2 : 1)
-				assertManagedPrompt(body, "USER_REQUEST", task, committed === undefined ? [] : [committed])
+				assertManagedPrompt(body, "USER_REQUEST", task, committed === undefined ? [] : [committed], true)
 				const toolCalls = [{
 					index: 0,
 					id: "call_lookup",
@@ -165,6 +165,7 @@ if (python !== undefined) {
 				modelUrl: new URL(`http://127.0.0.1:${address.port}/v1`),
 				instructions: "Use the toolbox to look up the order.",
 				input: task,
+				images: [managedVisionInput],
 				history: [],
 				tools: [{ name, description: "Look up an order.", parameters }],
 			}

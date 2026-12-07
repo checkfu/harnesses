@@ -11,6 +11,7 @@ import type {
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
+import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -44,7 +45,7 @@ export interface ClaudeStepRequest {
 	readonly sessionId: string
 	readonly resume: boolean
 	readonly input:
-		| { readonly type: "prompt"; readonly text: string }
+		| { readonly type: "prompt"; readonly text: string; readonly images?: ReadonlyArray<HarnessImage> }
 		| {
 				readonly type: "tool_result"
 				readonly id: string
@@ -89,12 +90,29 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 	// A deferred resume has no new user message. Keep stdin open for the SDK
 	// to answer hook requests while Claude restores the earlier turn.
 	const finished = Promise.withResolvers<void>()
+	const input = request.input
 	const prompt =
-		request.input.type === "prompt"
-			? request.input.text
+		input.type === "prompt" && (input.images?.length ?? 0) === 0
+			? input.text
 			: (async function* (): AsyncGenerator<SDKUserMessage> {
+					if (input.type === "prompt") {
+						yield {
+							type: "user",
+							session_id: sessionId,
+							parent_tool_use_id: null,
+							message: {
+								role: "user",
+								content: [
+									...(input.text.length === 0 ? [] : [{ type: "text" as const, text: input.text }]),
+									...(input.images ?? []).map(({ media_type, data }) => ({
+										type: "image" as const,
+										source: { type: "base64" as const, media_type, data },
+									})),
+								],
+							},
+						}
+					}
 					await finished.promise
-					yield* []
 				})()
 	if (request.input.type === "tool_result" && !resume) {
 		throw new NativeEngineFailure({ reason: "claude_replay_missing" })

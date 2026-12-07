@@ -1,5 +1,6 @@
 import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
 import { MAX_TOOL_INPUT_JSON_LENGTH } from "./Limits.ts"
+import { HarnessImages } from "./ImageInput.ts"
 import { AgentEffort } from "./ModelEffort.ts"
 import * as Schema from "effect/Schema"
 import * as Tuple from "effect/Tuple"
@@ -13,6 +14,15 @@ export const NATIVE_STEP_PROTOCOL = 1
 export const NATIVE_FAILURE_HEADER = "x-checkfu-native-failure"
 export const NATIVE_STEP_RECEIPT_HEADER = "x-checkfu-native-step-receipt"
 export const NATIVE_STEP_RECEIPTS = "step-receipts"
+export const NATIVE_CODEX_USER_IMAGES = "codex-user-images"
+export const NATIVE_MANAGED_USER_IMAGES = "managed-user-images"
+export const NATIVE_CLAUDE_USER_IMAGES = "claude-user-images"
+export const NATIVE_USER_IMAGE_FEATURE = {
+	codex: NATIVE_CODEX_USER_IMAGES,
+	"claude-code": NATIVE_CLAUDE_USER_IMAGES,
+	antigravity: NATIVE_MANAGED_USER_IMAGES,
+	"grok-build": NATIVE_MANAGED_USER_IMAGES,
+} as const
 export const nativeStepReceiptToken = Symbol("native-step-receipt")
 export const isNativeStepReceiptToken = Schema.is(Schema.String.check(Schema.isUUID()))
 
@@ -50,6 +60,10 @@ export class NativeEngineFailure extends Schema.TaggedError<
 
 export const isNativeEngineFailure = Schema.is(NativeEngineFailure)
 
+export class NativeStepImagesUnsupported extends Error {
+	override readonly name = "NativeStepImagesUnsupported"
+}
+
 const NonEmpty = Schema.String.check(Schema.isMinLength(1))
 const ProtocolVersion = Schema.Int.check(Schema.isGreaterThan(0))
 
@@ -86,6 +100,7 @@ const NativeStepFields = {
 	effort: Schema.optionalKey(AgentEffort),
 	instructions: Schema.String,
 	input: Schema.String,
+	images: Schema.optionalKey(HarnessImages),
 	relayToken: NonEmpty,
 	history: Schema.Array(
 		Schema.Struct({ role: Schema.Literals(["user", "assistant"]), text: Schema.String }),
@@ -119,6 +134,20 @@ export type NativeStepRequest = typeof NativeStepRequest.Type
 export type NativeStepDispatch = NativeStepRequest & {
 	readonly [nativeStepReceiptToken]?: string
 }
+
+export const managedStepPrompt = (
+	step: Pick<VendorStepRequest, "history" | "input" | "results">,
+) => JSON.stringify({
+	history: step.history,
+	task: step.input,
+	completed_tool_calls: step.results.map(({ id, name, arguments: args, text, isError }) => ({
+		id,
+		name,
+		arguments: args,
+		result: text,
+		is_error: isError,
+	})),
+})
 
 export const NativeToolCall = Schema.Struct({ type: Schema.Literal("tool_call"), ...ToolCallFields })
 export const NativeStepResult = Schema.Union([

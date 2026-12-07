@@ -2,7 +2,7 @@ FROM oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1
 WORKDIR /srv
 COPY container/package.json container/bun.lock ./
 COPY container/src/ container/src/
-COPY src/Protocol/Native.ts src/Protocol/Limits.ts src/Protocol/ModelEffort.ts src/Protocol/
+COPY src/Protocol/ImageInput.ts src/Protocol/Limits.ts src/Protocol/ModelEffort.ts src/Protocol/Native.ts src/Protocol/
 # A private checkout can have owner-only modes. Keep the copied files readable by the runtime user.
 RUN --mount=type=cache,target=/root/.bun/install/cache \
 	chmod -R a+rX /srv && \

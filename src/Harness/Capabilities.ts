@@ -88,10 +88,10 @@ export const harnessCapabilities = {
 		effort: "endpoint",
 		outputCap: { kind: "endpoint", managedModelMaximumTokens: 1_024 },
 	},
-	codex: { ...stepped, effort: "engine" },
-	"claude-code": { ...stepped, effort: "engine" },
-	antigravity: { ...stepped, effort: "chat-gateway" },
-	"grok-build": { ...stepped, effort: "chat-gateway" },
+	codex: { ...stepped, images: { ...stepped.images, user: true }, effort: "engine" },
+	"claude-code": { ...stepped, images: { ...stepped.images, user: true }, effort: "engine" },
+	antigravity: { ...stepped, images: { ...stepped.images, user: true }, effort: "chat-gateway" },
+	"grok-build": { ...stepped, images: { ...stepped.images, user: true }, effort: "chat-gateway" },
 } as const satisfies Readonly<Record<AgentHarness, HarnessCapability>>
 
 /** Effort field used on the Antigravity and Grok Build Chat Completions routes. */

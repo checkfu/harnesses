@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema"
 import { chatGatewayEffortFormat } from "../Capabilities.ts"
 import { meteredModelStream } from "../ProviderModelUsage.ts"
 import { readNativeBody } from "./NativeBody.ts"
+import { rejectMissingNativeImages } from "./NativeImages.ts"
 import { makeNativeDispatch } from "./NativeModel.ts"
 import type { NativeModelScope } from "./NativeModel.ts"
 
@@ -133,6 +134,7 @@ export const makeNativeChat = (
 		if (raw === null) {
 			return new Response(null, { status: 413 })
 		}
+		if (scope.inputImages?.rejected() === true) return new Response(null, { status: 422 })
 		const { model, messages, tools, max_completion_tokens } = decode(raw)
 		if (model !== scope.model) {
 			return new Response(null, { status: 403 })
@@ -144,6 +146,8 @@ export const makeNativeChat = (
 				? sessionTitleReply(model)
 				: new Response(null, { status: 403 })
 		}
+		const rejectedImage = rejectMissingNativeImages(scope.inputImages, messages, "chat", scope.active, signal)
+		if (rejectedImage !== undefined) return rejectedImage
 		const allowedTools = tools?.filter((tool) => {
 			const fn = tool["function"]
 			return (

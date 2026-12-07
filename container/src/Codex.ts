@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { nativeToolAliases } from "../../src/Protocol/Native.ts"
+import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
 
 const provider = "checkfu"
@@ -30,11 +31,14 @@ const decodeThread = Schema.decodeUnknownSync(
 	}),
 )
 
+const imageUrl = ({ media_type, data }: HarnessImage) => `data:${media_type};base64,${data}`
+
 export interface CodexStepRequest {
 	readonly model: string
 	readonly effort?: AgentEffort
 	readonly instructions: string
 	readonly input: string
+	readonly images?: ReadonlyArray<HarnessImage>
 	readonly history: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }>
 	readonly tools: ReadonlyArray<{
 		readonly name: string
@@ -68,7 +72,7 @@ const modelMessage = (role: "user" | "assistant", text: string) => ({
 })
 
 const historyItems = (
-	{ history, input, results }: CodexStepRequest,
+	{ history, input, images, results }: CodexStepRequest,
 	aliases: ReadonlyMap<string, string>,
 ) => {
 	const earlier = history.map(({ role, text }) => modelMessage(role, text))
@@ -77,7 +81,14 @@ const historyItems = (
 	}
 	return [
 		...earlier,
-		modelMessage("user", input),
+		{
+			type: "message",
+			role: "user",
+			content: [
+				{ type: "input_text", text: input },
+				...(images ?? []).map((image) => ({ type: "input_image", image_url: imageUrl(image) })),
+			],
+		},
 		...results.flatMap(({ id, name, arguments: input, text, isError }) => {
 			const alias = aliases.get(name)
 			if (alias === undefined) {
@@ -273,6 +284,9 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 								: "Continue the user's request with the Checkfu tool results in the conversation.",
 						text_elements: [],
 					},
+					...(results.length === 0
+						? (request.images ?? []).map((image) => ({ type: "image" as const, url: imageUrl(image) }))
+						: []),
 				],
 			},
 			options,

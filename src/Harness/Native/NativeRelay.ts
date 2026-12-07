@@ -10,6 +10,7 @@ import {
 	NativeTranscriptAppend,
 	NativeTranscriptKey,
 	nativeToolAliases,
+	managedStepPrompt,
 } from "../../Protocol/Native.ts"
 import type { NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
 import {
@@ -52,6 +53,7 @@ interface Lease {
 	readonly observed: NativeModelScope["observed"]
 	readonly pricing: NativeModelScope["pricing"]
 	readonly toolContent?: NativeModelScope["toolContent"]
+	readonly inputImageCount?: number
 	readonly startPreview?: () => RuntimeResponsePreview | undefined
 	readonly receipt?: {
 		readonly token: string
@@ -213,6 +215,7 @@ export const makeNativeRelay = (options: {
 			let response: symbol | undefined
 			let ending: MeteredReplyEnding | undefined
 			let credentialRejected = false
+			let imagesRejected = false
 			const scope: NativeModelScope = {
 				session,
 				turn: lease.step.turn,
@@ -220,6 +223,14 @@ export const makeNativeRelay = (options: {
 				pricing: lease.pricing,
 				history: lease.step.history,
 				toolContent: lease.toolContent,
+				...(lease.inputImageCount === undefined ? {} : {
+					inputImages: {
+						count: lease.inputImageCount,
+						prompt: lease.binding.format === "chat-completions" ? managedStepPrompt(lease.step) : lease.step.input,
+						rejected: () => imagesRejected,
+						reject: () => { imagesRejected = true },
+					},
+				}),
 				names,
 				active: () => admitted?.token === token && !lease.signal.aborted,
 				signal: lease.signal,
@@ -268,14 +279,17 @@ export const makeNativeRelay = (options: {
 				...lease,
 				token,
 				tools,
-				fetchModel: async (request: Request) =>
-					ending?.type === "refusal" ? stoppedAfterProviderRefusal() : fetchModel(request),
+				fetchModel: async (request: Request) => {
+					if (imagesRejected) return new Response(null, { status: 422 })
+					return ending?.type === "refusal" ? stoppedAfterProviderRefusal() : fetchModel(request)
+				},
 			} satisfies Lease
 			admitted = current
 			return {
 				token: current.token,
 				ending: () => ending,
 				credentialRejected: () => credentialRejected,
+				imagesRejected: () => imagesRejected,
 				previewOrigin: (text: string) =>
 					completed?.matches(text) === true ? completed.startedAt : undefined,
 				close: () => {

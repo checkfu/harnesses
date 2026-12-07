@@ -7,6 +7,8 @@ import {
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_RECEIPTS,
 	NATIVE_STEP_PROTOCOL,
+	NATIVE_USER_IMAGE_FEATURE,
+	NativeStepImagesUnsupported,
 	NativeCapabilities,
 	NativeFailureReason,
 	NativeStepRequest,
@@ -46,7 +48,7 @@ export const protocolUnavailable = () => new NativeContainerUnavailable({ reason
 export interface NativeContainer<E, R> {
 	readonly step: (
 		request: NativeStepDispatch,
-	) => Effect.Effect<NativeStepResult, NativeContainerUnavailable | E, R>
+	) => Effect.Effect<NativeStepResult, NativeContainerUnavailable | NativeStepImagesUnsupported | E, R>
 }
 
 interface NativeMachine<E, R> {
@@ -67,7 +69,7 @@ export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.
 		let negotiated: {
 			token: string
 			protocol: typeof NATIVE_STEP_PROTOCOL | undefined
-			stepReceipts: boolean
+			features: ReadonlySet<string>
 		} | undefined
 
 		const controlToken = Effect.gen(function* () {
@@ -95,7 +97,7 @@ export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.
 			if (negotiated?.token === token) return negotiated
 			const response = yield* machine.capabilities(token)
 			if (response.status === 404) {
-				negotiated = { token, protocol: undefined, stepReceipts: false }
+				negotiated = { token, protocol: undefined, features: new Set() }
 				return negotiated
 			}
 			if (response.status !== 200) return yield* protocolUnavailable()
@@ -113,7 +115,7 @@ export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.
 			negotiated = {
 				token,
 				protocol: NATIVE_STEP_PROTOCOL,
-				stepReceipts: capabilities.features.includes(NATIVE_STEP_RECEIPTS),
+				features: new Set(capabilities.features),
 			}
 			return negotiated
 		}).pipe(Semaphore.withPermits(startup, 1))
@@ -126,13 +128,18 @@ export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.
 		return {
 			step: (request: NativeStepDispatch) =>
 				Effect.gen(function* () {
-					const legacyBody = encodeStep(request)
+					const step = { ...request }
+					if (step.images?.length === 0) delete step.images
+					const legacyBody = encodeStep(step)
 					if (limit.encode(legacyBody).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}
-					const { token, protocol, stepReceipts } = yield* ready
-					const receiptToken = stepReceipts ? request[nativeStepReceiptToken] : undefined
-					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...request, protocol })
+					const { token, protocol, features } = yield* ready
+					if (step.images !== undefined && !features.has(NATIVE_USER_IMAGE_FEATURE[step.harness])) {
+						return yield* Effect.fail(new NativeStepImagesUnsupported())
+					}
+					const receiptToken = features.has(NATIVE_STEP_RECEIPTS) ? request[nativeStepReceiptToken] : undefined
+					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...step, protocol })
 					if (protocol !== undefined && limit.encode(body).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}
