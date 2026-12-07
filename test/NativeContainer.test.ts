@@ -1,0 +1,232 @@
+import type * as Cloudflare from "@alchemy.run/cloudflare"
+import { RuntimeContext } from "alchemy/RuntimeContext"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import type * as HttpClientRequest from "effect/http/HttpClientRequest"
+import * as HttpClientResponse from "effect/http/HttpClientResponse"
+import { once } from "node:events"
+import { createServer, type Server } from "node:http"
+import { afterEach, expect, it, vi } from "vitest"
+import { createNativeStepServer } from "../container/src/StepServer.ts"
+import { makeNativeContainer } from "../src/Harness/Native/NativeContainer.ts"
+import {
+	MAX_NATIVE_CAPABILITIES_BYTES,
+	NATIVE_HARNESS_PORT,
+	NativeStepRequest,
+	NativeStepResult,
+} from "../src/Protocol/Native.ts"
+
+const controlToken = "native-protocol-fixture"
+const authorization = `Bearer ${controlToken}`
+const request = {
+	harness: "codex",
+	turn: 1,
+	model: "gpt-5.4",
+	instructions: "Use the order lookup tool.",
+	input: "Look up order 42.",
+	relayToken: "relay-fixture",
+	history: [],
+	tools: [{ name: "lookup", description: "Find an order.", parameters: {} }],
+	results: [],
+} satisfies NativeStepRequest
+const call = { type: "tool_call", id: "lookup_42", name: "lookup", arguments: { order: 42 } } as const
+const toolResult = { id: call.id, name: call.name, arguments: call.arguments, text: "Found.", isError: false }
+const reply = { type: "reply", text: "Order 42 was found." } as const
+const resume = { ...request, results: [toolResult] }
+
+const legacyEncode = Schema.encodeSync(Schema.fromJsonString(NativeStepRequest))
+const legacyDecode = Schema.decodeUnknownSync(Schema.fromJsonString(NativeStepRequest), {
+	onExcessProperty: "error",
+})
+const legacyResult = Schema.decodeUnknownSync(Schema.fromJsonString(NativeStepResult), {
+	onExcessProperty: "error",
+})
+
+const servers: Server[] = []
+const listen = async (server: Server) => {
+	servers.push(server)
+	server.listen(0, "127.0.0.1")
+	await once(server, "listening")
+	const address = server.address()
+	if (address === null || typeof address === "string") throw new Error("No test port.")
+	return `http://127.0.0.1:${address.port}`
+}
+afterEach(async () => {
+	await Promise.all(
+		servers.splice(0).map((server) =>
+			new Promise<void>((resolve) => {
+				server.close(() => resolve())
+				server.closeAllConnections()
+			}),
+		),
+	)
+})
+
+const post = (origin: string, step: NativeStepRequest, protocol?: number) =>
+	fetch(`${origin}/step`, {
+		method: "POST",
+		headers: { authorization, "content-type": "application/json" },
+		body: protocol === undefined ? legacyEncode(step) : JSON.stringify({ ...step, protocol }),
+	})
+
+const runtime = RuntimeContext.of({
+	Type: "test",
+	id: "native-step",
+	env: {},
+	get: () => Effect.undefined,
+	set: (id) => Effect.succeed(id),
+})
+const run = <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) =>
+	Effect.runPromise(Effect.provideService(effect, RuntimeContext, runtime))
+
+const makeWorker = async (origin: string, tcpFetch: typeof fetch = fetch) => {
+	const storage = new Map([["native-machine-token", controlToken]])
+	const fetchCapability = async (request: HttpClientRequest.HttpClientRequest) => {
+		expect(request.method).toBe("GET")
+		const response = await fetch(new URL(new URL(request.url).pathname, origin), {
+			headers: { authorization: request.headers["authorization"] ?? "" },
+		})
+		return HttpClientResponse.fromWeb(request, response)
+	}
+	const probe = vi.fn((request: HttpClientRequest.HttpClientRequest) =>
+		Effect.promise(() => fetchCapability(request)),
+	)
+	const submit = vi.fn<typeof fetch>((input, init) =>
+		tcpFetch(new URL(new URL(String(input)).pathname, origin), init),
+	)
+	const state = {
+		raw: {
+			id: { name: "fixture" },
+			storage: { kv: storage },
+			container: {
+				getTcpPort: (port: number) => {
+					expect(port).toBe(NATIVE_HARNESS_PORT)
+					return { fetch: submit }
+				},
+			},
+		},
+	} as unknown as Cloudflare.DurableObjectState["Service"]
+	const machine = {
+		running: Effect.succeed(true),
+		getTcpPort: () => Effect.succeed({ fetch: probe }),
+		setInactivityTimeout: () => Effect.void,
+		destroy: () => Effect.void,
+	} as unknown as Cloudflare.ContainerClient
+	return { native: await run(makeNativeContainer(state, machine)), probe, submit, storage }
+}
+
+it("lets the strict legacy Worker run a tool and reply on the new container", async () => {
+	const steps = vi.fn(async (step: NativeStepRequest) => step.results.length === 0 ? call : reply)
+	const origin = await listen(createNativeStepServer(controlToken, steps))
+	expect((await fetch(`${origin}/capabilities`)).status).toBe(401)
+	const advertised = await fetch(`${origin}/capabilities`, { headers: { authorization } })
+	expect(advertised.status).toBe(200)
+	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [] })
+	expect((await post(origin, request, 2)).status).toBe(500)
+	expect(steps).not.toHaveBeenCalled()
+
+	const first = await post(origin, request)
+	expect(first.status).toBe(200)
+	expect(legacyResult(await first.text())).toEqual(call)
+	expect((await post(origin, request)).status).toBe(409)
+	const second = await post(origin, resume)
+	expect(second.status).toBe(200)
+	expect(legacyResult(await second.text())).toEqual(reply)
+	expect(steps.mock.calls.map(([step]) => step)).toEqual([request, resume])
+})
+
+it("uses the exact legacy body when the old container returns 404 to the probe", async () => {
+	const requests: string[] = []
+	const origin = await listen(createServer(async (incoming, outgoing) => {
+		if (incoming.headers.authorization !== authorization) return outgoing.writeHead(401).end()
+		if (incoming.method !== "POST" || incoming.url !== "/step") return outgoing.writeHead(404).end()
+		incoming.setEncoding("utf8")
+		let body = ""
+		for await (const chunk of incoming) body += chunk
+		requests.push(body)
+		const step = legacyDecode(body)
+		return outgoing.end(JSON.stringify(step.results.length === 0 ? call : reply))
+	}))
+	const { native, probe, submit, storage } = await makeWorker(origin)
+	expect(await run(native.step(request))).toEqual(call)
+	expect(await run(native.step(resume))).toEqual(reply)
+	expect(requests).toEqual([legacyEncode(request), legacyEncode(resume)])
+	expect(probe).toHaveBeenCalledTimes(1)
+	expect(submit).toHaveBeenCalledTimes(2)
+	expect([...storage]).toEqual([["native-machine-token", controlToken]])
+})
+
+it("negotiates once and sends versioned tool steps to the new container", async () => {
+	const steps = vi.fn(async (step: NativeStepRequest) => step.results.length === 0 ? call : reply)
+	const origin = await listen(createNativeStepServer(controlToken, steps))
+	const { native, probe, submit } = await makeWorker(origin)
+	expect(await run(native.step(request))).toEqual(call)
+	expect(await run(native.step(resume))).toEqual(reply)
+	expect(probe).toHaveBeenCalledTimes(1)
+	expect(submit.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+		{ ...request, protocol: 1 },
+		{ ...resume, protocol: 1 },
+	])
+	expect(steps.mock.calls.map(([step]) => step)).toEqual([request, resume])
+})
+
+it("probes again when the stored control token changes", async () => {
+	const tokens: Array<string | undefined> = []
+	const origin = await listen(createServer((incoming, outgoing) => {
+		if (incoming.method === "GET") {
+			tokens.push(incoming.headers.authorization)
+			return outgoing.writeHead(404).end()
+		}
+		return outgoing.end(JSON.stringify(reply))
+	}))
+	const { native, storage } = await makeWorker(origin)
+	expect(await run(native.step(request))).toEqual(reply)
+	storage.set("native-machine-token", "next-control-token")
+	expect(await run(native.step(resume))).toEqual(reply)
+	expect(tokens).toEqual([authorization, "Bearer next-control-token"])
+	expect([...storage]).toEqual([["native-machine-token", "next-control-token"]])
+})
+
+it.each([
+	{ status: 401, body: "" },
+	{ status: 405, body: "" },
+	{ status: 200, body: `{"protocol":[2,3],"features":[]}` },
+	{ status: 200, body: `{"protocol":[2,1],"features":[]}` },
+	{ status: 200, body: "{\"protocol\":1}" },
+	{ status: 200, body: " ".repeat(MAX_NATIVE_CAPABILITIES_BYTES) + `{"protocol":[1,1],"features":[]}` },
+])("rejects an invalid or refused capability response before POST ($status)", async ({ status, body }) => {
+	const origin = await listen(createServer((_, response) => response.writeHead(status).end(body)))
+	const { native, submit } = await makeWorker(origin)
+	expect(await run(Effect.flip(native.step(request)))).toMatchObject({ reason: "protocol_unavailable" })
+	expect(submit).not.toHaveBeenCalled()
+})
+
+it("sends a step once when the response is lost after the engine has received it", async () => {
+	const engine = vi.fn(async () => reply)
+	const origin = await listen(createNativeStepServer(controlToken, engine))
+	const loseResponse: typeof fetch = async (input, init) => {
+		const response = await fetch(input, init)
+		expect(response.status).toBe(200)
+		await response.text()
+		throw new Error("Simulated lost response")
+	}
+	const { native, probe, submit } = await makeWorker(origin, loseResponse)
+	expect(await run(Effect.flip(native.step(request)))).toMatchObject({ reason: "step_refused" })
+	expect(probe).toHaveBeenCalledTimes(1)
+	expect(submit).toHaveBeenCalledTimes(1)
+	expect(engine).toHaveBeenCalledTimes(1)
+})
+
+it("rejects missing protocol in a negotiated reply without resubmitting", async () => {
+	const engine = vi.fn(async () => reply)
+	const origin = await listen(createNativeStepServer(controlToken, engine))
+	const stripProtocol: typeof fetch = async (input, init) => {
+		const response = await fetch(input, init)
+		expect(await response.json()).toEqual({ ...reply, protocol: 1 })
+		return Response.json(reply)
+	}
+	const { native, submit } = await makeWorker(origin, stripProtocol)
+	expect(await run(Effect.flip(native.step(request)))).toMatchObject({ reason: "response_invalid" })
+	expect(submit).toHaveBeenCalledTimes(1)
+	expect(engine).toHaveBeenCalledTimes(1)
+})

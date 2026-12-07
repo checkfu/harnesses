@@ -1,23 +1,37 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare"
+import type { AbortSignal as WorkerdAbortSignal } from "@cloudflare/workers-types"
 import type { RuntimeContext } from "alchemy/RuntimeContext"
 import type { HttpClientError } from "effect/http/HttpClientError"
 import {
+	MAX_NATIVE_CAPABILITIES_BYTES,
 	MAX_NATIVE_REQUEST_BYTES,
 	NATIVE_HARNESS_PORT,
 	NATIVE_FAILURE_HEADER,
+	NATIVE_STEP_PROTOCOL,
+	NativeCapabilities,
 	NativeFailureReason,
 	NativeStepRequest,
-	NativeStepResult,
+	NativeStepWireRequest,
+	NativeStepWireResult,
 } from "../../Protocol/Native.ts"
+import type { NativeStepResult } from "../../Protocol/Native.ts"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
+import * as HttpClientResponse from "effect/http/HttpClientResponse"
+import { readNativeBody } from "./NativeBody.ts"
 
 class NativeContainerUnavailable extends Data.TaggedError("NativeContainerUnavailable")<{
-	readonly reason: "relay_missing" | "request_too_large" | "step_refused" | "response_invalid"
+	readonly reason:
+		| "relay_missing"
+		| "request_too_large"
+		| "protocol_unavailable"
+		| "step_refused"
+		| "response_invalid"
 }> {}
 
 const machineTokenKey = "native-machine-token"
@@ -25,7 +39,10 @@ const machineIdleMs = 30_000
 const activeIdleMs = 180_000
 const limit = new TextEncoder()
 const encodeStep = Schema.encodeSync(Schema.fromJsonString(NativeStepRequest))
-const decodeStep = Schema.decodeUnknownEffect(Schema.fromJsonString(NativeStepResult))
+const encodeWireStep = Schema.encodeSync(Schema.fromJsonString(NativeStepWireRequest))
+const decodeStep = Schema.decodeUnknownEffect(Schema.fromJsonString(NativeStepWireResult))
+const decodeCapabilities = Schema.decodeUnknownOption(Schema.fromJsonString(NativeCapabilities))
+const protocolUnavailable = () => new NativeContainerUnavailable({ reason: "protocol_unavailable" })
 
 type NativeStepError =
 	| NativeContainerUnavailable
@@ -53,6 +70,7 @@ export const makeNativeContainer = (
 		const random = yield* SecureRandom.SecureRandom
 		const session = state.raw.id.name
 		const storage = state.raw.storage
+		let negotiated: { token: string; protocol: typeof NATIVE_STEP_PROTOCOL | undefined } | undefined
 
 		const controlToken = Effect.gen(function* () {
 			const retained = storage.kv.get<string>(machineTokenKey)
@@ -84,7 +102,41 @@ export const makeNativeContainer = (
 			)
 			storage.kv.put(machineTokenKey, token)
 			return token
+		})
+
+		const ready = Effect.gen(function* () {
+			const token = yield* controlToken
+			yield* machine.setInactivityTimeout(activeIdleMs)
+			if (negotiated?.token === token) return negotiated
+
+			// Probe the read-only route through Alchemy's port readiness and retry handling.
+			const response = yield* port.fetch(
+				HttpClientRequest.get("http://engine/capabilities").pipe(
+					HttpClientRequest.setHeader("authorization", `Bearer ${token}`),
+				),
+			)
+			if (response.status === 404) {
+				negotiated = { token, protocol: undefined }
+				return negotiated
+			}
+			if (response.status !== 200) return yield* protocolUnavailable()
+
+			const web = Option.getOrUndefined(HttpClientResponse.toWeb(response))
+			if (web === undefined) return yield* protocolUnavailable()
+			const body = yield* Effect.tryPromise({
+				try: (signal) => readNativeBody(web, signal, MAX_NATIVE_CAPABILITIES_BYTES),
+				catch: protocolUnavailable,
+			})
+			const capabilities = Option.getOrUndefined(decodeCapabilities(body))
+			if (capabilities === undefined) return yield* protocolUnavailable()
+			const [minimum, maximum] = capabilities.protocol
+			if (NATIVE_STEP_PROTOCOL < minimum || NATIVE_STEP_PROTOCOL > maximum) {
+				return yield* protocolUnavailable()
+			}
+			negotiated = { token, protocol: NATIVE_STEP_PROTOCOL }
+			return negotiated
 		}).pipe(Semaphore.withPermits(startup, 1))
+
 		const stop = Effect.sync(() => storage.kv.delete(machineTokenKey)).pipe(
 			Effect.andThen(machine.destroy()),
 			Semaphore.withPermits(startup, 1),
@@ -93,20 +145,34 @@ export const makeNativeContainer = (
 		return {
 			step: (request: NativeStepRequest) =>
 				Effect.gen(function* () {
-					const body = encodeStep(request)
-					if (limit.encode(body).byteLength > MAX_NATIVE_REQUEST_BYTES) {
+					const legacyBody = encodeStep(request)
+					if (limit.encode(legacyBody).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}
-					const token = yield* controlToken
-					yield* machine.setInactivityTimeout(activeIdleMs)
-					const response = yield* port.fetch(
-						HttpClientRequest.post("http://engine/step").pipe(
-							HttpClientRequest.setHeader("authorization", `Bearer ${token}`),
-							HttpClientRequest.bodyText(body, "application/json"),
-						),
-					)
+					const { token, protocol } = yield* ready
+					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...request, protocol })
+					if (protocol !== undefined && limit.encode(body).byteLength > MAX_NATIVE_REQUEST_BYTES) {
+						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
+					}
+					const container = state.raw.container
+					if (container === undefined) {
+						return yield* new NativeContainerUnavailable({ reason: "step_refused" })
+					}
+					// A transport error cannot establish whether the engine received this POST.
+					// Alchemy retries port fetches, so submit through the native port exactly once.
+					const response = yield* Effect.tryPromise({
+						try: async (signal) =>
+							(await container.getTcpPort(NATIVE_HARNESS_PORT).fetch("http://engine/step", {
+								method: "POST",
+								headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+								body,
+								redirect: "manual",
+								signal: signal as unknown as WorkerdAbortSignal,
+							})) as unknown as Response,
+						catch: () => new NativeContainerUnavailable({ reason: "step_refused" }),
+					})
 					if (response.status !== 200) {
-						const reason = response.headers[NATIVE_FAILURE_HEADER]
+						const reason = response.headers.get(NATIVE_FAILURE_HEADER)
 						yield* Effect.logWarning("Native engine step refused", {
 							harness: request.harness,
 							step: request.results.length + 1,
@@ -115,9 +181,17 @@ export const makeNativeContainer = (
 						})
 						return yield* new NativeContainerUnavailable({ reason: "step_refused" })
 					}
-					return yield* decodeStep(yield* response.text).pipe(
+					const text = yield* Effect.tryPromise({
+						try: () => response.text(),
+						catch: () => new NativeContainerUnavailable({ reason: "response_invalid" }),
+					})
+					const { protocol: echoedProtocol, ...result } = yield* decodeStep(text).pipe(
 						Effect.mapError(() => new NativeContainerUnavailable({ reason: "response_invalid" })),
 					)
+					if (echoedProtocol !== protocol) {
+						return yield* new NativeContainerUnavailable({ reason: "response_invalid" })
+					}
+					return result
 				}).pipe(
 					Effect.ensuring(Effect.ignore(machine.setInactivityTimeout(machineIdleMs))),
 					Effect.onInterrupt(() => Effect.ignore(stop)),
