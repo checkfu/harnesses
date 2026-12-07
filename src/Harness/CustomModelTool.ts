@@ -14,6 +14,7 @@ import {
 	declaresManagedModelTool,
 } from "./AgentHarnessAdmission.ts"
 import type { resolveCustomManagedModel } from "./AgentHarnessAdmission.ts"
+import { harnessCapabilities } from "./Capabilities.ts"
 import type { HarnessToolHost } from "./HarnessTools.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
 import type { ProviderUsageRecorder } from "./ProviderUsageReceipts.ts"
@@ -69,7 +70,7 @@ export const withCustomModelTool = (options: {
 			{ messages: [{ role: "user", content: input.value.prompt, timestamp: Date.now() }] },
 			{
 				signal: AbortSignal.any([active, AbortSignal.timeout(60_000)]),
-				maxTokens: 1024,
+				maxTokens: harnessCapabilities.custom.outputCap.managedModelMaximumTokens,
 				...(reasoning === undefined || reasoning === "off" ? {} : { reasoning }),
 			},
 		)

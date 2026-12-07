@@ -1,3 +1,5 @@
+export { chatGatewayEffortFormat, harnessCapabilities } from "../Harness/Capabilities.ts"
+export type { HarnessCapability } from "../Harness/Capabilities.ts"
 export { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
 export { canonicalSessionOf, conversationName } from "../Harness/RuntimeConversation.ts"
 export {

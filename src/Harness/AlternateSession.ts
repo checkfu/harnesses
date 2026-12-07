@@ -9,6 +9,7 @@ import type { ProviderRuntimeConfig } from "../Providers/Catalog.ts"
 import type { ProviderCredentials } from "../Providers/Credentials.ts"
 import { createProviderModels, resolveProviderDispatch } from "../Providers/Runtime.ts"
 import type { AgentTool } from "../Protocol/Connectors.ts"
+import { isAgentHarness } from "../Protocol/HarnessIds.ts"
 import type { NativeStepRequest, NativeStepResult } from "../Protocol/Native.ts"
 import type { PublishedTurn } from "../Protocol/PublishedTurn.ts"
 import type { HarnessWorkspace } from "../Workspace/Host.ts"
@@ -22,6 +23,7 @@ import {
 	resolveCustomManagedModel,
 } from "./AgentHarnessAdmission.ts"
 import { makeAlternateTurns } from "./AlternateTurns.ts"
+import { harnessCapabilities } from "./Capabilities.ts"
 import { withRepliesOnly } from "./HarnessTools.ts"
 import { failedHarnessTurn, failedDriver } from "./HarnessTurn.ts"
 import { makeHarnessUsageReceipts } from "./HarnessUsageReceipts.ts"
@@ -37,7 +39,6 @@ import { makeTurnPreviews } from "./TurnPreviews.ts"
 import type { PreviewPacket } from "./TurnPreviews.ts"
 
 const MANAGED_API_KEY = "checkfu-managed"
-const imageHarnesses = new Set(["codex", "claude-code", "opencode", "antigravity", "grok-build"])
 
 const emptyConnectors: ManagedConnectorSession = {
 	publish: () => true,
@@ -79,10 +80,18 @@ export const makeAlternateSession = (
 	Effect.gen(function* () {
 		const raw = options.state
 		const models = createProviderModels(options.providerConfig)
-		const hasNativeVision = ({ harness, provider, modelId }: HarnessTurnRequest) =>
-			harness !== undefined &&
-			imageHarnesses.has(harness) &&
+		const hasVisionModel = ({ provider, modelId }: HarnessTurnRequest) =>
 			models.getModel(provider, modelId)?.input.includes("image") === true
+		const hasInlineToolImages = (request: HarnessTurnRequest) =>
+			isAgentHarness(request.harness) &&
+			request.harness !== "pi" &&
+			harnessCapabilities[request.harness].images.mcp === "inline-for-vision-model" &&
+			hasVisionModel(request)
+		const supportsImageInput = (request: HarnessTurnRequest) =>
+			request.harness !== undefined &&
+			request.harness !== "pi" &&
+			harnessAcceptsImages(request.harness, "user_message") &&
+			hasVisionModel(request)
 		const session = canonicalSessionOf(raw.id.name)
 		if (session === undefined) {
 			return yield* Effect.die(new Error("A session id is required."))
@@ -106,7 +115,7 @@ export const makeAlternateSession = (
 			storage,
 			(id) => fence.isCancelled(id),
 			turnCallLog(sql),
-			hasNativeVision,
+			hasInlineToolImages,
 		)
 		let managedHost: ReturnType<typeof makeManagedToolHost> | undefined
 		const alternate = makeAlternateTurns(
@@ -115,13 +124,13 @@ export const makeAlternateSession = (
 			(turn) => workspace.enter(turn),
 			async (first) => {
 				const workspaceTools = await workspace.declarations()
-				const nativeVision = hasNativeVision(first)
+				const inlineImages = hasInlineToolImages(first)
 				const managedTools = makeManagedToolHost({
 					workspace: workspaceTools,
 					executeWorkspace: (turn, call, taskId, signal) =>
 						workspace.call(turn, call, taskId, signal),
 					actions,
-					inlineImages: nativeVision,
+					inlineImages,
 					saveFiles: (request, files, taskId, signal) =>
 						workspace.saveToolResultFiles(request.turn, files, taskId, signal),
 					createMcp: (turn, tools) => options.createMcp?.(session, turn, tools) ?? emptyConnectors,
@@ -220,7 +229,7 @@ export const makeAlternateSession = (
 								format: format === "openai-completions" ? "chat-completions" : format,
 							},
 							pricing: snapshotRequestPricing(pricing.model, pricing.evidence),
-							...(nativeVision ? { toolResultContent: actions.resultContent } : {}),
+							...(inlineImages ? { toolResultContent: actions.resultContent } : {}),
 							relay,
 							send,
 							history: (request) => alternate.history(request),
@@ -285,7 +294,7 @@ export const makeAlternateSession = (
 									}
 						return openOpenCode({
 							...host,
-							imageInput: nativeVision,
+							imageInput: supportsImageInput(first),
 							apiKey: dispatch === undefined ? null : MANAGED_API_KEY,
 							baseUrl: null,
 							...(dispatch === undefined ? {} : { dispatch }),
@@ -336,8 +345,7 @@ export const makeAlternateSession = (
 			},
 			actions,
 			{
-				supportsImageInput: (request) =>
-					harnessAcceptsImages(request.harness, "user_message") && hasNativeVision(request),
+				supportsImageInput,
 				checkModelCredential: async (request, signal) => {
 					const id = request.modelCredentialId
 					const provider = harnessModelProvider(

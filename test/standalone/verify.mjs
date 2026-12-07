@@ -9,7 +9,9 @@ import {
 	MAX_MESSAGE_TEXT_LENGTH,
 	MAX_QUERY_INTEGER,
 	MAX_TOOL_CALLS_PER_TURN,
+	chatGatewayEffortFormat,
 	harnessAcceptsImages,
+	harnessCapabilities,
 	truncateText,
 } from "@checkfu/harnesses/session-protocol"
 import { harnessStorageManifest } from "@checkfu/harnesses/storage-manifest"
@@ -29,8 +31,24 @@ assert.equal(MAX_MESSAGE_TEXT_LENGTH, 16_384)
 assert.equal(MAX_QUERY_INTEGER, 999_999_999_999_999)
 assert.equal(MAX_TOOL_CALLS_PER_TURN, 64)
 assert.equal(truncateText("a😊b", 2), "a")
-assert.equal(harnessAcceptsImages("opencode", "user_message"), true)
-assert.equal(harnessAcceptsImages("opencode", "custom_tool_result"), false)
+assert.deepEqual(Object.keys(harnessCapabilities).sort(), [...HARNESS_IDS].sort())
+assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "user_message")), [
+	"pi",
+	"opencode",
+])
+assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "custom_tool_result")), ["pi"])
+assert.equal(harnessAcceptsImages("constructor", "user_message"), false)
+assert.deepEqual(
+	HARNESS_IDS.filter((id) => harnessCapabilities[id].images.mcp === "workspace-file"),
+	["deepseek", "custom"],
+)
+assert.equal(chatGatewayEffortFormat("openrouter", "https://example.test"), "reasoning")
+assert.equal(chatGatewayEffortFormat("custom", "https://ai-gateway.vercel.sh"), "reasoning")
+assert.equal(
+	chatGatewayEffortFormat("cloudflare-workers-ai", "https://example.test"),
+	"reasoning_effort",
+)
+assert.equal(chatGatewayEffortFormat("custom", "https://example.test"), undefined)
 assert.ok(harnessStorageManifest.some(({ id }) => id === "session-table:checkfu_turn_calls"))
 assert.deepEqual(HARNESS_IDS, [
 	"pi",

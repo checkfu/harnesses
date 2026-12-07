@@ -5,6 +5,7 @@ import {
 	MAX_THINKING_TEXT_LENGTH,
 	NonEmptyString,
 } from "@checkfu/sdk/Schemas"
+import { isAgentHarness } from "../Protocol/HarnessIds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import { AgentToolsText, McpServerBinding } from "../Protocol/Connectors.ts"
 import { BuiltinTools } from "../Protocol/BuiltinTools.ts"
@@ -19,6 +20,7 @@ import {
 } from "../Protocol/SessionFields.ts"
 import { CredentialReference } from "../Providers/Credentials.ts"
 import * as Schema from "effect/Schema"
+import { harnessCapabilities } from "./Capabilities.ts"
 
 const TURN_OPERATION_PREFIX = "turn:"
 
@@ -71,7 +73,9 @@ export const MAX_IMAGE_INPUT_BYTES = 1_500_000
 export const harnessAcceptsImages = (
 	harness: string,
 	source: "user_message" | "custom_tool_result",
-): boolean => harness === "pi" || (harness === "opencode" && source === "user_message")
+): boolean =>
+	isAgentHarness(harness) &&
+	harnessCapabilities[harness].images[source === "user_message" ? "user" : "toolResult"]
 
 /** Use one operation ID per numbered turn and reuse it when retrying that turn. */
 export const HarnessTurnRequest = Schema.Struct({

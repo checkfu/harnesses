@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema"
 import type { SessionRequest } from "@opencode/plugin/promise/session"
 import type { OpenCodeInput } from "agents/harness/opencode"
 import { hasImages } from "./ImageInput.ts"
+import { harnessCapabilities } from "./Capabilities.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type { CapabilityStartContext, LifecycleJobContext } from "agents/lifecycle"
@@ -242,7 +243,10 @@ export const openOpenCode = async (options: {
 													}
 												: {}),
 											package: PROVIDER_PACKAGE,
-											limit: { context: 128_000, output: 8192 },
+											limit: {
+												context: 128_000,
+												output: harnessCapabilities.opencode.outputCap.maximumTokens,
+											},
 										},
 									],
 								})
