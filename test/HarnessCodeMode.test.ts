@@ -328,6 +328,8 @@ it("bounds large connector declarations behind code mode and declares them all w
 			new TextEncoder().encode(JSON.stringify(declared)).byteLength,
 		)
 	}
+	const grok = await host.list({ ...request, harness: "grok-build" })
+	expect(grok.map(({ name }) => name)).toEqual([...connectors.map(({ name }) => name), "codemode"])
 	const target = "mcp__dispatch__order23"
 	const signal = new AbortController().signal
 	const args = { order: "shipping-23" }

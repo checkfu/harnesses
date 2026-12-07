@@ -47,7 +47,6 @@ const decodeWire = Schema.decodeUnknownSync(
 				Schema.Struct({
 					task: Schema.String,
 					history: Schema.Array(Schema.Struct({ role: Schema.String, text: Schema.String })),
-					tools: Schema.Array(Schema.Struct({ name: Schema.String })),
 					completed_tool_calls: Schema.Array(Schema.Struct({ result: Schema.String })),
 				}),
 			),
@@ -104,10 +103,7 @@ for (const engine of ["ACP", "Python SDK"] as const) {
 				assert.equal(wire.prompt.task, input)
 				assert.deepEqual(wire.prompt.history, history)
 				assert.deepEqual(wire.prompt.completed_tool_calls, [{ result: receipt }])
-				assert.deepEqual(
-					wire.prompt.tools,
-					tools.map(({ name }) => ({ name })),
-				)
+				assert.equal(JSON.parse(JSON.parse(result.text).prompt).tools, undefined)
 				const enabled = tools.length > 0
 				assert.equal(
 					wire.instructions.includes("Use Checkfu's MCP tools for all workspace operations."),
