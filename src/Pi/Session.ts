@@ -230,6 +230,10 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 		const admittedTurn = (): number => admittedExecution()?.turn ?? 0
 		const currentOperationId = (): string | null => admittedExecution()?.operationId ?? null
 		const toolLimit = toolLimitLog(rawCtx.storage.kv)
+		const currentToolLimitReached = () => {
+			const operation = currentOperationId()
+			return operation !== null && toolLimit.reached(operation)
+		}
 		const previews = yield* PubSub.sliding<PreviewPacket>(128)
 		const turnCalls = turnCallLog({
 			exec: (query, ...bindings) => rawCtx.storage.sql.exec(query, ...bindings),
@@ -326,15 +330,9 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 					{ admit: (taskId) => turnCalls(admittedTurn()).admit(taskId) },
 					(name) => agentTools().some((tool) => tool.type === "custom" && tool.name === name),
 					() => unattended,
-					{
-						reached: () => {
-							const operation = currentOperationId()
-							return operation !== null && toolLimit.reached(operation)
-						},
-						mark: () => {
-							const operation = currentOperationId()
-							if (operation !== null) toolLimit.mark(operation)
-						},
+					() => {
+						const operation = currentOperationId()
+						if (operation !== null) toolLimit.mark(operation)
 					},
 				),
 			)
@@ -357,6 +355,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 						admittedTurn,
 						(model) => sessionProviders.pricingFor(model),
 						modelUsage,
+						currentToolLimitReached,
 					),
 					sessionId,
 					admittedExecution,

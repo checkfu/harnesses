@@ -98,14 +98,17 @@ export const openOpenCode = async (options: {
 		...(options.dispatch === undefined ? {} : { dispatch: options.dispatch }),
 		readRequest: options.readRequest,
 		ownsRequest: pauses.ownsRequest,
+		toolLimitReached: options.toolLimitReached,
 		scheduleRecovery: () => receiptRecovery.schedule(),
 	})
-	const foregroundContext = (request: SessionRequest) => {
+	const foregroundContext = async (request: SessionRequest) => {
 		if (request.sessionID !== ROOT_SESSION) {
 			return
 		}
 		const boundary = pauses.requestMessageId(request)
 		const operation = openCodeOperationOf(boundary)
+		// Protect pending tool markers before deciding whether the model may continue.
+		await pauses.protect(request)
 		if (operation !== undefined && options.toolLimitReached(operation)) {
 			throw new Error(TOOL_LIMIT_MESSAGE)
 		}
@@ -122,7 +125,6 @@ export const openOpenCode = async (options: {
 		) {
 			request.system.push({ type: "text", text: system })
 		}
-		const restored = pauses.protect(request)
 		if (options.publishedSeed !== undefined && operation !== undefined) {
 			request.messages.unshift(
 				...options.publishedSeed.flatMap<SessionRequest["messages"][number]>(
@@ -133,7 +135,6 @@ export const openOpenCode = async (options: {
 				),
 			)
 		}
-		return restored
 	}
 	let tools: Awaited<ReturnType<HarnessToolHost["list"]>> = []
 	let catalogOperation: string | undefined

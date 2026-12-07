@@ -35,6 +35,17 @@ const scenarios = {
 			text: "Report written.",
 		},
 	},
+	mixedBatch: {
+		responses: [[...reads(limit - 1), ask, read(limit + 1)]],
+		requests: 1,
+		exhausted: true,
+		pending: {
+			tool: ask,
+			answer: { type: "confirmation", allow: true, deny_message: "" },
+			requests: 1,
+			text: "Report written.",
+		},
+	},
 	upgrade: {
 		responses: [[...reads(limit - 1), custom], read(limit + 1)],
 		requests: 2,
@@ -99,8 +110,8 @@ export const makeToolLimitConformance = () => {
 					assert.equal(outcome.error.error_type, "tool_limit", label)
 					assert.equal(outcome.error.terminal, true, label)
 					const segmentRequests = scenario.requests - (scenario.pending?.requests ?? 0)
-					assert.equal(outcome.error.model_usage.input_tokens, 19 * segmentRequests, label)
-					assert.equal(outcome.error.model_usage.output_tokens, 7 * segmentRequests, label)
+					assert.equal(outcome.error.model_usage?.input_tokens ?? 0, 19 * segmentRequests, label)
+					assert.equal(outcome.error.model_usage?.output_tokens ?? 0, 7 * segmentRequests, label)
 				} else {
 					assert.equal(outcome.ok, true, label)
 					assert.equal(outcome.reply.text, report, label)
@@ -120,9 +131,11 @@ export const makeToolLimitConformance = () => {
 				}
 				if (scenario.pending !== undefined) {
 					const { tool, text, answer } = scenario.pending
-					const { results } = modelHistory(wire.at(-1))
-					const answered = results.find(({ tool_use_id }) => tool_use_id === tool.id)
-					assert.ok(JSON.stringify(answered?.content)?.includes(text), label)
+					if (scenario.requests > scenario.pending.requests) {
+						const { results } = modelHistory(wire.at(-1))
+						const answered = results.find(({ tool_use_id }) => tool_use_id === tool.id)
+						assert.ok(JSON.stringify(answered?.content)?.includes(text), label)
+					}
 					if (answer.type === "confirmation") {
 						const reports = outcome.tool_events.filter(({ type }) => type === "tool_result")
 						assert.equal(reports.length, 1, label)
@@ -157,7 +170,10 @@ export const makeToolLimitConformance = () => {
 				assert.equal(await post(`${journey.path}/model-admissions`, {}), requests, journey.label)
 				paused.push({ journey, call, recover, outcome })
 			}
-			for (const harness of durableHarnesses) await preparePause(run(harness, "pendingApproval"))
+			for (const harness of durableHarnesses) {
+				await preparePause(run(harness, "pendingApproval"))
+				await preparePause(run(harness, "mixedBatch"))
+			}
 			await restart("previous")
 			for (const harness of durableHarnesses) await preparePause(run(harness, "upgrade"))
 			await restart()

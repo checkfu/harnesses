@@ -10,6 +10,7 @@ import type { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/ev
 import { requestCost, snapshotRequestPricing } from "./PiRequestPricing.ts"
 import { cancelledRequest, unknownRequest } from "../Harness/ProviderUsageReceipts.ts"
 import type { ProviderUsageRecorder } from "../Harness/ProviderUsageReceipts.ts"
+import { TOOL_LIMIT_MESSAGE } from "../Harness/ToolLimit.ts"
 
 const countsOf = (message: AssistantMessage | null) => {
 	if (message === null) {
@@ -43,7 +44,10 @@ const countsOf = (message: AssistantMessage | null) => {
 	}
 }
 
-const failed = (model: Model<Api>): AssistantMessage => ({
+const failed = (
+	model: Model<Api>,
+	errorMessage = "Model usage could not be recorded. The request was stopped.",
+): AssistantMessage => ({
 	role: "assistant",
 	content: [],
 	api: model.api,
@@ -58,7 +62,7 @@ const failed = (model: Model<Api>): AssistantMessage => ({
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	},
 	stopReason: "error",
-	errorMessage: "Model usage could not be recorded. The request was stopped.",
+	errorMessage,
 	timestamp: Date.now(),
 })
 
@@ -70,6 +74,7 @@ export const recordModelRequests = (
 	turn: () => number,
 	pricingFor: (model: Model<Api>) => ModelPriceEvidence,
 	recorder: ProviderUsageRecorder,
+	toolLimitReached?: () => boolean,
 ): MutableModels => {
 	const observe = <TApi extends Api>(
 		model: Model<TApi>,
@@ -102,6 +107,7 @@ export const recordModelRequests = (
 			let settling = false
 			let dispatched = false
 			let cancelled = false
+			let toolLimited = false
 			let accountingFailed = false
 			let status: number | undefined
 			let transport: Promise<void> = Promise.resolve()
@@ -109,6 +115,11 @@ export const recordModelRequests = (
 				if (signal?.aborted === true || turn() !== input.turn) {
 					cancelled = !dispatched
 					throw new Error("The model request's turn has ended.")
+				}
+				if (toolLimitReached?.() === true) {
+					toolLimited = true
+					cancelled = !dispatched
+					throw new Error(TOOL_LIMIT_MESSAGE)
 				}
 			}
 			const observe: ProviderRequestObserver = (send) => {
@@ -215,7 +226,7 @@ export const recordModelRequests = (
 						/* Keep the pending receipt visible. */
 					}
 				}
-				const message = failed(model)
+				const message = failed(model, toolLimited ? TOOL_LIMIT_MESSAGE : undefined)
 				output.push({ type: "error", reason: "error", error: message })
 				output.end()
 			}
