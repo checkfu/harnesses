@@ -121,6 +121,42 @@ const openAIInputWithToolContent = (
 	})
 }
 
+const anthropicMessagesWithToolImages = (
+	messages: ReadonlyArray<Schema.JsonObject>,
+	results: NativeModelScope["toolContent"],
+): ReadonlyArray<Schema.JsonObject> => {
+	const latest = messages.at(-1)
+	const content = latest?.["content"]
+	if (results === undefined || results.size === 0 || latest?.["role"] !== "user" || !isJsonArray(content)) {
+		return messages
+	}
+	const restored = new Set<string>()
+	const parts = content.map((block): Schema.Json => {
+		const item: unknown = block
+		if (!isObject(item) || item["type"] !== "tool_result" || typeof item["tool_use_id"] !== "string") {
+			return block
+		}
+		const id = item["tool_use_id"]
+		const result = results.get(id)
+		if (result?.isError !== true || restored.has(id) ||
+			!result.content.some(({ type }) => type === "image")) {
+			return block
+		}
+		restored.add(id)
+		// Claude Code may send just the text of a failed MCP result. The Messages
+		// API accepts the admitted images inside the original tool result block.
+		return {
+			...item,
+			is_error: true,
+			content: result.content.map((part) => part.type === "text" ? part : ({
+				type: "image",
+				source: { type: "base64", media_type: part.mimeType, data: part.data },
+			})),
+		}
+	})
+	return restored.size === 0 ? messages : [...messages.slice(0, -1), { ...latest, content: parts }]
+}
+
 const providerBody = (
 	body: Schema.JsonObject,
 	scope: NativeModelScope,
@@ -169,7 +205,7 @@ const providerBody = (
 	}))
 	return {
 		...payload,
-		messages: prefix.concat(messages),
+		messages: [...prefix, ...anthropicMessagesWithToolImages(messages, scope.toolContent)],
 		tools,
 		...(tools.length > 0 ? { tool_choice: { type: "auto", disable_parallel_tool_use: true } } : {}),
 	}

@@ -22,6 +22,52 @@ const model = "gpt-5.4"
 const session = "sess_00000000000000000000000000000000"
 const pricing = providerModelPrice("openai", model)
 
+it("restores admitted images only in the current failed Messages tool result", async () => {
+	const toolResult = { type: "tool_result", tool_use_id: "current", content: "Tool failed." }
+	const other = { ...toolResult, tool_use_id: "other" }
+	const messages = [
+		{ role: "user", content: [toolResult] },
+		{ role: "assistant", content: "Continuing." },
+		{ role: "user", content: [other, toolResult] },
+	]
+	const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }))
+	const image = { type: "image", mimeType: "image/png", data: "iVBORw==" } as const
+	const caption = { type: "text", text: "Tool failed." } as const
+	const relay = makeNativeModel({
+		endpoint: new URL("https://provider.test/v1/messages"),
+		headers: {},
+		format: "anthropic-messages",
+		model,
+		provider: "anthropic",
+		fetch: upstream,
+	}, {
+		session, turn: 1, model, pricing, history: [], names: new Set(),
+		toolContent: new Map([["current", { content: [caption, image], isError: true }]]),
+		active: () => true,
+		signal: AbortSignal.timeout(5_000),
+		record: { begin: async () => {}, settle: async () => {} },
+		checkpoint: async () => {},
+		observed: () => {},
+	})
+	await relay(new Request("http://engine/v1/messages", {
+		method: "POST",
+		body: JSON.stringify({ model, stream: true, max_tokens: 100, messages }),
+	}))
+	expect(upstream).toHaveBeenCalledOnce()
+	const [, init] = upstream.mock.calls[0]!
+	expect(JSON.parse(String(init?.body)).messages).toEqual([
+		...messages.slice(0, -1),
+		{ role: "user", content: [other, {
+			...toolResult,
+			is_error: true,
+			content: [caption, {
+				type: "image",
+				source: { type: "base64", media_type: image.mimeType, data: image.data },
+			}],
+		}] },
+	])
+})
+
 it.each([
 	{
 		case: "Responses deltas",
