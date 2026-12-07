@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { it } from "node:test"
+import { setTimeout } from "node:timers/promises"
 import { runManagedStep } from "../src/ManagedStep.ts"
 
 const step = {
@@ -39,16 +40,19 @@ await it("answers an oversized call with a tool error and keeps the step going",
 	assert.deepEqual(result, { type: "reply", text: "Recovered." })
 })
 
-await it("hands a call within the limit back as the step's tool call", async () => {
+await it("keeps the captured tool call pending until the runner stops", async () => {
+	let answeredDuringShutdown = false
 	const result = await runManagedStep(
 		step,
 		AbortSignal.timeout(10_000),
 		async ({ mcp, signal }) => {
-			void call(mcp.url, mcp.token, "return 1").catch(() => undefined)
-			await new Promise((resolve) => signal.addEventListener("abort", resolve))
+			const answer = call(mcp.url, mcp.token, "return 1").then(() => true, () => true)
+			await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()))
+			answeredDuringShutdown = await Promise.race([answer, setTimeout(100, false)])
 			return "unreachable"
 		},
 	)
+	assert.equal(answeredDuringShutdown, false, "The runner could send another model request before stopping.")
 	assert.equal(result.type, "tool_call")
 	assert.deepEqual(result.type === "tool_call" ? result.arguments : undefined, { code: "return 1" })
 })
