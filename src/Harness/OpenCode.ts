@@ -109,11 +109,11 @@ export const openOpenCode = async (options: {
 		const boundary = pauses.requestMessageId(request)
 		const operation = openCodeOperationOf(boundary)
 		// Protect pending tool markers before deciding whether the model may continue.
-		await pauses.protect(request)
+		const imageErrors = await pauses.protect(request)
 		if (operation !== undefined && options.toolLimitReached(operation)) {
 			throw new Error(TOOL_LIMIT_MESSAGE)
 		}
-		usage.mark(request, boundary)
+		usage.mark(request, boundary, imageErrors)
 		const admitted = operation === undefined ? undefined : options.readRequest(operation)
 		if (admitted?.effort !== undefined) {
 			request.options.effort = admitted.effort
@@ -266,7 +266,7 @@ export const openOpenCode = async (options: {
 							await context.session.hook("context", foregroundContext)
 							await context.session.hook("compaction", async (request) => {
 								const boundary = pauses.requestMessageId(request)
-								await pauses.protect(request)
+								const imageErrors = await pauses.protect(request)
 								if (request.sessionID !== ROOT_SESSION || boundary === undefined) {
 									return
 								}
@@ -282,7 +282,7 @@ export const openOpenCode = async (options: {
 								// Compaction replaces the user message with its checkpoint. Preserve that
 								// checkpoint's exact turn segment for the foreground request and recovery.
 								pauses.recordCompactionOwner(checkpoint.id, boundary)
-								usage.mark(request, boundary)
+								usage.mark(request, boundary, imageErrors)
 							})
 							currentRegistry.reload = () => context.tool.reload()
 							await context.tool.transform((editor) => {

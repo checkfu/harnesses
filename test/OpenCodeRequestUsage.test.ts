@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest"
 import { makeHarnessUsageReceipts } from "../src/Harness/HarnessUsageReceipts.ts"
+import { openCodeImageFingerprint, openCodeProviderToolId } from "../src/Harness/OpenCodeImageResults.ts"
 import { openCodeRequestUsage } from "../src/Harness/OpenCodeRequestUsage.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 import { ModelSpendRefused } from "../src/Pi/ModelUsageCalls.ts"
@@ -67,6 +68,73 @@ const providerMessage = (reason: string) =>
 		].join("\n\n") + "\n\n",
 		{ headers: { "content-type": "text/event-stream" } },
 	)
+
+it("restores only the matching image error and never forwards private request metadata", async () => {
+	const id = openCodeProviderToolId("tool:legacy.🐝")
+	expect(id).toBe("tool_legacy___")
+	const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw==" } }
+	const error = { type: "tool_result", tool_use_id: id, content: [{ type: "text", text: "Failed." }, image] }
+	const success = { ...error, content: [{ type: "text", text: "Read." }, image] }
+	const match = await openCodeImageFingerprint(id, [
+		{ type: "text", text: "Failed." },
+		{ type: "file", mime: "image/png", uri: "data:image/png;base64,iVBORw==" },
+	])
+	const compacted = { role: "user", content: [{ type: "text", text: "Earlier tool reported: Failed." }] }
+	const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+	const relay = transport(record)
+	const sent: unknown[] = []
+	const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+		sent.push(await new Request(input).json())
+		return providerMessage("end_turn")
+	})
+	const send = (messages: unknown[], signal?: AbortSignal) => relay.fetch(new Request(endpoint, {
+		method: "POST",
+		...(signal === undefined ? {} : { signal }),
+		body: JSON.stringify({
+			model: owner.modelId,
+			stream: true,
+			metadata: { user_id: JSON.stringify([message, [match]]) },
+			messages,
+		}),
+	}))
+	try {
+		await expect(send([{ role: "user", content: [error, error] }]))
+			.rejects.toThrow("ambiguous image tool results")
+		expect(record.begin).not.toHaveBeenCalled()
+		const entered = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		const signal = new AbortController()
+		const digest = crypto.subtle.digest.bind(crypto.subtle)
+		const hold = vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(async (...args) => {
+			entered.resolve()
+			await release.promise
+			return digest(...args)
+		})
+		const pending = send([{ role: "user", content: [error] }], signal.signal)
+		try {
+			await entered.promise
+			await expect(send([{ role: "user", content: [success, error] }]))
+				.rejects.toThrow("could not account for another request")
+			expect(record.begin).not.toHaveBeenCalled()
+			signal.abort()
+			release.resolve()
+			await expect(pending).rejects.toThrow("lost its turn before dispatch")
+			expect(record.begin).not.toHaveBeenCalled()
+		} finally {
+			release.resolve()
+			await pending.catch(() => undefined)
+			hold.mockRestore()
+		}
+		await (await send([{ role: "user", content: [success, error] }])).text()
+		await (await send([compacted])).text()
+		expect(sent).toEqual([
+			{ model: owner.modelId, stream: true, messages: [{ role: "user", content: [success, { ...error, is_error: true }] }] },
+			{ model: owner.modelId, stream: true, messages: [compacted] },
+		])
+	} finally {
+		fetcher.mockRestore()
+	}
+})
 
 it("recovers a projected provider cap only for its completed segment", async () => {
 	const storage = receiptStorage()

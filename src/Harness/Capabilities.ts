@@ -84,7 +84,7 @@ export const harnessCapabilities = {
 	},
 	opencode: {
 		...alternate,
-		images: { user: true, toolResult: false, mcp: "inline-for-vision-model" },
+		images: { user: true, toolResult: true, mcp: "inline-for-vision-model" },
 		effort: "engine",
 		reasoningText: true,
 		parallelTools: true,

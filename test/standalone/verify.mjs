@@ -55,7 +55,10 @@ assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "user_messa
 	"antigravity",
 	"grok-build",
 ])
-assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "custom_tool_result")), ["pi", "deepseek"])
+assert.deepEqual(
+	HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "custom_tool_result")),
+	["pi", "deepseek", "opencode"],
+)
 assert.equal(harnessAcceptsImages("constructor", "user_message"), false)
 assert.deepEqual(
 	HARNESS_IDS.filter((id) => harnessCapabilities[id].images.mcp === "workspace-file"),
