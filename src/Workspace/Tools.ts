@@ -1,7 +1,10 @@
 import type { PiTool, PiToolCall, PiToolResult } from "@cloudflare/computer/tools/pi-ai"
 import * as Schema from "effect/Schema"
 
-export type WorkspaceTool = PiTool
+export type WorkspaceTool = PiTool & {
+	/** Opt in for workspace operations that leave shared state unchanged. */
+	readonly parallel?: true
+}
 export type WorkspaceToolCall = Required<PiToolCall>
 export type WorkspaceToolResult = Pick<PiToolResult, "content" | "isError">
 

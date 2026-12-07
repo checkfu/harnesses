@@ -127,6 +127,7 @@ it("applies built-in workspace permissions to the managed catalog and durable di
 				name,
 				description: name,
 				parameters: { type: "object" },
+				parallel: true,
 			})),
 			executeWorkspace,
 			actions,
@@ -145,6 +146,7 @@ it("applies built-in workspace permissions to the managed catalog and durable di
 	const actions = open()
 	const tools = host(actions)
 	expect.soft((await tools.list(turn)).map(({ name }) => name)).toEqual(["read", "host_tool"])
+	expect.soft((await tools.list(turn)).map(({ parallel }) => parallel)).toEqual([undefined, true])
 	expect.soft((await tools.listAutomaticallyAllowed(turn)).map(({ name }) => name)).toEqual([
 		"host_tool",
 	])

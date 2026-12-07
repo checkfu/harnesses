@@ -165,6 +165,7 @@ const workspace = () => ({
 			name: "read_host_note",
 			description: "Read the host's note.",
 			parameters: { type: "object", properties: { note: { type: "string" } }, required: ["note"] },
+			parallel: true,
 		},
 	],
 	enter: async () => true,
