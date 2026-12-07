@@ -4,7 +4,7 @@ import { describe, expect, it } from "@effect/vitest"
 import * as Schema from "effect/Schema"
 import { ApiAnswer, openApiAnswerOf } from "../src/Host/OpenApi.ts"
 import { outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
-import { mcpExtension, mcpRegistry, mcpSearchExtension, withinCatalog } from "../src/Pi/PiMcp.ts"
+import { mcpExtension, mcpRegistry, withinCatalog } from "../src/Pi/PiMcp.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
 
@@ -39,46 +39,6 @@ const offered = (
 	}
 	return { tool, sent }
 }
-
-it("loads the exact deferred alias and leaves an already offered result on the same page", async () => {
-	const name = "mcp__docs__search"
-	const connections = [{ name: "docs", status: "listed" }] as const
-	const tool = mcpSearchExtension({
-		tools: [{ name, description: "Search the documents." }],
-		connections,
-	}).tools?.[0]
-	expect(tool?.name).toBe("tool_search")
-	if (tool === undefined) {
-		throw new Error("Expected connector search.")
-	}
-	const args = { query: name }
-	const result = await tool.execute(
-		args,
-		{ agent: async () => ({ deferred: [{ name }] }) } as never,
-		{} as never,
-	)
-	expect(result).toMatchObject({
-		control: { addTools: [name] },
-		details: { loaded: [name] },
-		output: [
-			{
-				type: "text",
-				text: JSON.stringify({
-					items: [{ name, description: "Search the documents." }],
-					connections,
-					nextOffset: null,
-				}),
-			},
-		],
-	})
-	const repeated = await tool.execute(
-		args,
-		{ agent: async () => ({ deferred: [] }) } as never,
-		{} as never,
-	)
-	expect(repeated).toMatchObject({ output: result.output, details: { loaded: [] } })
-	expect(repeated).not.toHaveProperty("control")
-})
 
 it("keeps later catalogs available for model lookup when scripts reach their catalog budget", async () => {
 	const tools = Array.from({ length: 28 }, (_, i) => ({
@@ -133,10 +93,6 @@ it("keeps later catalogs available for model lookup when scripts reach their cat
 		({ server, publicName }) => server === "source_a" && publicName === "entry27",
 	)
 	expect(last?.scriptDiscoverable).toBe(false)
-	await expect(last?.describe(new AbortController().signal)).resolves.toEqual({
-		name: last?.name,
-		input_schema: { type: "object" },
-	})
 	expect(session.toolOf("mcp__source-a__sync")).toMatchObject({
 		server: "source-a",
 		tool: "sync",
@@ -145,75 +101,6 @@ it("keeps later catalogs available for model lookup when scripts reach their cat
 		({ server, publicName }) => server === "source_a" && publicName === "sync",
 	)
 	expect(competing?.name).toMatch(/^mcp__source_a__sync_[a-z0-9]+$/u)
-})
-
-it("loads one exact schema from the original authorized catalog after reopening", async () => {
-	const name = "mcp__docs__order"
-	const inputSchema = { type: "object", properties: { id: { type: "string", minLength: 3 } } }
-	const schema = { type: "object", properties: { value: { description: "X".repeat(800) } } }
-	const invalid = { type: "object", properties: { missing: { $ref: "#/$defs/missing" } } }
-	const tooLarge = { type: "object", properties: { value: { description: "📦".repeat(5_000) } } }
-	const kv = new Map<string, string>()
-	const selected = { ...binding, vault_id: "vault_fixture", credential_id: "credential_fixture" }
-	const descriptors = [
-		{ name: "order", description: "Read an order.", inputSchema },
-		{ name: "malformed", description: "Malformed schema.", inputSchema: invalid },
-		{ name: "oversized", description: "Oversized schema.", inputSchema: tooLarge },
-		...Array.from({ length: 40 }, (_, i) => ({
-			name: `entry${i}`,
-			description: "Read an entry.",
-			inputSchema: schema,
-		})),
-	]
-	let generation = "first-generation"
-	let lists = 0
-	const open = () =>
-		makeSessionMcp({
-			kv: { get: (key) => kv.get(key), put: (key, value) => kv.set(key, value) },
-			admittedTurn: () => 1,
-			agentTools: () => [],
-			vaults: {
-				authorization: async () => generation,
-				list: async () => {
-					lists++
-					return { ok: true, tools: descriptors }
-				},
-				call: async () => {
-					throw new Error("Discovery must never invoke a provider tool.")
-				},
-				api: async () => {
-					throw new Error("Discovery must never dispatch an HTTP operation.")
-				},
-			},
-		})
-	const session = open()
-	expect(session.publish(1, { servers: [selected], networking: null })).toBe(true)
-	await session.discover(1)
-	const getTool = (name: string) => {
-		const found = open()
-			.extensions()
-			.flatMap(({ tools }) => tools ?? [])
-			.find((tool) => tool.name === name)
-		expect(found, name).toBeDefined()
-		return found!
-	}
-	const api = { agent: async () => ({ deferred: [{ name }] }) } as never
-	const document = getTool("mcp__describe_tool")
-	const description = await document.execute({ name }, api, {} as never)
-	expect(description).toMatchObject({
-		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema }) }],
-		control: { addTools: [name] },
-	})
-	const search = await getTool("tool_search").execute({ query: name }, api, {} as never)
-	expect(search).not.toHaveProperty("control")
-	for (const invalidName of ["order", "mcp__docs__malformed", "mcp__docs__oversized"]) {
-		const result = await document.execute({ name: invalidName }, api, {} as never)
-		expect(result).toMatchObject({ isError: true })
-		expect(result).not.toHaveProperty("control")
-	}
-	generation = "replacement-generation"
-	expect(await document.execute({ name }, api, {} as never)).toMatchObject({ isError: true })
-	expect(lists).toBe(1)
 })
 
 describe("An MCP server's JSON Schema", () => {

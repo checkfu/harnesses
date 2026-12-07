@@ -6,12 +6,11 @@ import * as Schema from "effect/Schema"
 import { beforeEach, expect, it, vi } from "vitest"
 import { withHarnessCodeMode } from "../src/Harness/HarnessCodeMode.ts"
 import { openCustomHarness } from "../src/Harness/CustomHarness.ts"
-import type { ConnectorDiscovery } from "../src/Harness/ConnectorSearch.ts"
+import type { ConnectorDiscovery } from "../src/Harness/ConnectorCall.ts"
 import type { HarnessToolDeclaration, HarnessToolOutcome } from "../src/Harness/HarnessTools.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
 import { MCP_CONNECTION_FAILED } from "../src/Harness/TurnContract.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
-import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../src/Protocol/SessionFields.ts"
 import { SCRIPT_LIMITS } from "../src/Workspace/CodeModeLimits.ts"
 
 type ScriptInput = {
@@ -240,14 +239,7 @@ const makeFixture = (
 			connectorCatalog: async () => ({
 				tools: options.connectors ?? [declared],
 				connections: options.connections ?? [],
-				canDescribe: true,
 			}),
-			describeConnector: async (_request, name) => {
-				const tool = (options.connectors ?? [declared]).find((candidate) => candidate.name === name)
-				return tool === undefined
-					? undefined
-					: { name, input_schema: Schema.decodeUnknownSync(Schema.JsonObject)(tool.parameters) }
-			},
 			listAutomaticallyAllowed: async () => (options.allowed === false ? [] : [declared]),
 			call,
 		},
@@ -294,110 +286,18 @@ it("honors built-in script permissions while preserving the connector catalog", 
 	expect(call).not.toHaveBeenCalled()
 })
 
-it("offers tool search when the admitted connector yields no tools", async () => {
+it("names unavailable connections in the script tool", async () => {
 	const reason = "its tools could not be listed (The MCP server refused the request (403).)"
 	const connections = [
 		{ name: "reading", status: "unavailable", reason, error_type: MCP_CONNECTION_FAILED },
 	] as const
-	const { host, call } = makeFixture(output("unused"), { connectors: [], connections })
-	const admitted: HarnessTurnRequest = {
-		...request,
-		mcp: {
-			servers: [
-				{
-					name: "reading",
-					url: "https://reading.example/mcp",
-					vault_id: null,
-					credential_id: null,
-				},
-			],
-			networking: null,
-		},
-	}
-	await expect(host.list(admitted)).resolves.toEqual(
-		expect.arrayContaining([expect.objectContaining({ name: "tool_search" })]),
-	)
-	await expect(
-		host.call(
-			admitted,
-			{ id: "search", name: "tool_search", arguments: { query: "reading" } },
-			new AbortController().signal,
-		),
-	).resolves.toMatchObject(
-		output(
-			JSON.stringify({
-				items: [],
-				connections: [{ name: "reading", status: "unavailable", reason }],
-				message:
-					"No matching tools found. Search with one or two keywords from the tool's purpose, or a server name to list its tools.",
-				nextOffset: null,
-			}),
-		),
-	)
-	expect(call).not.toHaveBeenCalled()
+	const { host } = makeFixture(output("unused"), { connectors: [], connections })
+	const offered = await host.list(request)
+	expect(offered.map(({ name }) => name)).toEqual(["codemode"])
+	expect(offered[0]?.description).toContain(`Unavailable connections: reading (${reason}).`)
 })
 
-it("ranks exact callable names and pages whole summaries without invoking tools", async () => {
-	const connections = [
-		{ name: "reading", status: "listed" },
-		{ name: "empty", status: "empty" },
-		{ name: "offline", status: "unavailable", reason: "its tool list could not be read" },
-	] as const
-	const exact = "mcp__reading__entry3"
-	const connectors = Array.from({ length: 32 }, (_, index) => ({
-		...report,
-		name: `mcp__reading__entry${index}`,
-		description: `Read ${exact} ${"📘".repeat(300)}`,
-	}))
-	const { host, call } = makeFixture(output("unused"), { connectors, connections })
-	const page = async (id: string, query: string, offset = 0) => {
-		const response = await host.call(
-			request,
-			{ id, name: "tool_search", arguments: { query, offset, limit: 32 } },
-			new AbortController().signal,
-		)
-		expect(response.kind).toBe("result")
-		if (response.kind !== "result" || response.result.content[0]?.type !== "text") {
-			throw new Error("Expected a text search result.")
-		}
-		const { text } = response.result.content[0]
-		expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(
-			MAX_TOOL_RESULT_TEXT_LENGTH,
-		)
-		return Schema.decodeUnknownSync(
-			Schema.fromJsonString(
-				Schema.Struct({
-					items: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
-					connections: Schema.Array(
-						Schema.Struct({
-							name: Schema.String,
-							status: Schema.String,
-							reason: Schema.optionalKey(Schema.String),
-						}),
-					),
-					nextOffset: Schema.NullOr(Schema.Int),
-				}),
-			),
-		)(text)
-	}
-
-	const match = await page("exact", exact)
-	expect(match.items[0]?.name).toBe(exact)
-	const first = await page("first", "reading")
-	expect(first.connections).toEqual(connections)
-	expect(first.nextOffset).toBe(first.items.length)
-	if (first.nextOffset === null) {
-		throw new Error("Expected the response budget to require a second page.")
-	}
-	const second = await page("second", "reading", first.nextOffset)
-	expect([...first.items, ...second.items].map(({ name }) => name)).toEqual(
-		connectors.map(({ name }) => name),
-	)
-	expect(second.nextOffset).toBeNull()
-	expect(call).not.toHaveBeenCalled()
-})
-
-it("bounds large connector declarations and describes an exact tool without dispatching it", async () => {
+it("bounds large connector declarations behind code mode and declares them all without it", async () => {
 	const parameters: HarnessToolDeclaration["parameters"] = {
 		type: "object",
 		properties: { order: { type: "string", description: "📦".repeat(140) } },
@@ -415,22 +315,21 @@ it("bounds large connector declarations and describes an exact tool without disp
 	const offered = await host.list(request)
 	const bytes = new TextEncoder().encode(JSON.stringify(offered)).length
 	expect(bytes).toBeLessThanOrEqual(32 * 1024)
-	expect(offered.map(({ name }) => name)).toEqual([
-		"codemode",
-		"tool_search",
-		"mcp__describe_tool",
-		"mcp__call_tool",
-	])
+	expect(offered.map(({ name }) => name)).toEqual(["codemode", "mcp__call_tool"])
+	expect(host.declaredBytes(request.turn)).toBeUndefined()
+	for (const policy of [{ enabled: false }, { policy: "always_ask" as const }]) {
+		const direct = { ...request, builtins: { tools: { codemode: policy } } }
+		const declared = await host.list(direct)
+		expect(declared.map(({ name }) => name)).toEqual(
+			expect.arrayContaining(connectors.map(({ name }) => name)),
+		)
+		expect(declared.map(({ name }) => name)).not.toContain("mcp__call_tool")
+		expect(host.declaredBytes(request.turn)).toBe(
+			new TextEncoder().encode(JSON.stringify(declared)).byteLength,
+		)
+	}
 	const target = "mcp__dispatch__order23"
 	const signal = new AbortController().signal
-	await expect(
-		host.call(
-			request,
-			{ id: "describe", name: "mcp__describe_tool", arguments: { name: target } },
-			signal,
-		),
-	).resolves.toMatchObject(output(JSON.stringify({ name: target, input_schema: parameters })))
-	expect(call).not.toHaveBeenCalled()
 	const args = { order: "shipping-23" }
 	await expect(
 		host.call(
@@ -466,7 +365,6 @@ it("keeps a custom harness cursor bounded while recovering an exact connector ca
 	const sendCall = (id: string, name: string, args: Schema.JsonObject) =>
 		Response.json({ version, type: "tool_call", id, name, arguments: args })
 	send
-		.mockResolvedValueOnce(sendCall("schema", "mcp__describe_tool", { name: target.name }))
 		.mockResolvedValueOnce(sendCall("send", "mcp__call_tool", { name: target.name, arguments: {} }))
 		.mockResolvedValueOnce(Response.json({ version, type: "reply", text: "Ready." }))
 	const approval = {
@@ -493,20 +391,11 @@ it("keeps a custom harness cursor bounded while recovering an exact connector ca
 	const saved = JSON.stringify(Array.from(state.values()))
 	expect(new TextEncoder().encode(saved).byteLength).toBeLessThan(32 * 1024)
 	expect(saved).not.toContain(connectors[1]!.description)
-	const read = JSON.parse(String(send.mock.calls[1]?.[1]?.body))
-	expect(read).toMatchObject({
-		tool_results: [
-			{
-				id: "schema",
-				text: JSON.stringify({ name: target.name, input_schema: target.parameters }),
-			},
-		],
-	})
 	expect(await open().settle(request, signal)).toMatchObject({
 		ok: true,
 		reply: { text: "Ready." },
 	})
-	expect(send).toHaveBeenCalledTimes(3)
+	expect(send).toHaveBeenCalledTimes(2)
 	expect(call.mock.calls.map(([, tool]) => tool)).toEqual([
 		{ id: "send", name: target.name, arguments: {} },
 		{ id: "send", name: target.name, arguments: {} },

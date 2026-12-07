@@ -154,7 +154,12 @@ export const openSteppedHarness = (
 				) {
 					return {
 						status: "settled",
-						outcome: finish(error("request_limit", "The harness request is too large.")),
+						outcome: finish(
+							error(
+								"request_limit",
+								"The harness request is too large. If this agent has many tools, turn code mode on.",
+							),
+						),
 					}
 				}
 				return write({ status: "ready", progress })

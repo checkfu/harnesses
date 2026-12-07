@@ -85,6 +85,7 @@ interface RuntimeControls {
 	readonly reset: () => Promise<void>
 	readonly keepAlive: (work: Promise<unknown>) => void
 	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
+	readonly declaredBytes?: (turn: number) => number | undefined
 }
 
 type TurnCancellation = {
@@ -497,6 +498,7 @@ export const makeAlternateTurns = (
 				const mcpErrors = runtime
 					.mcpErrors(pending.turn)
 					.filter((error) => !alreadyMcpErrors.has(mcpServerErrorKey(error)))
+				const declaredBytes = runtime.declaredBytes?.(pending.turn)
 				const { tool_events: _events, mcp_errors: _errors, ...outcomeOfTurn } = settled
 				return finalize(
 					id,
@@ -504,6 +506,7 @@ export const makeAlternateTurns = (
 						...outcomeOfTurn,
 						...(events.length === 0 ? {} : { tool_events: events }),
 						...(mcpErrors.length === 0 ? {} : { mcp_errors: mcpErrors }),
+						...(declaredBytes === undefined ? {} : { mcp_tool_bytes: declaredBytes }),
 					},
 					outcome !== null && engine.usageIsSegmentTotal === true,
 				)

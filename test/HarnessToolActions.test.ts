@@ -537,12 +537,12 @@ it("keeps a script’s tool results private and isolates their call IDs from mod
 
 it("records a tool without an MCP server under its own name", async () => {
 	const { open } = fixture()
-	const search = { id: "search-call", name: "tool_search", arguments: { query: "order" } }
-	const tool = { name: "tool_search", server: "", awaits: null, execute: async () => result }
+	const search = { id: "search-call", name: "codemode", arguments: { code: "return 1" } }
+	const tool = { name: "codemode", server: "", awaits: null, execute: async () => result }
 	await open().invoke(request, search, tool, signal())
 	const events = open().events(request)
 	expect(events).toEqual([
-		{ type: "tool_use", tool_use_id: "tu_1_1", name: "tool_search", input: search.arguments },
+		{ type: "tool_use", tool_use_id: "tu_1_1", name: "codemode", input: search.arguments },
 		{ type: "tool_result", tool_use_id: "tu_1_1", content: result.content, is_error: false },
 	])
 	expect(events.every(isToolEvent)).toBe(true)

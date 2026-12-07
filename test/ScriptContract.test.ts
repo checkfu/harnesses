@@ -272,8 +272,7 @@ const harness: Runtime = async (scripts) => {
 			list: async () => declarations,
 			listAutomaticallyAllowed: async () =>
 				declarations.filter(({ name }) => allowed.has(name.replace("mcp__docs__", ""))),
-			connectorCatalog: async () => ({ tools: declarations, connections: [], canDescribe: true }),
-			describeConnector: async () => undefined,
+			connectorCatalog: async () => ({ tools: declarations, connections: [] }),
 			call: (admitted, call, signal, visibility) =>
 				actions.invoke(
 					admitted,

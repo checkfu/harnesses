@@ -11,7 +11,6 @@ import type { ExecutionEnv, Result } from "@earendil-works/pi-durable/env"
 import type * as CodemodeSource from "@earendil-works/pi-codemode/source"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import { connectorSearchExtensionName } from "../Harness/ConnectorSearch.ts"
 import { SCRIPT_DEADLINE, SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
 import type { ScriptDeadline, ScriptLimits } from "../Workspace/CodeModeLimits.ts"
 
@@ -337,15 +336,14 @@ export const loadToolSurface = async (): Promise<ToolSurface> => {
 	])
 	return (sandbox, extensions, options = {}) => {
 		const created = codemode.createCodemodeExtension({ sandbox, models: false })
-		const connectorSearch = extensions.find(({ name }) => name === connectorSearchExtensionName)
-		const search =
-			connectorSearch ??
-			(extensions.some((extension) => extension.tools?.some((tool) => tool.deferred === true))
-				? createToolSearchExtension()
-				: undefined)
+		const search = extensions.some((extension) =>
+			extension.tools?.some((tool) => tool.deferred === true),
+		)
+			? createToolSearchExtension()
+			: undefined
 		return [
 			scriptOptionsExtension(codemode.CODEMODE_TOOL_NAME, source, options),
-			...extensions.filter((extension) => extension !== connectorSearch),
+			...extensions,
 			{
 				...created,
 				tools: (created.tools ?? []).map((tool) =>
