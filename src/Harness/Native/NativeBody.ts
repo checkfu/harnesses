@@ -1,7 +1,11 @@
 import { MAX_NATIVE_REQUEST_BYTES } from "../../Protocol/Native.ts"
 
-export const readNativeBody = async (request: Request, signal: AbortSignal) => {
-	const reader = request.body?.getReader()
+export const readNativeBody = async (
+	message: Pick<Request, "body">,
+	signal: AbortSignal,
+	maxBytes = MAX_NATIVE_REQUEST_BYTES,
+) => {
+	const reader = message.body?.getReader()
 	if (reader === undefined) {
 		return ""
 	}
@@ -21,7 +25,7 @@ export const readNativeBody = async (request: Request, signal: AbortSignal) => {
 				return text + decoder.decode()
 			}
 			bytes += chunk.value.byteLength
-			if (bytes > MAX_NATIVE_REQUEST_BYTES) {
+			if (bytes > maxBytes) {
 				return null
 			}
 			text += decoder.decode(chunk.value, { stream: true })

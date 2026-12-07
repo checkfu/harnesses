@@ -1,10 +1,13 @@
 import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
 import { AgentEffort } from "./ModelEffort.ts"
 import * as Schema from "effect/Schema"
+import * as Tuple from "effect/Tuple"
 
 export const NATIVE_HARNESS_PORT = 8080
 export const NATIVE_RELAY_ORIGIN = "http://checkfu-native.internal"
 export const MAX_NATIVE_REQUEST_BYTES = 8 * 1024 * 1024
+export const MAX_NATIVE_CAPABILITIES_BYTES = 4 * 1024
+export const NATIVE_STEP_PROTOCOL = 1
 
 export const NATIVE_FAILURE_HEADER = "x-checkfu-native-failure"
 
@@ -43,6 +46,13 @@ export class NativeEngineFailure extends Schema.TaggedError<
 export const isNativeEngineFailure = Schema.is(NativeEngineFailure)
 
 const NonEmpty = Schema.String.check(Schema.isMinLength(1))
+const ProtocolVersion = Schema.Int.check(Schema.isGreaterThan(0))
+
+export const NativeCapabilities = Schema.Struct({
+	protocol: Schema.Tuple([ProtocolVersion, ProtocolVersion]),
+	features: Schema.Array(NonEmpty),
+}).check(Schema.makeFilter(({ protocol: [minimum, maximum] }) => minimum <= maximum))
+export type NativeCapabilities = typeof NativeCapabilities.Type
 
 export const NativeTool = Schema.Struct({
 	name: NonEmpty,
@@ -108,16 +118,31 @@ export const NativeStepResult = Schema.Union([
 ])
 export type NativeStepResult = typeof NativeStepResult.Type
 
-const encodeResult = Schema.encodeExit(Schema.fromJsonString(NativeStepResult))
+const withProtocol = Schema.fieldsAssign({
+	protocol: Schema.optionalKey(Schema.Literal(NATIVE_STEP_PROTOCOL)),
+})
+export const NativeStepWireRequest = NativeStepRequest.mapMembers(Tuple.map(withProtocol))
+export const NativeStepWireResult = NativeStepResult.mapMembers(Tuple.map(withProtocol))
 
-export const encodeNativeStepResult = (result: NativeStepResult) => {
+const encodeResult = Schema.encodeExit(Schema.fromJsonString(NativeStepResult))
+const encodeWireResult = Schema.encodeExit(Schema.fromJsonString(NativeStepWireResult))
+
+const boundNativeStepResult = (result: NativeStepResult): NativeStepResult => {
 	if (result.type !== "reply" || result.text.length <= MAX_MESSAGE_TEXT_LENGTH) {
-		return encodeResult(result)
+		return result
 	}
 	// Keep the first code point beyond the visible limit so the receiver can detect truncation.
 	const overflow = result.text.codePointAt(MAX_MESSAGE_TEXT_LENGTH) ?? 0
 	const end = MAX_MESSAGE_TEXT_LENGTH + (overflow > 0xff_ff ? 2 : 1)
-	return encodeResult({ type: "reply", text: result.text.slice(0, end) })
+	return { type: "reply", text: result.text.slice(0, end) }
+}
+
+export const encodeNativeStepResult = (
+	result: NativeStepResult,
+	protocol?: typeof NATIVE_STEP_PROTOCOL,
+) => {
+	const bounded = boundNativeStepResult(result)
+	return protocol === undefined ? encodeResult(bounded) : encodeWireResult({ ...bounded, protocol })
 }
 
 export const NativeTranscriptKey = Schema.Struct({
