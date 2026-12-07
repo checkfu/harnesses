@@ -537,7 +537,7 @@ export const makeAlternateTurns = (
 				signal.throwIfAborted()
 				const events = [
 					...(settled.tool_events ?? []),
-					...actions.events(pending, already, confirmedLegacy),
+					...actions.events(pending, already, confirmedLegacy, settled.ok !== "paused"),
 				].filter(
 					(event) => !already.has(event.tool_use_id),
 				)

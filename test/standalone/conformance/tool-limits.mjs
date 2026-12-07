@@ -11,6 +11,11 @@ const read = (index) => ({ id: `toolu_limit_${index}`, name: "read", input: { pa
 const ask = { id: "toolu_limit_confirm", name: "write", input: { path: "/report" } }
 const custom = { id: "toolu_limit_result", name: "owner_report", input: {} }
 const reads = (size) => Array.from({ length: size }, (_, index) => read(index + 1))
+const unattended = { approvals: "refuse", custom_tools: "refuse" }
+const refusals = Array.from({ length: limit }, (_, index) => ({
+	...(index % 2 === 0 ? ask : custom),
+	id: `toolu_limit_refused_${index + 1}`,
+}))
 const customTools = JSON.stringify([
 	{ type: "custom", name: custom.name, description: "Read a report from the owner.", input_schema: { type: "object" } },
 ])
@@ -22,7 +27,13 @@ const scenarios = {
 	unattended: {
 		responses: [reads(limit), [ask, custom]],
 		requests: 3,
-		unattended: { approvals: "refuse", custom_tools: "refuse" },
+		unattended,
+	},
+	unattendedFirst: {
+		responses: [refusals, read(1)],
+		requests: 3,
+		unattended,
+		executions: 1,
 	},
 	pendingApproval: {
 		responses: [reads(limit - 1), ask, read(limit + 1)],
@@ -104,7 +115,7 @@ export const makeToolLimitConformance = () => {
 				const wire = requestsFor(harness, id)
 				assert.equal(wire.length, scenario.requests, label)
 				assert.equal(await post(`${path}/model-admissions`, {}), scenario.requests, label)
-				assert.equal(await post(`${path}/workspace-count`, {}), id === "upgrade" ? limit - 1 : limit, label)
+				assert.equal(await post(`${path}/workspace-count`, {}), scenario.executions ?? (id === "upgrade" ? limit - 1 : limit), label)
 				if (scenario.exhausted === true) {
 					assert.equal(outcome.ok, false, label)
 					assert.equal(outcome.error.error_type, "tool_limit", label)
@@ -119,7 +130,11 @@ export const makeToolLimitConformance = () => {
 				if (scenario.pending === undefined) {
 					const results = outcome.tool_events.filter(({ type }) => type === "tool_result")
 					assert.equal(results.length, limit, label)
-					assert.ok(results.every(({ content }) => content.some(({ text }) => text === "Report read.")), label)
+					const blocked = id === "unattendedFirst" ? limit - 1 : 0
+					assert.equal(results.filter(({ rejected, is_error }) => is_error && rejected === "blocked").length, blocked, label)
+					assert.equal(results.filter(({ is_error, content }) =>
+						!is_error && content.some(({ text }) => text === "Report read.")
+					).length, limit - blocked, label)
 				}
 				if (id === "unattended") {
 					const { results } = modelHistory(wire[2])
@@ -128,6 +143,11 @@ export const makeToolLimitConformance = () => {
 						assert.equal(refusal?.is_error, true, label)
 						assert.match(JSON.stringify(refusal.content), /unattended|automation/iu, label)
 					}
+				}
+				if (id === "unattendedFirst") {
+					const { results } = modelHistory(wire[1])
+					assert.equal(results.length, limit, label)
+					assert.ok(results.every(({ is_error }) => is_error === true), label)
 				}
 				if (scenario.pending !== undefined) {
 					const { tool, text, answer } = scenario.pending
@@ -145,7 +165,7 @@ export const makeToolLimitConformance = () => {
 			}
 			const finished = []
 			for (const harness of durableHarnesses) {
-				for (const id of ["batch", "exact", "approval", "custom", "unattended"]) {
+				for (const id of ["batch", "exact", "approval", "custom", "unattended", "unattendedFirst"]) {
 					const journey = run(harness, id)
 					const outcome = await post(journey.path, journey.turn)
 					await verifyTerminal(journey, outcome)
