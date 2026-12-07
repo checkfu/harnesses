@@ -60,6 +60,7 @@ assert.deepEqual(
 )
 assert.deepEqual(HARNESS_IDS.filter((id) => harnessCapabilities[id].reasoningText), [
 	"pi",
+	"deepseek",
 	"opencode",
 	"codex",
 	"claude-code",
@@ -112,6 +113,7 @@ const hostWorkspacePrompt = "The host collects deliverables in /customer/exports
 const credentialPrompt = "Exercise the provider credential refusal."
 const privateProviderError = "Private provider fixture diagnostic."
 let deepSeekRequests = 0
+const deepSeekEfforts = []
 let custodiedDeepSeekRequests = 0
 const openCodeEfforts = []
 const openCodeReasoningPrompt = "Compare the two reasoning fixture choices."
@@ -154,8 +156,10 @@ const startWorker = (path = script) =>
 				const route = conformanceModelRoute(origin)
 				if (route !== undefined) return conformance[route.suite].fetch(route.harness, request)
 				if (origin === "https://provider.invalid") {
-					const body = JSON.stringify(await request.clone().json())
+					const payload = await request.clone().json()
+					const body = JSON.stringify(payload)
 					assert.ok(body.includes(hostWorkspacePrompt))
+					deepSeekEfforts.push(payload.output_config?.effort)
 					deepSeekRequests++
 					if (body.includes(credentialPrompt)) {
 						return Response.json({
@@ -166,7 +170,8 @@ const startWorker = (path = script) =>
 					if (request.headers.get("x-key-issuer") === "standalone-host") {
 						custodiedDeepSeekRequests++
 					}
-					return modelResponse(request, "Installed DeepSeek reply.")
+					return modelResponse(request, "Installed DeepSeek reply.",
+						payload.output_config?.effort === "max" ? "Read the installed DeepSeek prompt." : undefined)
 				}
 				if (origin === "https://api.anthropic.com") {
 					const payload = await request.clone().json()
@@ -525,9 +530,17 @@ try {
 		)
 		assert.equal(deepSeekRequests, requestsBeforeChange)
 	}
-	const continued = await post(worker, "/deepseek", deepSeekTurn)
+	const continued = await post(worker, "/deepseek", { ...deepSeekTurn, effort: "xhigh" })
 	assert.equal(continued.reply?.text, "Installed DeepSeek reply.", JSON.stringify(continued))
+	assert.equal(continued.reply?.thinking, "Read the installed DeepSeek prompt.")
 	assert.equal(deepSeekRequests, requestsBeforeChange + 1)
+	const defaultEffort = await post(worker, "/deepseek", {
+		...deepSeekTurn, operationId: turnOperationId(3), turn: 3,
+	})
+	assert.equal(defaultEffort.reply?.text, "Installed DeepSeek reply.")
+	assert.equal(defaultEffort.reply?.thinking, null)
+	assert.equal(deepSeekRequests, requestsBeforeChange + 2)
+	assert.deepEqual(deepSeekEfforts.slice(-2), ["max", "high"])
 	assert.deepEqual(openCodeEfforts, ["low"])
 	const openCodeTurn = {
 		operationId: turnOperationId(2),

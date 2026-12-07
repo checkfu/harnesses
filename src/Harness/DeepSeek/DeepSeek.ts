@@ -1,8 +1,10 @@
 import type { PublishedTurn } from "../../Protocol/PublishedTurn.ts"
+import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
+import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import { openDeepSeekSession } from "@checkfu/deepseek-durable-objects/engine"
-import type { DeepSeekStorage } from "@checkfu/deepseek-durable-objects/engine"
+import type { DeepSeekReasoningEffort, DeepSeekStorage } from "@checkfu/deepseek-durable-objects/engine"
 import { modelToolText } from "../HarnessTools.ts"
 import type { HarnessToolHost } from "../HarnessTools.ts"
 import {
@@ -18,6 +20,14 @@ import { modelRequestsForTurn } from "./RequestUsage.ts"
 import type { makeDeepSeekReceipts } from "./RequestUsage.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import { toolLimitFailure } from "../ToolLimit.ts"
+
+const providerEffort = {
+	low: "low",
+	medium: "high",
+	high: "high",
+	xhigh: "max",
+	max: "max",
+} as const satisfies Record<AgentEffort, DeepSeekReasoningEffort>
 
 const fetchConfiguredMessages =
 	(transport: ProviderTransport): typeof fetch =>
@@ -62,6 +72,7 @@ export const openDeepSeek = async (options: {
 	const session = await openDeepSeekSession({
 		storage: options.ctx.storage,
 		sessionId: "checkfu",
+		includeReasoning: true,
 		first,
 		...(options.publishedSeed === undefined ? {} : { publishedSeed: options.publishedSeed }),
 		...(options.startPreview === undefined ? {} : { startPreview: options.startPreview }),
@@ -92,7 +103,12 @@ export const openDeepSeek = async (options: {
 			}),
 	})
 	return {
-		submit: session.submit,
+		submit: (request, signal) => {
+			const turn = request.effort === undefined
+				? request
+				: { ...request, reasoningEffort: providerEffort[request.effort] }
+			return session.submit(turn, signal)
+		},
 		abort: session.abort,
 		alarm: async () => {},
 		settle: async (request, signal) => {
@@ -134,13 +150,13 @@ export const openDeepSeek = async (options: {
 						},
 					}
 				case "finished": {
-					const { text, startedAt, outputLimited } = result
+					const { text, startedAt, outputLimited, reasoningText } = result
 					const bounded = truncateText(text, MAX_MESSAGE_TEXT_LENGTH)
 					return {
 						ok: true,
 						reply: {
 							...(startedAt === undefined ? {} : { response_started_at: startedAt }),
-							thinking: null,
+							thinking: reasoningText === undefined ? null : truncateText(reasoningText, MAX_THINKING_TEXT_LENGTH),
 							text: bounded,
 							...(outputLimited || bounded !== text ? { truncated: true } : {}),
 							...result.usage,
