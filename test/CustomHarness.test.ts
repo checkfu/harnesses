@@ -1,4 +1,3 @@
-import { MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
 import {
 	CUSTOM_HARNESS_STREAM_TYPE,
 	CustomHarnessRequest,
@@ -553,14 +552,14 @@ it.each(["unavailable", "repeated"])(
 	},
 )
 
-it("can reply after using the full Checkfu tool call budget", async () => {
+it("can reply after 64 version 1 tool calls", async () => {
 	const { open, send, execute } = fixture()
 	send.mockImplementation(async (_url, init) => {
 		const request = decodeRequest(String(init?.body))
 		const completed = request.tool_results.length
-		if (completed === MAX_TOOL_CALLS_PER_TURN) {
+		if (completed === MAX_CUSTOM_HARNESS_TOOL_CALLS) {
 			expect(request.tool_results.map(({ id }) => id)).toEqual(
-				Array.from({ length: MAX_TOOL_CALLS_PER_TURN }, (_, index) => `write-${index + 1}`),
+				Array.from({ length: MAX_CUSTOM_HARNESS_TOOL_CALLS }, (_, index) => `write-${index + 1}`),
 			)
 			return Response.json(reply)
 		}
@@ -570,11 +569,11 @@ it("can reply after using the full Checkfu tool call budget", async () => {
 		ok: true,
 		reply: { text: reply.text },
 	})
-	expect(execute).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN)
-	expect(send).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN + 1)
+	expect(execute).toHaveBeenCalledTimes(64)
+	expect(send).toHaveBeenCalledTimes(65)
 })
 
-it("never executes more than the shared Checkfu tool call budget", async () => {
+it("never executes a 65th version 1 tool call", async () => {
 	const { open, send, execute } = fixture()
 	let index = 0
 	send.mockImplementation(async () => Response.json({ ...call, id: `write-${++index}` }))
@@ -582,9 +581,8 @@ it("never executes more than the shared Checkfu tool call budget", async () => {
 		ok: false,
 		error: { error_type: "custom_harness_tool_limit" },
 	})
-	expect(MAX_CUSTOM_HARNESS_TOOL_CALLS).toBe(MAX_TOOL_CALLS_PER_TURN)
-	expect(send).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN + 1)
-	expect(execute).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN)
+	expect(send).toHaveBeenCalledTimes(65)
+	expect(execute).toHaveBeenCalledTimes(64)
 })
 
 const holdTransport = (send: ReturnType<typeof fixture>["send"]) => {
