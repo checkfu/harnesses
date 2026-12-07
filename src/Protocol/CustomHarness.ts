@@ -1,19 +1,31 @@
 import * as Schema from "effect/Schema"
-import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
+import { HarnessImage, HarnessImages } from "./ImageInput.ts"
+import { readBoundedBody } from "./BoundedBody.ts"
+import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_RESULT_TEXT_LENGTH } from "./Limits.ts"
 import { AgentEffort } from "./ModelEffort.ts"
 
 export const CUSTOM_HARNESS_VERSION = 1
+const Identity = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
+export const CustomHarnessCapabilities = Schema.Struct({
+	versions: Schema.Array(Schema.Literals([1, 2])).check(
+		Schema.isMinLength(1),
+		Schema.isMaxLength(2),
+	),
+	image_models: Schema.optionalKey(Schema.Array(Identity).check(Schema.isMaxLength(32))),
+})
+export type CustomHarnessCapabilities = typeof CustomHarnessCapabilities.Type
 // Version 1 endpoints and hosts both use this wire limit.
 export const MAX_CUSTOM_HARNESS_TOOL_CALLS = 64
 export const MAX_CUSTOM_HARNESS_TOOL_ARGUMENT_LENGTH = 16_384
 export const MAX_CUSTOM_HARNESS_TOOL_RESULT_LENGTH = 8192
 export const MAX_CUSTOM_HARNESS_HISTORY_EXCHANGES = 16
 export const MAX_CUSTOM_HARNESS_REQUEST_BYTES = 1024 * 1024
+export const MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES = 2 * 1024 * 1024
 export const MAX_CUSTOM_HARNESS_RESPONSE_BYTES = 128 * 1024
 
-const Version = Schema.Literal(CUSTOM_HARNESS_VERSION)
+const Version1 = Schema.Literal(CUSTOM_HARNESS_VERSION)
+const Version2 = Schema.Literal(2)
 const Name = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/u))
-const Identity = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
 const Message = Schema.String.check(Schema.isMaxLength(MAX_MESSAGE_TEXT_LENGTH))
 
 const ToolArguments = Schema.JsonObject.check(
@@ -24,18 +36,25 @@ const ToolArguments = Schema.JsonObject.check(
 	),
 )
 
-export const CustomHarnessToolResult = Schema.Struct({
+const toolResultFields = {
 	id: Name,
 	name: Name,
 	arguments: ToolArguments,
+}
+export const CustomHarnessToolResult = Schema.Struct({
+	...toolResultFields,
 	text: Schema.String.check(Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_RESULT_LENGTH)),
 	is_error: Schema.Boolean,
 	truncated: Schema.optionalKey(Schema.Literal(true)),
 })
 export type CustomHarnessToolResult = typeof CustomHarnessToolResult.Type
 
-export const CustomHarnessRequest = Schema.Struct({
-	version: Version,
+const contentPart = Schema.Union([
+	Schema.Struct({ type: Schema.Literal("text"), text: Message }),
+	Schema.Struct({ type: Schema.Literal("image"), ...HarnessImage.fields }),
+])
+
+const requestFields = {
 	session_id: Identity,
 	operation_id: Identity,
 	step: Schema.Int.check(
@@ -53,47 +72,101 @@ export const CustomHarnessRequest = Schema.Struct({
 	tools: Schema.Array(
 		Schema.Struct({ name: Name, description: Schema.String, parameters: Schema.JsonObject }),
 	),
-	tool_results: Schema.Array(CustomHarnessToolResult).check(
-		Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_CALLS),
-	),
+}
+export const CustomHarnessRequest = Schema.Struct({
+	version: Version1,
+	...requestFields,
+	tool_results: Schema.Array(CustomHarnessToolResult).check(Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_CALLS)),
 })
 export type CustomHarnessRequest = typeof CustomHarnessRequest.Type
+
+export const CustomHarnessToolResultV2 = Schema.Struct({
+	...toolResultFields,
+	text: Schema.String.check(Schema.isMaxLength(MAX_TOOL_RESULT_TEXT_LENGTH)),
+	is_error: Schema.Boolean,
+	truncated: Schema.optionalKey(Schema.Literal(true)),
+	content: Schema.optionalKey(Schema.Array(contentPart)),
+})
+
+export const CustomHarnessRequestV2 = Schema.Struct({
+	version: Version2,
+	...requestFields,
+	images: Schema.optionalKey(HarnessImages),
+	tool_results: Schema.Array(CustomHarnessToolResultV2).check(Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_CALLS)),
+})
+export type CustomHarnessRequestV2 = typeof CustomHarnessRequestV2.Type
+
+const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(
+	Schema.Union([CustomHarnessRequest, CustomHarnessRequestV2]),
+), { onExcessProperty: "error" })
+
+/** Read a versioned POST after the endpoint authenticates the caller. */
+export const readCustomHarnessRequest = async (request: Request) => {
+	try {
+		const value = await readBoundedBody(request, request.signal, MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES)
+		if (value === null) return { ok: false, status: 413 } as const
+		const decoded = decodeRequest(value.text)
+		return decoded.version === 1 && value.bytes > MAX_CUSTOM_HARNESS_REQUEST_BYTES
+			? { ok: false, status: 413 } as const
+			: { ok: true, request: decoded } as const
+	} catch {
+		return { ok: false, status: 400 } as const
+	}
+}
 
 const TokenCount = Schema.optionalKey(
 	Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(100_000_000)),
 )
 
+const replyFields = {
+	type: Schema.Literal("reply"),
+	text: Message,
+	truncated: Schema.optionalKey(Schema.Literal(true)),
+	stop_reason: Schema.optionalKey(Schema.Literals(["end_turn", "refusal"])),
+	usage: Schema.optionalKey(
+		Schema.Struct({
+			input_tokens: TokenCount,
+			output_tokens: TokenCount,
+			cache_read_input_tokens: TokenCount,
+			cache_creation_input_tokens: TokenCount,
+		}),
+	),
+}
+const toolCallFields = {
+	type: Schema.Literal("tool_call"),
+	id: Name,
+	name: Name,
+	arguments: ToolArguments,
+}
+const errorType = Schema.Literal("error")
 export const CustomHarnessResponse = Schema.Union([
-	Schema.Struct({
-		version: Version,
-		type: Schema.Literal("reply"),
-		text: Message,
-		truncated: Schema.optionalKey(Schema.Literal(true)),
-		stop_reason: Schema.optionalKey(Schema.Literals(["end_turn", "refusal"])),
-		usage: Schema.optionalKey(
-			Schema.Struct({
-				input_tokens: TokenCount,
-				output_tokens: TokenCount,
-				cache_read_input_tokens: TokenCount,
-				cache_creation_input_tokens: TokenCount,
-			}),
-		),
-	}),
-	Schema.Struct({
-		version: Version,
-		type: Schema.Literal("tool_call"),
-		id: Name,
-		name: Name,
-		arguments: ToolArguments,
-	}),
-	Schema.Struct({ version: Version, type: Schema.Literal("error") }),
+	Schema.Struct({ version: Version1, ...replyFields }),
+	Schema.Struct({ version: Version1, ...toolCallFields }),
+	Schema.Struct({ version: Version1, type: errorType }),
 ])
 export type CustomHarnessResponse = typeof CustomHarnessResponse.Type
 
+export const CustomHarnessResponseV2 = Schema.Union([
+	Schema.Struct({
+		version: Version2,
+		...replyFields,
+		thinking: Schema.optionalKey(Message),
+	}),
+	Schema.Struct({ version: Version2, ...toolCallFields }),
+	Schema.Struct({ version: Version2, type: errorType }),
+])
+export type CustomHarnessResponseV2 = typeof CustomHarnessResponseV2.Type
+
 export const CUSTOM_HARNESS_STREAM_TYPE = "application/x-ndjson"
 export const CustomHarnessStreamFrame = Schema.Union([
-	Schema.Struct({ version: Version, type: Schema.Literal("text_delta"), text: Message }),
-	Schema.Struct({ version: Version, type: Schema.Literal("thinking_start") }),
+	Schema.Struct({ version: Version1, type: Schema.Literal("text_delta"), text: Message }),
+	Schema.Struct({ version: Version1, type: Schema.Literal("thinking_start") }),
 	...CustomHarnessResponse.members,
 ])
 export type CustomHarnessStreamFrame = typeof CustomHarnessStreamFrame.Type
+
+export const CustomHarnessStreamFrameV2 = Schema.Union([
+	Schema.Struct({ version: Version2, type: Schema.Literal("text_delta"), text: Message }),
+	Schema.Struct({ version: Version2, type: Schema.Literal("thinking_start") }),
+	...CustomHarnessResponseV2.members,
+])

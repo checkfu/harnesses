@@ -15,6 +15,7 @@ import type { HarnessActionAnswer, HarnessTurnOutcome, McpServerError } from "./
 import type { makeTurnPreviews } from "./TurnPreviews.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
 import type { ProjectLegacyDiscovery } from "./HarnessTools.ts"
+import { boundedToolImages, harnessToolImages, MAX_HARNESS_TOOL_IMAGE_CHARS } from "./HarnessTools.ts"
 import type { SqliteTurnFence } from "../Pi/TurnFence.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
 import { failedHarnessTurn, interruptedTurn, unavailableModelCredential } from "./HarnessTurn.ts"
@@ -34,6 +35,14 @@ const usageKey = (id: string, segment: number) => `harness-span-usage:${id}:${se
 const IMAGES_UNSUPPORTED = {
 	error_type: "image_input_unsupported",
 	message: "Choose a harness and model that support images, or send text only.",
+}
+const toolAnswerImageLimit = (answer: Extract<typeof HarnessActionAnswer.Type, { type: "result" }>) => {
+	const images = harnessToolImages(answer.images)
+	const { retained } = boundedToolImages(images, MAX_HARNESS_TOOL_IMAGE_CHARS)
+	return retained.length === images.length ? imageInputLimit({ text: answer.text, images: answer.images }) : {
+		error_type: "images_too_large",
+		message: "The images in this tool result exceed the 128 KiB tool image budget. Send fewer or smaller images.",
+	}
 }
 const zeroUsage: ModelUsage = { input_tokens: 0, output_tokens: 0 }
 type Paused = Extract<HarnessTurnOutcome, { readonly ok: "paused" }>
@@ -77,6 +86,7 @@ type TurnStorage = Pick<DurableStorage, "transactionSync"> & {
 }
 interface RuntimeControls {
 	readonly supportsImageInput: (request: AlternateTurnRequest) => boolean
+	readonly supportsToolResultImages?: (request: AlternateTurnRequest) => boolean
 	readonly checkModelCredential?: (
 		request: AlternateTurnRequest,
 		signal: AbortSignal,
@@ -206,17 +216,20 @@ export const makeAlternateTurns = (
 		id: string,
 		answer: typeof HarnessActionAnswer.Type,
 	): "delivered" | "gone" | HarnessAnswerRefused =>
-		answer.type === "result" && answer.images !== undefined && answer.images.length > 0
-			? new HarnessAnswerRefused(IMAGES_UNSUPPORTED)
-			: answerWithoutImages(id, answer)
-	const answerWithoutImages = (id: string, answer: typeof HarnessActionAnswer.Type) =>
 		storage.transactionSync(() => {
 			const call = toolUseOf(id)
 			if (call === undefined) {
 				return "gone"
 			}
-			const delivered = actions.answerCall(id, answer)
 			const operation = turnOperationId(call.turn)
+			if (answer.type === "result" && hasImages(answer.images)) {
+				const admitted = request(operation)
+				const refusal = admitted !== undefined && runtime.supportsToolResultImages?.(admitted) === true
+					? toolAnswerImageLimit(answer)
+					: IMAGES_UNSUPPORTED
+				if (refusal !== undefined) return new HarnessAnswerRefused(refusal)
+			}
+			const delivered = actions.answerCall(id, answer)
 			const pause = storedPause(operation)
 			if (
 				delivered === "delivered" &&

@@ -1,6 +1,7 @@
 import {
 	CUSTOM_HARNESS_STREAM_TYPE,
 	CustomHarnessRequest,
+	CustomHarnessRequestV2,
 	MAX_CUSTOM_HARNESS_HISTORY_EXCHANGES,
 	MAX_CUSTOM_HARNESS_REQUEST_BYTES,
 	MAX_CUSTOM_HARNESS_RESPONSE_BYTES,
@@ -13,8 +14,10 @@ import {
 	CUSTOM_HARNESS_STEP_TIMEOUT_MS,
 	openCustomHarness,
 } from "../src/Harness/CustomHarness.ts"
-import type { HarnessToolHost } from "../src/Harness/HarnessTools.ts"
+import type { HarnessToolHost, HarnessToolOutcome } from "../src/Harness/HarnessTools.ts"
 import { interruptedTurn } from "../src/Harness/HarnessTurn.ts"
+import { CustomStepV2Cursor } from "../src/Harness/SteppedHarness.ts"
+import { LEGACY_DISCLOSURE_UNAVAILABLE, savedSearchDeclaration } from "../src/Harness/LegacyConnectorDiscovery.ts"
 import type {
 	HarnessParkedCall,
 	HarnessTurnRequest,
@@ -85,7 +88,11 @@ const fixture = (history: CustomHarnessRequest["history"] = []) => {
 		result: { content: [{ type: "text", text: "Wrote report.txt." }], isError: false },
 	}))
 	const restoreWorkspace = vi.fn()
-	const open = (values = state, startPreview?: StartRuntimePreview) =>
+	const open = (
+		values = state,
+		startPreview?: StartRuntimePreview,
+		options?: Partial<Pick<Parameters<typeof openCustomHarness>[0], "endpoint" | "protocol" | "toolResultContent">>,
+	) =>
 		openCustomHarness({
 			ctx: {
 				id: { name: "sess_fixture" },
@@ -112,9 +119,190 @@ const fixture = (history: CustomHarnessRequest["history"] = []) => {
 			restoreWorkspace,
 			send,
 			...(startPreview === undefined ? {} : { startPreview }),
+			...options,
 		})
 	return { open, send, execute, tools, setAlarm, put, sync, state, restoreWorkspace }
 }
+
+const image = { media_type: "image/png", data: "iVBORw==" } as const
+const v2Request = Schema.decodeUnknownSync(Schema.fromJsonString(CustomHarnessRequestV2), {
+	onExcessProperty: "error",
+})
+const v2 = { protocol: 2 } as const
+const stepAfterRestart = { kind: "result", result: {
+	content: [
+		{ type: "text", text: "Before." },
+		{ type: "image", data: image.data, mimeType: image.media_type },
+		{ type: "text", text: "After." },
+	],
+	isError: false,
+} } satisfies HarnessToolOutcome
+
+it("pins a v2 operation across approval and restart and projects saved images once", async () => {
+	const { open, send, tools, execute, state } = fixture()
+	tools.mockResolvedValue([lookup])
+	const task = { ...input, images: [image] }
+	const signal = new AbortController().signal
+	const endpoint = "https://harness.example/step"
+	const verdict = { ...reply, version: 2, thinking: "Checked both attachments." }
+	const readImage = vi.fn(() => stepAfterRestart.result.content)
+	send
+		.mockResolvedValueOnce(Response.json({ versions: [1, 2], image_models: [input.modelId] }))
+		.mockResolvedValueOnce(Response.json({ ...lookupCall, version: 2 }))
+		.mockResolvedValueOnce(new Response(
+			`${JSON.stringify({ version: 2, type: "text_delta", text: verdict.text })}\n${JSON.stringify(verdict)}\n`,
+			{ headers: { "content-type": CUSTOM_HARNESS_STREAM_TYPE } },
+		))
+	execute.mockResolvedValueOnce({ kind: "paused", action }).mockResolvedValueOnce(stepAfterRestart)
+	const first = open(state, undefined, v2)
+	expect(await first.settle(task, signal)).toMatchObject({ ok: "paused", calls: [action] })
+	const stored = state.get(`custom-attempt:${task.operationId}`)
+	expect(stored).toMatchObject({ status: "started", v2: { status: "paused" } })
+	expect(Schema.is(CustomStepV2Cursor)(stored)).toBe(true)
+	expect(JSON.stringify(stored)).not.toContain(image.data)
+	const recovered = new Map(structuredClone([...state]))
+	const second = open(recovered, undefined, { ...v2, toolResultContent: readImage })
+	const done = await second.settle(task, signal)
+	expect(done).toMatchObject({ ok: true, reply: { text: verdict.text, thinking: verdict.thinking } })
+	expect(await open(recovered).settle(task, signal)).toEqual(done)
+	expect(send.mock.calls.map(([url, init]) => [url, init?.method, init?.redirect])).toEqual([
+		[endpoint, "GET", "manual"], [endpoint, "POST", "manual"], [endpoint, "POST", "manual"],
+	])
+	expect(new Headers(send.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer test-authorization")
+	expect(v2Request(send.mock.calls[1]?.[1]?.body)).toMatchObject({ images: [image], tool_results: [] })
+	expect(v2Request(send.mock.calls[2]?.[1]?.body)).toMatchObject({ images: [image], tool_results: [{
+		id: lookupCall.id,
+		text: "Before.\nAfter.",
+		content: [{ type: "text", text: "Before." }, { type: "image", ...image }, { type: "text", text: "After." }],
+	}] })
+	expect(readImage).toHaveBeenCalledExactlyOnceWith(task, lookupCall.id)
+})
+
+it("continues a v1 operation using its original wire version after a v2 upgrade", async () => {
+	const { open, send, tools, execute, state } = fixture()
+	tools.mockResolvedValue([lookup])
+	execute.mockResolvedValueOnce({ kind: "paused", action })
+	send.mockResolvedValueOnce(Response.json(lookupCall)).mockResolvedValueOnce(Response.json(reply))
+	const signal = new AbortController().signal
+	expect(await open().settle(input, signal)).toMatchObject({ ok: "paused" })
+	const reopened = new Map(structuredClone([...state]))
+	expect(await open(reopened, undefined, v2).settle(input, signal)).toMatchObject({ ok: true })
+	expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "POST"])
+	expect(decodeRequest(send.mock.calls[1]?.[1]?.body)).toMatchObject({ version: 1, step: 2 })
+})
+
+it("does not attach journal images to a replaced legacy discovery result", async () => {
+	const { open, send, tools, execute } = fixture()
+	const tool = savedSearchDeclaration(true)
+	const journal = vi.fn(() => stepAfterRestart.result.content)
+	tools.mockResolvedValue([tool])
+	execute.mockResolvedValueOnce(stepAfterRestart)
+	send
+		.mockResolvedValueOnce(Response.json({ versions: [2], image_models: [input.modelId] }))
+		.mockResolvedValueOnce(Response.json({ ...lookupCall, version: 2, name: tool.name }))
+		.mockResolvedValueOnce(Response.json({ ...reply, version: 2 }))
+	expect(await open(undefined, undefined, { ...v2, toolResultContent: journal })
+		.settle(input, new AbortController().signal)).toMatchObject({ ok: true })
+	const { tool_results } = v2Request(send.mock.calls[2]?.[1]?.body)
+	expect(tool_results).toMatchObject([{ is_error: true, text: LEGACY_DISCLOSURE_UNAVAILABLE }])
+	expect(tool_results[0]).not.toHaveProperty("content")
+	expect(journal).not.toHaveBeenCalled()
+})
+
+it.each([
+	["a replacement endpoint", { ...v2, endpoint: "https://other.example/step" }],
+	["a registration with v2 disabled", {}],
+] as const)("does not send a v2 continuation to %s", async (_name, registration) => {
+	const { open, send, tools, execute, state } = fixture()
+	tools.mockResolvedValue([lookup])
+	execute.mockResolvedValueOnce({ kind: "paused", action })
+	send.mockResolvedValueOnce(Response.json({ versions: [2] })).mockResolvedValueOnce(Response.json({
+		...lookupCall, version: 2,
+	}))
+	const signal = new AbortController().signal
+	expect(await open(undefined, undefined, v2).settle(input, signal)).toMatchObject({ ok: "paused" })
+	const reopened = new Map(structuredClone([...state]))
+	expect(await open(reopened, undefined, registration)
+		.settle(input, signal)).toMatchObject({ ok: false, error: { error_type: "custom_harness_unavailable" } })
+	expect(send.mock.calls.map(([url]) => url)).toEqual([
+		"https://harness.example/step", "https://harness.example/step",
+	])
+	expect(execute).toHaveBeenCalledOnce()
+})
+
+it("interrupts an unknown v2 cursor shape without dispatch", async () => {
+	const { open, send, state, execute } = fixture()
+	state.set(`custom-attempt:${input.operationId}`, {
+		status: "started",
+		v2: { status: "future-cursor", progress: {} },
+	})
+	expect(await open(undefined, undefined, v2).settle(input, new AbortController().signal))
+		.toEqual(interruptedTurn)
+	expect(send).not.toHaveBeenCalled()
+	expect(execute).not.toHaveBeenCalled()
+})
+
+it.each([301, 404, 405, 503])("requires explicit v2 advertisement after HTTP %i without falling back", async (status) => {
+	const { open, send, tools } = fixture()
+	send.mockResolvedValueOnce(new Response("not supported", { status }))
+	expect(await open(undefined, undefined, v2).settle(input, new AbortController().signal)).toMatchObject({
+		ok: false, error: { error_type: "custom_harness_protocol_unavailable" },
+	})
+	expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"])
+	expect(tools).not.toHaveBeenCalled()
+})
+
+it("rejects a user image before POST when the v2 endpoint advertises other models", async () => {
+	const { open, send, tools } = fixture()
+	send.mockResolvedValueOnce(Response.json({ versions: [2], image_models: ["different-model"] }))
+	expect(await open(undefined, undefined, v2).settle({ ...input, images: [image] }, new AbortController().signal))
+		.toMatchObject({ ok: false, error: { error_type: "custom_harness_images_unsupported" } })
+	expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"])
+	expect(tools).not.toHaveBeenCalled()
+})
+
+it("requires v2 on every response frame before publishing a preview or invoking a tool", async () => {
+	const { open, send, execute } = fixture()
+	const startPreview: StartRuntimePreview = vi.fn(() => ({
+		startedAt: 1, thinking: vi.fn(), text: vi.fn(), matches: () => true,
+	}))
+	send.mockResolvedValueOnce(Response.json({ versions: [2] })).mockResolvedValueOnce(new Response(
+		`${JSON.stringify({ version: 1, type: "text_delta", text: "Wrong protocol" })}\n${JSON.stringify({ ...call, version: 2 })}\n`,
+		{ headers: { "content-type": CUSTOM_HARNESS_STREAM_TYPE } },
+	))
+	expect(await open(undefined, startPreview, v2).settle(input, new AbortController().signal)).toMatchObject({
+		ok: false, error: { error_type: "custom_harness_response_invalid" },
+	})
+	expect(vi.mocked(startPreview).mock.results[0]?.value?.text).not.toHaveBeenCalled()
+	expect(execute).not.toHaveBeenCalled()
+})
+
+it("never sends a v2 step again after losing a POST", async () => {
+	const { open, send, state, execute } = fixture()
+	const posted = Promise.withResolvers<void>()
+	const response = Promise.withResolvers<Response>()
+	const cancel = new AbortController()
+	send.mockResolvedValueOnce(Response.json({ versions: [2] })).mockImplementationOnce(async () => {
+		posted.resolve()
+		return response.promise
+	})
+	const original = open(undefined, undefined, v2).settle(input, cancel.signal)
+	await posted.promise
+	try {
+		const reopened = new Map(structuredClone([...state]))
+		const written = reopened.get(`custom-attempt:${input.operationId}`)
+		expect(written).toMatchObject({ status: "started", v2: { status: "sending" } })
+		expect(Schema.is(CustomStepV2Cursor)(written)).toBe(true)
+		expect(await open(reopened, undefined, v2).settle(input, new AbortController().signal))
+			.toEqual(interruptedTurn)
+	} finally {
+		cancel.abort()
+		response.resolve(Response.json({ ...call, version: 2 }))
+		await original
+	}
+	expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "POST"])
+	expect(execute).not.toHaveBeenCalled()
+})
 
 it("sends combined input from more than one queued message", async () => {
 	const { open, send } = fixture()

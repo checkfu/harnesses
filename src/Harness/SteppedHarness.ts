@@ -1,16 +1,18 @@
 import { canonicalSessionOf } from "./RuntimeConversation.ts"
 import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
-import type { CustomHarnessRequest, CustomHarnessToolResult } from "../Protocol/CustomHarness.ts"
+import { CustomHarnessRequest, CustomHarnessToolResultV2 } from "../Protocol/CustomHarness.ts"
+import type { CustomHarnessToolResult } from "../Protocol/CustomHarness.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import { NativeToolCall } from "../Protocol/Native.ts"
 import * as Schema from "effect/Schema"
+import * as Struct from "effect/Struct"
 import {
 	LEGACY_DISCLOSURE_UNAVAILABLE,
 	legacyConnectorDeclarations,
 } from "./LegacyConnectorDiscovery.ts"
 import type { HarnessParkedCall, HarnessTurnOutcome, HarnessTurnRequest } from "./TurnContract.ts"
-import { HarnessSettledTurn } from "./TurnContract.ts"
+import { HarnessParkedCall as ParkedCall, HarnessSettledTurn } from "./TurnContract.ts"
 import type { WorkspaceToolResult } from "../Workspace/Tools.ts"
 import type { HarnessToolHost } from "./HarnessTools.ts"
 import { failedHarnessTurn, interruptedTurn } from "./HarnessTurn.ts"
@@ -18,6 +20,7 @@ import type { HarnessTurnDriver } from "./HarnessTurn.ts"
 import { toolError } from "./ToolActions.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
 import { toolLimitFailure } from "./ToolLimit.ts"
+import { hasImages } from "./ImageInput.ts"
 
 const RECOVERY_ALARM_DELAY_MS = 5000
 const MAX_HISTORY_BYTES = 128 * 1024
@@ -36,6 +39,12 @@ export type StepToolResult = CustomHarnessToolResult
 export type StepRequest = Omit<CustomHarnessRequest, "version">
 
 export type StepOutcome = ToolCall | HarnessTurnOutcome
+export const CustomStepProtocol = Schema.Struct({
+	version: Schema.Literal(2),
+	endpointDigest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+	images: Schema.optionalKey(Schema.Literal(true)),
+})
+export type CustomStepProtocol = typeof CustomStepProtocol.Type
 export const NativeStepReceipt = Schema.Union([NativeToolCall, HarnessSettledTurn])
 export type NativeStepReceipt = typeof NativeStepReceipt.Type
 const sameReceipt = Schema.toEquivalence(NativeStepReceipt)
@@ -48,18 +57,22 @@ type NativeStepCheckpoint = typeof NativeStepCheckpoint.Type
 interface StepTransport {
 	readonly kind: "native" | "custom"
 	readonly maximumCalls: number
-	readonly fits: (request: StepRequest) => boolean
+	readonly prepareProtocol?: (signal: AbortSignal) => Promise<CustomStepProtocol | null>
+	readonly validateProtocol?: (protocol: CustomStepProtocol) => Promise<boolean>
+	readonly fits: (request: StepRequest, protocol?: CustomStepProtocol) => boolean
 	readonly exchange: (
 		request: StepRequest,
 		turn: HarnessTurnRequest,
 		signal: AbortSignal,
 		segment: number,
 		receipt?: (outcome: NativeStepReceipt) => Promise<void>,
+		protocol?: CustomStepProtocol,
 	) => Promise<StepOutcome>
 	readonly toolResult: (
 		call: ToolCall,
 		result: WorkspaceToolResult,
 		truncated?: true,
+		protocol?: CustomStepProtocol,
 	) => StepToolResult
 }
 
@@ -70,6 +83,7 @@ type StepStorage = Pick<RawObject["storage"], "setAlarm" | "sync"> & {
 
 interface StepProgress {
 	readonly prompt: Omit<StepRequest, "step" | "tool_results">
+	readonly protocol?: CustomStepProtocol
 	readonly results: ReadonlyArray<{
 		readonly wire: StepToolResult
 		readonly taskId?: number
@@ -81,7 +95,7 @@ type Cursor =
 	| { readonly status: "ready"; readonly progress: StepProgress }
 	| { readonly status: "started" }
 	| {
-			readonly status: "sending"
+		readonly status: "sending"
 			readonly progress: StepProgress
 			readonly nativeReceipt?: NativeStepCheckpoint
 	  }
@@ -93,6 +107,29 @@ type Cursor =
 			readonly action: HarnessParkedCall
 	  }
 	| Settled
+const customV2Progress = Schema.Struct({
+	prompt: CustomHarnessRequest.mapFields(Struct.omit(["version", "step", "tool_results"])),
+	protocol: CustomStepProtocol,
+	results: Schema.Array(Schema.Struct({
+		wire: CustomHarnessToolResultV2.mapFields(Struct.omit(["content"])),
+	})),
+})
+export const CustomStepV2Cursor = Schema.Struct({
+	status: Schema.Literal("started"),
+	v2: Schema.Union([
+		Schema.Struct({ status: Schema.Literal("ready"), progress: customV2Progress }),
+		Schema.Struct({ status: Schema.Literal("sending"), progress: customV2Progress }),
+		Schema.Struct({ status: Schema.Literal("tool"), progress: customV2Progress, call: NativeToolCall }),
+		Schema.Struct({
+			status: Schema.Literal("paused"),
+			progress: customV2Progress,
+			call: NativeToolCall,
+			action: ParkedCall,
+		}),
+	]),
+})
+type StoredCursor = Cursor | typeof CustomStepV2Cursor.Type
+const isCustomStepV2Cursor = Schema.is(CustomStepV2Cursor)
 
 export interface SteppedHarnessContext {
 	readonly ctx: {
@@ -134,6 +171,14 @@ const boundedHistory = (history: StepRequest["history"]): StepRequest["history"]
 
 const attemptKey = (operationId: string) => `custom-attempt:${operationId}`
 
+export const readCustomStepProtocol = (
+	kv: Pick<StepStorage["kv"], "get">,
+	operationId: string,
+): CustomStepProtocol | undefined => {
+	const saved = kv.get(attemptKey(operationId))
+	return isCustomStepV2Cursor(saved) ? saved.v2.progress.protocol : undefined
+}
+
 export const openSteppedHarness = (
 	options: SteppedHarnessContext,
 	transport: StepTransport,
@@ -161,13 +206,13 @@ export const openSteppedHarness = (
 			}
 			const call = { type: "tool_call" as const, id: wire.id, name: wire.name, arguments: wire.arguments }
 			if (project === undefined) {
-				return transport.toolResult(call, toolError(LEGACY_DISCLOSURE_UNAVAILABLE))
+				return transport.toolResult(call, toolError(LEGACY_DISCLOSURE_UNAVAILABLE), undefined, progress.protocol)
 			}
 			const current = await project(turn, call, kind, signal)
-			if (current === undefined || (!current.isError && transport.toolResult(call, current).text === wire.text)) {
+			if (current === undefined || (!current.isError && transport.toolResult(call, current, undefined, progress.protocol).text === wire.text)) {
 				return wire
 			}
-			return transport.toolResult(call, toolError(LEGACY_DISCLOSURE_UNAVAILABLE))
+			return transport.toolResult(call, toolError(LEGACY_DISCLOSURE_UNAVAILABLE), undefined, progress.protocol)
 		}))
 		return { ...step, tool_results }
 	}
@@ -177,9 +222,13 @@ export const openSteppedHarness = (
 		settle: async (request, signal, segment = 1) => {
 			const key = attemptKey(request.operationId)
 			const toolLimitReached = () => options.toolLimitReached?.(request.operationId) === true
-			const read = () => storage.kv.get<Cursor>(key)
+			const read = () => storage.kv.get<StoredCursor>(key)
 			const write = <State extends Cursor>(state: State) => {
-				storage.kv.put(key, state)
+				// Legacy hosts already interrupt "started" cursors without redispatching.
+				const stored = "progress" in state && state.progress.protocol !== undefined
+					? { status: "started" as const, v2: state }
+					: state
+				storage.kv.put(key, stored)
 				return state
 			}
 			const finish = (outcome: HarnessTurnOutcome): HarnessTurnOutcome => {
@@ -197,7 +246,7 @@ export const openSteppedHarness = (
 			const ready = (progress: StepProgress): Cursor => {
 				if (
 					encoder.encode(JSON.stringify(progress)).byteLength > MAX_CURSOR_BYTES ||
-					!transport.fits(requestOf(progress))
+					!transport.fits(requestOf(progress), progress.protocol)
 				) {
 					return {
 						status: "settled",
@@ -211,10 +260,19 @@ export const openSteppedHarness = (
 				}
 				return write({ status: "ready", progress })
 			}
-			let cursor: Cursor | undefined = read()
+			const saved = read()
+			let cursor: Cursor | undefined = saved?.status === "started" && isCustomStepV2Cursor(saved) ? saved.v2 : saved
 			try {
 				assertActive()
 				if (toolLimitReached()) return finish(toolLimitFailure())
+				const savedProtocol = cursor !== undefined && "progress" in cursor ? cursor.progress.protocol : undefined
+				if (savedProtocol !== undefined) {
+					const valid = await transport.validateProtocol?.(savedProtocol)
+					assertActive()
+					if (valid !== true) {
+						return finish(error("unavailable", "The custom harness endpoint changed during this turn."))
+					}
+				}
 				// Older custom cursors stored workspace results before the shared journal existed.
 				if (cursor !== undefined && "progress" in cursor) {
 					for (const { wire, taskId } of cursor.progress.results) {
@@ -232,6 +290,15 @@ export const openSteppedHarness = (
 				if (cursor === undefined) {
 					await alarm()
 					assertActive()
+					const protocol = transport.prepareProtocol === undefined
+						? undefined : await transport.prepareProtocol(signal)
+					assertActive()
+					if (protocol === null) {
+						return finish(error("protocol_unavailable", "The custom harness did not advertise protocol version 2."))
+					}
+					if (protocol !== undefined && protocol.images !== true && hasImages(request.images)) {
+						return finish(error("images_unsupported", "The custom harness did not advertise image support for this model."))
+					}
 					const declarations = await tools.list(request, signal)
 					assertActive()
 					cursor = ready({
@@ -253,6 +320,7 @@ export const openSteppedHarness = (
 							})),
 						},
 						results: [],
+						...(protocol === undefined ? {} : { protocol }),
 					})
 				}
 				for (;;) {
@@ -294,7 +362,7 @@ export const openSteppedHarness = (
 									}
 									await storage.sync()
 								}
-								response = await transport.exchange(step, request, signal, segment, record)
+								response = await transport.exchange(step, request, signal, segment, record, progress.protocol)
 							}
 							assertActive()
 							if ("ok" in response) {
@@ -361,7 +429,7 @@ export const openSteppedHarness = (
 								...progress,
 								results: [
 									...progress.results,
-									{ wire: transport.toolResult(call, resolution.result, resolution.truncated) },
+									{ wire: transport.toolResult(call, resolution.result, resolution.truncated, progress.protocol) },
 								],
 							})
 							break
