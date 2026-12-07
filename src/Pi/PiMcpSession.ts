@@ -26,13 +26,22 @@ import type { ConnectorDiscovery } from "../Harness/ConnectorCall.ts"
 import {
 	MAX_TOOL_LIST_BYTES,
 	cacheableTools,
+	legacyMcpDescription,
 	mcpExtension,
 	mcpRegistry,
 	mcpToolDeclaration,
 	withinCatalog,
 } from "./PiMcp.ts"
-import type { McpDispatch, McpRegistry, McpResultWorkspace, McpServerEntry } from "./PiMcp.ts"
+import type {
+	McpDispatch,
+	McpRegistered,
+	McpRegistry,
+	McpResultWorkspace,
+	McpServerEntry,
+} from "./PiMcp.ts"
+import { mcpPermission } from "./PiActions.ts"
 import type { McpCaller, McpPeer } from "./PiMcpCaller.ts"
+import { schemaFault } from "./PiSchemaFault.ts"
 import {
 	MAX_MCP_RESPONSE_BYTES,
 	MCP_CALL_TIMEOUT_MS,
@@ -63,8 +72,14 @@ import { truncateText } from "../Protocol/TextBounds.ts"
 const MCP_DISCOVERY_RETRY_MS = 300_000
 const MCP_SLOW_FAILURE_MS = 5000
 
-const Brought = Schema.Struct({ turn: Schema.Finite, admittedAt: Schema.Finite, ...McpTurn.fields })
-const broughtJson = Schema.fromJsonString(Brought)
+export const McpTurnAdmission = Schema.Struct({
+	turn: Schema.Finite,
+	admittedAt: Schema.Finite,
+	...McpTurn.fields,
+	// Old turns did not write a format and can still refer to mcp__describe_tool.
+	toolDiscovery: Schema.optionalKey(Schema.Literal(2)),
+})
+const broughtJson = Schema.fromJsonString(McpTurnAdmission)
 const encodeBrought = Schema.encodeSync(broughtJson)
 const decodeBrought = Schema.decodeOption(broughtJson)
 const catalogKey = (server: string) => `mcp-catalog:${server}`
@@ -357,7 +372,7 @@ export const makeSessionMcp = (options: {
 		}
 	>()
 
-	const brought = (): typeof Brought.Type | undefined =>
+	const brought = (): typeof McpTurnAdmission.Type | undefined =>
 		Option.getOrUndefined(Option.flatMap(Option.fromNullishOr(kv.get(MCP_TURN_KEY)), decodeBrought))
 	const current = (): McpTurn => brought() ?? { servers: [], networking: null }
 
@@ -546,7 +561,7 @@ export const makeSessionMcp = (options: {
 
 	const listOnce = async (
 		binding: McpServerBinding,
-		turn: typeof Brought.Type,
+		turn: typeof McpTurnAdmission.Type,
 		admission: string,
 		signal?: AbortSignal,
 	): Promise<void> => {
@@ -584,7 +599,7 @@ export const makeSessionMcp = (options: {
 		}
 	}
 
-	const needsListing = (binding: McpServerBinding, turn: typeof Brought.Type): boolean => {
+	const needsListing = (binding: McpServerBinding, turn: typeof McpTurnAdmission.Type): boolean => {
 		if (apiOf(binding) !== undefined && binding.credential_id === null) {
 			return false
 		}
@@ -767,6 +782,44 @@ export const makeSessionMcp = (options: {
 				)
 	}
 
+	const describeLegacyTool = async (
+		turn: number,
+		name: string,
+		{ binding, tool, authorization }: McpRegistered,
+		signal: AbortSignal | undefined,
+	): Promise<Schema.JsonObject | undefined> => {
+		const admitted = () => {
+			const admission = brought()
+			return admission?.turn === turn &&
+				admission.toolDiscovery === undefined &&
+				refusal(binding, turn, signal) === undefined &&
+				mcpPermission(options.agentTools(), binding.name, tool) !== null
+		}
+		if (!admitted() || schemaFault(tool.inputSchema) !== null) {
+			return undefined
+		}
+		const { vault_id, credential_id } = binding
+		if (credential_id !== null) {
+			const authorize = options.vaults.authorization
+			if (vault_id === null || authorize === undefined || authorization == null) {
+				return undefined
+			}
+			const generation = await withMcpDeadline(
+				(deadline) => authorize(vault_id, credential_id, deadline),
+				signal,
+			)
+			if (generation !== authorization.generation || !admitted()) {
+				return undefined
+			}
+		}
+		return {
+			name,
+			input_schema: tool.inputSchema,
+			...(tool.outputSchema !== undefined && schemaFault(tool.outputSchema) === null
+				? { output_schema: tool.outputSchema }
+				: {}),
+		}
+	}
 	const refresh = () => {
 		const catalog = discoverCatalog()
 		registry = catalog.registry
@@ -821,7 +874,7 @@ export const makeSessionMcp = (options: {
 		mcpErrors: turnErrors,
 		extensions: (workspace?: McpResultWorkspace): ReadonlyArray<Extension> => {
 			const { discovered, scriptSources } = refresh()
-			return discovered.map(({ binding, tools, kind }) =>
+			const extensions = discovered.map(({ binding, tools, kind }) =>
 				mcpExtension(
 					binding,
 					tools,
@@ -832,6 +885,16 @@ export const makeSessionMcp = (options: {
 					scriptSources.has(binding.name),
 				),
 			)
+			const admission = brought()
+			if (admission?.turn === options.admittedTurn() && admission.toolDiscovery === undefined) {
+				const legacy = legacyMcpDescription(registry.byName, (name, tool, signal) =>
+					describeLegacyTool(admission.turn, name, tool, signal),
+				)
+				if (legacy !== undefined) {
+					extensions.push(legacy)
+				}
+			}
+			return extensions
 		},
 		toolOf: (name: string) => registry.toolOf(name),
 		publish: (turn: number, mcp: McpTurn): boolean => {
@@ -840,7 +903,13 @@ export const makeSessionMcp = (options: {
 				return false
 			}
 			const admittedAt = kept?.turn === turn ? kept.admittedAt : now()
-			const text = encodeBrought({ turn, admittedAt, ...mcp })
+			const toolDiscovery = kept?.turn === turn ? kept.toolDiscovery : 2
+			const text = encodeBrought({
+				...mcp,
+				turn,
+				admittedAt,
+				...(toolDiscovery === undefined ? {} : { toolDiscovery }),
+			})
 			if (kv.get(MCP_TURN_KEY) !== text) {
 				kv.put(MCP_TURN_KEY, text)
 			}

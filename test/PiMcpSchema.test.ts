@@ -4,9 +4,11 @@ import { describe, expect, it } from "@effect/vitest"
 import * as Schema from "effect/Schema"
 import { ApiAnswer, openApiAnswerOf } from "../src/Host/OpenApi.ts"
 import { outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
+import { loadToolSurface } from "../src/Pi/Codemode.ts"
 import { mcpExtension, mcpRegistry, withinCatalog } from "../src/Pi/PiMcp.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
+import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
 
 const binding = {
 	name: "docs",
@@ -39,6 +41,96 @@ const offered = (
 	}
 	return { tool, sent }
 }
+
+it("keeps exact schema lookup for an admitted large catalog from before the discovery upgrade", async () => {
+	const credentialed = { ...binding, credential_id: "credential", vault_id: "vault" }
+	const admittedMcp = { servers: [credentialed], networking: null }
+	const oldAdmission = { turn: 1, admittedAt: 20, ...admittedMcp }
+	const inputSchema = {
+		type: "object",
+		properties: { ticket: { const: "ticket-42" } },
+		required: ["ticket"],
+	}
+	const outputSchema = { type: "object", properties: { status: { type: "string" } } }
+	const tools = [
+		{ name: "write", description: "Write the ticket.", inputSchema, outputSchema },
+		...Array.from({ length: 5 }, (_, index) => ({
+			name: `entry${index}`,
+			description: "Catalog entry. ".repeat(500),
+			inputSchema: { type: "object" },
+		})),
+	]
+	const kv = new Map([
+		["mcp-turn", JSON.stringify(oldAdmission)],
+		["mcp-catalog:docs", JSON.stringify({
+			binding: credentialed,
+			turn: 1,
+			checkedAt: 20,
+			generation: "admitted-generation",
+			catalog: { status: "listed", tools },
+		})],
+	])
+	let admittedTurn = 1
+	let generation: string | null = "admitted-generation"
+	let enabled = true
+	const session = makeSessionMcp({
+		kv: { get: (key) => kv.get(key), put: (key, value) => kv.set(key, value) },
+		admittedTurn: () => admittedTurn,
+		agentTools: () => [{
+			type: "mcp_toolset",
+			mcp_server_name: "docs",
+			configs: [{ name: "write", enabled }],
+		}],
+		vaults: {
+			authorization: async (vault, credential) => {
+				expect([vault, credential]).toEqual(["vault", "credential"])
+				return generation
+			},
+			list: async () => { throw new Error("Schema lookup must use the retained catalog.") },
+			call: async () => { throw new Error("Schema lookup must not call the connector.") },
+			api: async () => { throw new Error("Schema lookup must not call the API.") },
+		},
+	})
+	const lookup = () => session.extensions().flatMap((extension) => extension.tools ?? [])
+		.find((tool) => tool.name === "mcp__describe_tool")
+	const registry = createCheckfuRegistry()
+	const toolSurface = await loadToolSurface()
+	for (const extension of toolSurface({} as never, session.extensions())) {
+		registry.install(extension)
+	}
+	const installedNames = registry.snapshot().tools().map(({ tool }) => tool.name)
+	expect(installedNames).toContain("tool_search")
+	const describe = registry.snapshot().tools().find(({ tool }) => tool.name === "mcp__describe_tool")?.tool
+	expect(describe?.callers).toEqual(["model"])
+	const name = "mcp__docs__write"
+	const api = { agent: async () => ({ deferred: [{ name }] }) }
+	const run = (requested = name) =>
+		describe!.execute({ name: requested }, api as never, {} as never)
+	expect(await run()).toEqual({
+		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
+		details: { loaded: [name] },
+		control: { addTools: [name] },
+	})
+	expect(await run("mcp__other__write")).toMatchObject({ isError: true })
+	generation = "replacement-generation"
+	expect(await run()).toMatchObject({ isError: true })
+	generation = null
+	expect(await run()).toMatchObject({ isError: true })
+	generation = "admitted-generation"
+	enabled = false
+	expect(await run()).toMatchObject({ isError: true })
+	enabled = true
+	expect(session.publish(1, admittedMcp)).toBe(true)
+	expect(JSON.parse(kv.get("mcp-turn")!)).toEqual(oldAdmission)
+	expect(lookup()).toBeDefined()
+
+	admittedTurn = 2
+	expect(await run()).toMatchObject({ isError: true })
+	expect(lookup()).toBeUndefined()
+	expect(session.publish(2, admittedMcp)).toBe(true)
+	expect(JSON.parse(kv.get("mcp-turn")!)).toMatchObject({ turn: 2, toolDiscovery: 2 })
+	expect(lookup()).toBeUndefined()
+})
 
 it("keeps later catalogs available for model lookup when scripts reach their catalog budget", async () => {
 	const tools = Array.from({ length: 28 }, (_, i) => ({

@@ -47,6 +47,7 @@ import {
 } from "./PiDurableEngine.ts"
 import type { PiDurableBackend } from "./PiDurableEngine.ts"
 import { previewModelRequests } from "./PiEventPreviews.ts"
+import { LEGACY_MCP_DESCRIPTION_EXTENSION } from "./PiMcp.ts"
 import type { McpResultWorkspace } from "./PiMcp.ts"
 import { recordModelRequests } from "./PiModelUsage.ts"
 import { createCheckfuRegistry } from "./PiRefusals.ts"
@@ -399,11 +400,18 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			async (turn, operationId) => {
 				const entered = await workspace.enter(turn)
 				if (entered) {
+					const previous = currentOperationId()
 					rawCtx.storage.kv.put<PiAdmittedExecution>(ADMITTED_EXECUTION, {
 						turn,
 						operationId,
 						segment: 1,
 					})
+					if (previous !== operationId) {
+						const legacy = registry.snapshot().extension(LEGACY_MCP_DESCRIPTION_EXTENSION)
+						if (legacy !== undefined) {
+							registry.uninstall(legacy)
+						}
+					}
 				}
 				return entered
 			},

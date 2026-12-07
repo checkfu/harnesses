@@ -12,7 +12,7 @@ import { PiAdmittedExecution } from "../Pi/Admission.ts"
 import { ActionMemo } from "../Pi/PiActions.ts"
 import { CHECKFU_PI_DOCS } from "../Pi/PiDocRegistry.ts"
 import { piDocPersistedSchema } from "../Pi/PiDocStorage.ts"
-import { McpCatalogEntry, McpTurnErrors } from "../Pi/PiMcpSession.ts"
+import { McpCatalogEntry, McpTurnAdmission, McpTurnErrors } from "../Pi/PiMcpSession.ts"
 import { TURN_CALLS_TABLE } from "../Pi/PiTurnCalls.ts"
 import { CANCELLED_OPS_TABLE } from "../Pi/TurnFence.ts"
 import { ModelUsage, PositiveInt } from "../Protocol/SessionFields.ts"
@@ -27,6 +27,7 @@ const harnessRecords = {
 	action: HarnessActionRow,
 	"mcp-catalog": McpCatalogEntry,
 	"mcp-errors": McpTurnErrors,
+	"mcp-turn": McpTurnAdmission,
 	"model-binding": ModelBinding,
 	"pi-action-memo": ActionMemo,
 	"pi-admitted-execution": PiAdmittedExecution,
