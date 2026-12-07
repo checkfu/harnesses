@@ -22,6 +22,63 @@ const model = "gpt-5.4"
 const session = "sess_00000000000000000000000000000000"
 const pricing = providerModelPrice("openai", model)
 
+it("restores failed Messages tool images to the retained and current paired results only", async () => {
+	const current = { type: "tool_result", tool_use_id: "current", content: "Tool failed." }
+	const retained = { ...current, tool_use_id: "retained" }
+	const other = { ...current, tool_use_id: "other" }
+	const messages = [
+		{ role: "user", content: [retained] },
+		{ role: "assistant", content: [{ type: "tool_use", id: "retained", name: tool, input: {} }] },
+		{ role: "user", content: [current, retained] },
+		{ role: "assistant", content: [{ type: "tool_use", id: "current", name: tool, input: {} }] },
+		{ role: "user", content: [other, retained, current] },
+	]
+	const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }))
+	const image = { type: "image", mimeType: "image/png", data: "iVBORw==" } as const
+	const caption = { type: "text", text: "Tool failed." } as const
+	const relay = makeNativeModel({
+		endpoint: new URL("https://provider.test/v1/messages"),
+		headers: {},
+		format: "anthropic-messages",
+		model,
+		provider: "anthropic",
+		fetch: upstream,
+	}, {
+		session, turn: 1, model, pricing, history: [], names: new Set(),
+		latestToolResultId: "current",
+		toolContent: new Map([
+			["current", { content: [caption, image], isError: true }],
+			["retained", { content: [caption, image], isError: true }],
+		]),
+		active: () => true,
+		signal: AbortSignal.timeout(5_000),
+		record: { begin: async () => {}, settle: async () => {} },
+		checkpoint: async () => {},
+		observed: () => {},
+	})
+	await relay(new Request("http://engine/v1/messages", {
+		method: "POST",
+		body: JSON.stringify({ model, stream: true, max_tokens: 100, messages }),
+	}))
+	expect(upstream).toHaveBeenCalledOnce()
+	const [, init] = upstream.mock.calls[0]!
+	const forwardedImage = {
+		type: "image",
+		source: { type: "base64", media_type: image.mimeType, data: image.data },
+	}
+	const withImage = (result: typeof current) => ({
+		...result,
+		is_error: true,
+		content: [caption, forwardedImage],
+	})
+	expect(JSON.parse(String(init?.body)).messages).toEqual([
+		...messages.slice(0, 2),
+		{ role: "user", content: [current, withImage(retained)] },
+		messages[3],
+		{ role: "user", content: [other, retained, withImage(current)] },
+	])
+})
+
 it.each([
 	{
 		case: "Responses deltas",
