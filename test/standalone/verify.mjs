@@ -58,6 +58,14 @@ assert.deepEqual(
 	HARNESS_IDS.filter((id) => harnessCapabilities[id].images.mcp === "workspace-file"),
 	["deepseek", "custom"],
 )
+assert.deepEqual(HARNESS_IDS.filter((id) => harnessCapabilities[id].reasoningText), [
+	"pi",
+	"opencode",
+	"codex",
+	"claude-code",
+	"antigravity",
+	"grok-build",
+])
 assert.equal(chatGatewayEffortFormat("openrouter", "https://example.test"), "reasoning")
 assert.equal(chatGatewayEffortFormat("custom", "https://ai-gateway.vercel.sh"), "reasoning")
 assert.equal(

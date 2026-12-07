@@ -1,5 +1,7 @@
 import * as Equal from "effect/Equal"
+import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
+import { truncateText } from "../../Protocol/TextBounds.ts"
 import {
 	antigravityFunctionPrefix,
 	antigravityToolAliases,
@@ -214,6 +216,7 @@ export const makeNativeRelay = (options: {
 			let completed: RuntimeResponsePreview | undefined
 			let response: symbol | undefined
 			let ending: MeteredReplyEnding | undefined
+			let thinking: string | undefined
 			let credentialRejected = false
 			let imagesRejected = false
 			const scope: NativeModelScope = {
@@ -247,10 +250,22 @@ export const makeNativeRelay = (options: {
 					const started = Symbol()
 					response = started
 					ending = undefined
-					return (observed) => {
-						if (response === started) {
-							ending = observed
-						}
+					thinking = undefined
+					let text = ""
+					let full = false
+					return {
+						reasoning: (delta) => {
+							if (full || response !== started) return
+							const remaining = MAX_THINKING_TEXT_LENGTH - text.length
+							text += truncateText(delta, remaining)
+							full = delta.length >= remaining
+						},
+						complete: (observed) => {
+							if (response === started) {
+								ending = observed
+								thinking = observed.type === "refusal" || text === "" ? undefined : text
+							}
+						},
 					}
 				},
 				startPreview: () => {
@@ -288,6 +303,7 @@ export const makeNativeRelay = (options: {
 			return {
 				token: current.token,
 				ending: () => ending,
+				thinking: () => thinking,
 				credentialRejected: () => credentialRejected,
 				imagesRejected: () => imagesRejected,
 				previewOrigin: (text: string) =>

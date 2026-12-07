@@ -5,7 +5,7 @@ import {
 	nativeStepReceiptToken,
 } from "@checkfu/harnesses/native-protocol"
 
-export const nativeReceiptCases = ["native-receipt", "native-uncertain", "native-legacy", "native-tool"]
+export const nativeReceiptCases = ["native-receipt", "native-uncertain", "native-legacy", "native-tool", "native-tool-rollback"]
 export const nativeFixtureRequest = {
 	operationId: "turn:1",
 	turn: 1,
@@ -30,7 +30,7 @@ const frame = (/** @type {object} */ value) => `data: ${JSON.stringify(value)}\n
  */
 export function nativeReceiptFixture(ctx, mode, relay) {
 	const { storage } = ctx
-	const toolMode = mode === "native-tool"
+	const toolMode = mode === "native-tool" || mode === "native-tool-rollback"
 	/** @typedef {{ calls: number, dispatches: number, callbacks: number[] }} Fixture */
 	const fixture = () => /** @type {Fixture | undefined} */ (storage.kv.get("native-fixture")) ??
 		{ calls: 0, dispatches: 0, callbacks: [] }
@@ -43,7 +43,13 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 					? async () => {
 							const current = fixture()
 							storage.kv.put("native-fixture", { ...current, dispatches: current.dispatches + 1 })
-							const delta = toolMode ? { content: afterTool } : { refusal }
+							const delta = toolMode ? {
+								content: afterTool,
+								...(current.dispatches === 0
+									? { reasoning: "I need the report.", reasoning_content: "An alias must not be repeated." }
+									: { reasoning_content: "The approved tool returned the report." }),
+								reasoning_details: [{ type: "reasoning.encrypted", data: "Opaque payload." }],
+							} : { refusal }
 							const body =
 								frame({ choices: [{ index: 0, delta, finish_reason: null }] }) +
 								frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +

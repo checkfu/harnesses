@@ -23,6 +23,86 @@ const session = "sess_00000000000000000000000000000000"
 const pricing = providerModelPrice("openai", model)
 
 it.each([
+	{
+		case: "Responses deltas",
+		format: "openai-responses",
+		request: { input: [{ role: "user", content: "Reply." }] },
+		frames: [
+			{ type: "response.reasoning_summary_text.delta", delta: "Visible " },
+			{ type: "response.reasoning_text.delta", delta: "Private copy" },
+			{ type: "response.reasoning_summary_text.delta", delta: "summary." },
+			{ type: "response.reasoning_summary_text.done", text: "Visible summary." },
+			{ type: "response.completed", response: {
+				status: "completed",
+				usage: { input_tokens: 5, output_tokens: 3 },
+				output: [{ type: "reasoning", summary: [{ type: "summary_text", text: "Visible summary." }] }],
+			} },
+		],
+	},
+	{
+		case: "Responses terminal summary",
+		format: "openai-responses",
+		request: { input: [{ role: "user", content: "Reply." }] },
+		frames: [{ type: "response.completed", response: {
+			status: "completed",
+			usage: { input_tokens: 5, output_tokens: 3 },
+			output: [
+				{ type: "reasoning", encrypted_content: "Opaque block", summary: [
+					{ type: "summary_text", text: "Visible " },
+					{ type: "summary_text", text: "summary." },
+				] },
+			],
+		} }],
+	},
+	{
+		case: "Messages thinking",
+		format: "anthropic-messages",
+		request: { messages: [{ role: "user", content: "Reply." }], max_tokens: 100 },
+		frames: [
+			{ type: "message_start", message: { content: [], usage: { input_tokens: 5 } } },
+			{ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "Visible " } },
+			{ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "summary." } },
+			{ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "Opaque signature" } },
+			{ type: "content_block_stop", index: 0 },
+			{ type: "content_block_start", index: 1, content_block: { type: "redacted_thinking", data: "Opaque block" } },
+			{ type: "content_block_stop", index: 1 },
+			{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
+			{ type: "message_stop" },
+		],
+	},
+] as const)("observes only visible reasoning without modifying the stream ($case)", async ({ format, request, frames }) => {
+	const stream = frames.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")
+	const reasoning = vi.fn()
+	const complete = vi.fn()
+	const settle = vi.fn(async () => {})
+	const relay = makeNativeModel({
+		endpoint: new URL("https://provider.test"),
+		headers: {},
+		format,
+		model,
+		provider: "fixture",
+		fetch: async () => new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+	}, {
+		session, turn: 1, model, pricing, history: [], names: new Set(),
+		active: () => true,
+		signal: AbortSignal.timeout(5_000),
+		record: { begin: async () => {}, settle },
+		checkpoint: async () => {},
+		observed: () => {},
+		startResponse: () => ({ reasoning, complete }),
+	})
+	const response = await relay(new Request("http://engine/model", {
+		method: "POST",
+		body: JSON.stringify({ model, stream: true, ...request }),
+	}))
+	expect(response.status).toBe(200)
+	expect(await response.text()).toBe(stream)
+	expect(reasoning.mock.calls).toEqual([["Visible "], ["summary."]])
+	expect(complete).toHaveBeenCalledExactlyOnceWith({ type: "normal" })
+	expect(settle).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ input_tokens: 5, output_tokens: 3 }))
+})
+
+it.each([
 	["chat", { type: "image_url", image_url: { url: "data:image/png" } }],
 	["chat", { type: "image_url", image_url: { url: "data:image/png;base64," } }],
 	["openai", { type: "input_image", image_url: "data:image/png;base64,iVBORw==\n" }],

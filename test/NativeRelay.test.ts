@@ -9,6 +9,7 @@ import {
 } from "../src/Protocol/Native.ts"
 import type { NativeStepRequest } from "../src/Protocol/Native.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
+import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import * as Schema from "effect/Schema"
 import { assert, expect, it, vi } from "vitest"
 import { DatabaseSync } from "node:sqlite"
@@ -105,7 +106,12 @@ it.each([
 		})
 		const text = "The reply is complete."
 		const trailingText = " Still writing."
-		const first = frame({ choices: [{ index: 0, delta: { content: text }, finish_reason: null }] })
+		const boundedThinking = "a".repeat(MAX_THINKING_TEXT_LENGTH - 1)
+		const first = frame({ choices: [{
+			index: 0,
+			delta: { content: text, reasoning: boundedThinking + "👋one", reasoning_content: "Duplicate." },
+			finish_reason: null,
+		}] })
 		const choice =
 			ending === "tool call" ? "tool_calls" : ending === "refusal" ? "content_filter" : "stop"
 		const terminal = frame({ choices: [{ index: 0, delta: {}, finish_reason: choice }] })
@@ -209,6 +215,7 @@ it.each([
 			expect(lease.previewOrigin(matchingText)).toBe(
 				ending === "marker" || ending === "terminal EOF" ? startedAt : undefined,
 			)
+			expect(lease.thinking()).toBe(ending === "marker" || ending === "terminal EOF" ? boundedThinking : undefined)
 			if (ending === "refusal") {
 				expect(lease.ending()).toEqual({
 					type: "refusal",

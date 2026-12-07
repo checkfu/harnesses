@@ -4,7 +4,8 @@ import { nativeFixtureRequest, nativeReceiptCases } from "./native-step-receipt.
 export async function verifyNativeStepReceipts({ dispatch, send, restart }) {
 	for (const mode of nativeReceiptCases) {
 		const path = "/" + mode
-		const toolMode = mode === "native-tool"
+		const rollback = mode === "native-tool-rollback"
+		const toolMode = mode === "native-tool" || rollback
 		if (mode === "native-legacy") await restart("previous")
 		const request = toolMode ? {
 			...nativeFixtureRequest,
@@ -39,11 +40,13 @@ export async function verifyNativeStepReceipts({ dispatch, send, restart }) {
 			assert.equal(await send(path + "/workspace-count", {}), 0)
 			const resume = { operationId: request.operationId, segment: 2 }
 			await send(path + "/pause", { ...resume, segment: 1, pause: call.tool_use_id })
+			if (rollback) await restart("previous")
 			const answer = { type: "confirmation", allow: true, deny_message: "" }
 			assert.equal(await send(path + "/answer", { id: call.tool_use_id, answer }), "delivered")
 			const finished = await send(path + "/recover", resume)
 			assert.equal(finished.ok, true, JSON.stringify(finished))
 			assert.equal(finished.reply.text, "The report was read once.")
+			assert.equal(finished.reply.thinking, rollback ? null : "I need the report.\n\nThe approved tool returned the report.")
 			assert.equal(finished.reply.input_tokens, 19)
 			assert.equal(finished.reply.output_tokens, 7)
 			await restart()

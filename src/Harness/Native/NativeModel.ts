@@ -46,7 +46,10 @@ export interface NativeModelScope {
 	readonly checkpoint: (receipt: SettleUsageInput) => Promise<void>
 	readonly observed: (usage: Pick<SettleUsageInput, "input_tokens" | "output_tokens">) => void
 	readonly rejectedCredential?: () => void
-	readonly startResponse?: () => (ending: MeteredReplyEnding) => void
+	readonly startResponse?: () => {
+		readonly reasoning: (text: string) => void
+		readonly complete: (ending: MeteredReplyEnding) => void
+	}
 	readonly startPreview?: () =>
 		| (RuntimeResponsePreview & { readonly complete: () => void })
 		| undefined
@@ -215,6 +218,20 @@ const validateOutput = (event: Schema.JsonObject, names: ReadonlySet<string>) =>
 				: !["text", "thinking", "redacted_thinking"].some((kind) => kind === block["type"]))
 		) {
 			throw new Error("Claude provider returned a block outside the admitted tool catalog.")
+		}
+	}
+}
+
+const completedReasoningSummary = (event: Schema.JsonObject, observe: (text: string) => void) => {
+	const completion = event["response"]
+	const output = isObject(completion) ? completion["output"] : undefined
+	if (!isJsonArray(output)) return
+	for (const item of output) {
+		if (!isObject(item) || item["type"] !== "reasoning" || !isJsonArray(item["summary"])) continue
+		for (const part of item["summary"]) {
+			if (isObject(part) && part["type"] === "summary_text" && typeof part["text"] === "string") {
+				observe(part["text"])
+			}
 		}
 	}
 }
@@ -538,9 +555,10 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 					redirect: "manual",
 				}),
 			stream: (upstream, settle) => {
-				const finishResponse = scope.startResponse?.()
+				const response = scope.startResponse?.()
 				const active = () => !signal.aborted && scope.active()
 				const previews = observePreview(scope, active)
+				let sawSummaryDelta = false
 				return meteredModelStream(
 					upstream,
 					dialect,
@@ -551,9 +569,28 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 						event: (event) => {
 							validateOutput(event, scope.names)
 							previews?.event(event)
+							if (response === undefined) return
+							const delta = event["delta"]
+							if (dialect === "openai") {
+								if (event["type"] === "response.reasoning_summary_text.delta" && typeof delta === "string") {
+									sawSummaryDelta ||= delta !== ""
+									if (delta !== "") response.reasoning(delta)
+								} else if (!sawSummaryDelta && event["type"] === "response.completed") {
+									completedReasoningSummary(event, response.reasoning)
+								}
+							} else if (event["type"] === "content_block_delta" && isObject(delta) &&
+								delta["type"] === "thinking_delta" && typeof delta["thinking"] === "string") {
+								response.reasoning(delta["thinking"])
+							} else if (event["type"] === "content_block_start") {
+								const block = event["content_block"]
+								if (isObject(block) && block["type"] === "thinking" &&
+									typeof block["thinking"] === "string" && block["thinking"] !== "") {
+									response.reasoning(block["thinking"])
+								}
+							}
 						},
 						complete: (ending) => {
-							finishResponse?.(ending)
+							response?.complete(ending)
 							if (ending.type !== "refusal") {
 								previews?.complete()
 							}
