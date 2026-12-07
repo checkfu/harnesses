@@ -66,7 +66,7 @@ export interface AlternateSessionOptions {
 	readonly modelCredentials?: ProviderCredentials
 	readonly codeModeLoader?: () => WorkspaceRuntimeLoader
 	readonly deepSeek?: HarnessProviderEndpoint
-	/** A Cloudflare Images binding for inline DeepSeek user images. */
+	/** A Cloudflare Images binding for inline DeepSeek input and tool images. */
 	readonly deepSeekImages?: {
 		readonly binding: DeepSeekImagesBinding
 		readonly maxInputImages?: number
@@ -100,20 +100,25 @@ export const makeAlternateSession = (
 		const isExternalCustomV2 = (request: HarnessTurnRequest) =>
 			request.harness === "custom" && custom?.protocol === 2 &&
 			!request.modelId.startsWith(CUSTOM_MANAGED_MODEL_PREFIX)
-		const supportsToolResultImages = (request: HarnessTurnRequest) => {
-			if (!isExternalCustomV2(request) || customDigest === undefined) return false
-			const protocol = readCustomStepProtocol(storage.kv, request.operationId)
-			return protocol?.endpointDigest === customDigest && protocol.images === true
-		}
 		const hasVisionModel = ({ provider, modelId }: HarnessTurnRequest) =>
 			models.getModel(provider, modelId)?.input.includes("image") === true
 		const deepSeekImages = (request: HarnessTurnRequest) =>
 			(request.provider === "deepseek" ? deepSeekDirectAcceptsImages(request.modelId) : hasVisionModel(request))
 				? options.deepSeekImages
 				: undefined
+		const maxDeepSeekImages = options.deepSeekImages?.maxInputImages ?? 8
+		const toolResultImageSupport = (request: HarnessTurnRequest) => {
+			if (request.harness === "deepseek") {
+				return deepSeekImages(request) === undefined ? undefined : { maxImages: maxDeepSeekImages }
+			}
+			if (!isExternalCustomV2(request) || customDigest === undefined) return undefined
+			const protocol = readCustomStepProtocol(storage.kv, request.operationId)
+			return protocol?.endpointDigest === customDigest && protocol.images === true ? {} : undefined
+		}
 		const hasInlineToolImages = (request: HarnessTurnRequest) =>
-			supportsToolResultImages(request) || (isAgentHarness(request.harness) &&
+			toolResultImageSupport(request) !== undefined || (isAgentHarness(request.harness) &&
 			request.harness !== "pi" &&
+			request.harness !== "deepseek" &&
 			harnessCapabilities[request.harness].images.mcp === "inline-for-vision-model" &&
 			hasVisionModel(request))
 		const supportsImageInput = (request: HarnessTurnRequest) =>
@@ -299,7 +304,7 @@ export const makeAlternateSession = (
 								? {}
 								: {
 										imagesBinding: images.binding,
-										...(images.maxInputImages === undefined ? {} : { maxInputImages: images.maxInputImages }),
+										maxInputImages: maxDeepSeekImages,
 									}),
 							toolLimitReached: toolLimit.reached,
 							...managedTransport,
@@ -392,7 +397,7 @@ export const makeAlternateSession = (
 			actions,
 			{
 				supportsImageInput,
-				supportsToolResultImages,
+				toolResultImageSupport,
 				checkModelCredential: async (request, signal) => {
 					const id = request.modelCredentialId
 					const provider = harnessModelProvider(
