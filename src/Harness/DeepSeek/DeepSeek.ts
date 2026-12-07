@@ -5,7 +5,12 @@ import { openDeepSeekSession } from "@checkfu/deepseek-durable-objects/engine"
 import type { DeepSeekStorage } from "@checkfu/deepseek-durable-objects/engine"
 import { modelToolText } from "../HarnessTools.ts"
 import type { HarnessToolHost } from "../HarnessTools.ts"
-import { failedDriver, failedHarnessTurn, interruptedTurn } from "../HarnessTurn.ts"
+import {
+	failedDriver,
+	failedHarnessTurn,
+	interruptedTurn,
+	rejectedModelCredential,
+} from "../HarnessTurn.ts"
 import type { HarnessTurnDriver } from "../HarnessTurn.ts"
 import type { HarnessTurnRequest } from "../TurnContract.ts"
 import type { StartRuntimePreview } from "../TurnPreviews.ts"
@@ -108,10 +113,14 @@ export const openDeepSeek = async (options: {
 					)
 				case "interrupted":
 					return interruptedTurn
-				case "failed":
-					return options.toolLimitReached(request.operationId)
-						? toolLimitFailure(result.usage)
-						: failedHarnessTurn("deepseek_turn_failed", "DeepSeek could not complete the turn.", false, result.usage)
+				case "failed": {
+					if (options.toolLimitReached(request.operationId)) return toolLimitFailure(result.usage)
+					if (result.error.code === "AUTH") return rejectedModelCredential(result.usage)
+					const message = result.error.code === "MODEL_ERROR"
+						? "DeepSeek could not complete the turn."
+						: result.error.message
+					return failedHarnessTurn("deepseek_turn_failed", message, false, result.usage)
+				}
 				case "paused":
 					return { ok: "paused", calls: result.calls, model_usage: result.usage }
 				case "refused":

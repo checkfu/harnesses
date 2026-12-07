@@ -52,6 +52,14 @@ export const unavailableModelCredential = () =>
 		"This session’s model credential is no longer available. Choose an active model credential on the agent and start a new session.",
 	)
 
+export const rejectedModelCredential = (usage?: ModelUsage) =>
+	failedHarnessTurn(
+		"model_credential_rejected",
+		"The model provider rejected the credential. Choose an active credential on the Agent and start a new Session, or update the deployment’s provider key.",
+		false,
+		usage,
+	)
+
 export const nativeOperationId = (operationId: string): string => operationId.replace(":", "-")
 
 export const failedDriver = (type: string, message: string): HarnessTurnDriver => ({
