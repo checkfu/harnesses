@@ -447,6 +447,9 @@ export class Session extends DurableObject {
 	async fetch(request) {
 		const session = await this.#session
 		const pathname = new URL(request.url).pathname
+		if (manualImageRecovery.has(pathname.split("/")[1] ?? "")) {
+			this.ctx.storage.kv.put("fixture-manual-image-recovery", true)
+		}
 		if (pathname.endsWith("/workspace-count")) {
 			return Response.json(this.ctx.storage.kv.get("workspace-count") ?? 0)
 		}
@@ -505,9 +508,17 @@ export class Session extends DurableObject {
 	 * @param {AlarmInvocationInfo} [info]
 	 */
 	async alarm(info) {
+		// These cases explicitly resume after restarting with different code or
+		// bindings. Keep the normal alarm out of that window.
+		if (this.ctx.storage.kv.get("fixture-manual-image-recovery") === true) return
 		await Effect.runPromise((await this.#session).alarm(info))
 	}
 }
+
+const manualImageRecovery = new Set([
+	"deepseek-vision-large-tool-output",
+	"deepseek-vision-tool-binding-loss",
+])
 
 const durableHarnesses = new Set([
 	...nativeReceiptCases,
