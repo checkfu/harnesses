@@ -111,13 +111,13 @@
 	"devDependencies": {
 		"@alchemy.run/cloudflare": "2.0.0-beta.87",
 		"@cloudflare/workers-types": "5.20261118.1",
-		"@effect/platform-node": "4.2.0",
-		"@effect/sql-d1": "4.2.0",
+		"@effect/platform-node": "4.2.1",
+		"@effect/sql-d1": "4.2.1",
 		"@effect/tsgo": "0.73.2",
-		"@effect/vitest": "4.2.0",
+		"@effect/vitest": "4.2.1",
 		"@types/node": "26.6.6",
 		"alchemy": "2.0.0-beta.87",
-		"effect": "4.2.0",
+		"effect": "4.2.1",
 		"fast-check": "4.9.0",
 		"rolldown": "1.2.16",
 		"typescript": "7.0.2",
@@ -184,7 +184,7 @@
 		"registry": "https://registry.npmjs.org/"
 	},
 	"overrides": {
-		"effect": "4.2.0",
+		"effect": "4.2.1",
 		"@opencode/util": {
 			"glob": "14.0.6",
 			"minimatch": "11.0.9"
