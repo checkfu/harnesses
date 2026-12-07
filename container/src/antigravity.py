@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import signal
 import sys
@@ -30,7 +31,14 @@ async def run(request):
         ],
     )
     async with Agent(config) as agent:
-        response = await agent.chat(request["prompt"])
+        prompt = request["prompt"]
+        images = request.get("images", [])
+        if images:
+            prompt = [prompt, *[
+                types.Image(data=base64.b64decode(image["data"], validate=True), mime_type=image["media_type"])
+                for image in images
+            ]]
+        response = await agent.chat(prompt)
         chunks = []
         characters = 0
         async for chunk in response.chunks:

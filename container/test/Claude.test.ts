@@ -24,6 +24,14 @@ const lookups = ["42", "43", "44"].map((order) => ({
 	receipt: hostNoteResult(order),
 }))
 const reply = hostNoteReply
+const image = {
+	media_type: "image/png",
+	data: "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDMKIQlcg0gBg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAcei748l92fnvEAAAAASUVORK5CYII=",
+} as const
+const fixtureMessages = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({
+	role: Schema.String,
+	content: Schema.Array(Schema.JsonObject),
+})))
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
 
 const sendJson = (response: ServerResponse, value: unknown) => {
@@ -100,146 +108,159 @@ const streamClaude = (response: ServerResponse, next: (typeof lookups)[number] |
 	response.end()
 }
 
-await it(
-	"resumes consecutive Claude tool calls with their exact Checkfu receipts across fresh SDK processes",
-	{ timeout: 60_000 },
-	async () => {
-		const fixture = await mkdtemp(join(tmpdir(), "checkfu-claude-test-"))
-		const cwd = join(fixture, "workspace")
-		const sessionId = randomUUID()
-		const entries = new Map<string, Array<SessionStoreEntry>>()
-		const keyOf = (key: SessionKey) => JSON.stringify(key)
-		const transcript: SessionStore = {
-			append: async (key, batch) => {
-				entries.set(keyOf(key), [...(entries.get(keyOf(key)) ?? []), ...batch])
-			},
-			load: async (key) => entries.get(keyOf(key)) ?? null,
-		}
-		const decodeObject = Schema.decodeUnknownSync(Schema.JsonObject)
-		const providerRequests: Array<string> = []
-		const failures: Array<unknown> = []
-		const replayed: Array<string> = []
-		let admitted: (typeof lookups)[number] | undefined
-		const server = createServer((request, response) => {
-			void (async () => {
-				assert.equal(request.headers.authorization, `Bearer ${token}`)
-				const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname
-				if (path === "/mcp" && request.method === "GET") {
-					response.writeHead(405).end()
-					return
-				}
-				const raw = await text(request)
-				const body = decodeJson(raw)
-				if (path === "/mcp") {
-					if (body["id"] === undefined) {
-						response.writeHead(202).end()
-						return
-					}
-					if (body["method"] === "tools/call") {
-						assert.ok(admitted !== undefined, "Claude called a tool without a Checkfu result.")
-						const params = decodeObject(body["params"])
-						assert.equal(params["name"], alias)
-						assert.deepEqual(params["arguments"], admitted.arguments)
-						assert.equal(decodeObject(params["_meta"])["claudecode/toolUseId"], admitted.id)
-						replayed.push(admitted.id)
-						sendJson(response, {
-							jsonrpc: "2.0",
-							id: body["id"],
-							result: { content: [{ type: "text", text: admitted.receipt }], isError: false },
-						})
-						return
-					}
-					if (body["method"] === "server/discover") {
-						sendJson(response, {
-							jsonrpc: "2.0",
-							id: body["id"],
-							error: { code: -32_601, message: "Method not found" },
-						})
-						return
-					}
-					sendJson(response, { jsonrpc: "2.0", id: body["id"], result: mcpAnswer(body) })
-					return
-				}
-				assert.equal(path, "/v1/messages")
-				assertNoAmbientDiscovery(body)
-				assert.equal(body["model"], model)
-				assert.equal((body["output_config"] as { effort?: string } | undefined)?.effort, "low")
-				assert.ok(raw.includes(nativeTool))
-				const step = providerRequests.length
-				assert.equal(replayed.length, step)
-				for (const lookup of lookups.slice(0, step)) {
-					assert.ok(raw.includes(`"tool_use_id":"${lookup.id}"`))
-					assert.ok(raw.includes(lookup.receipt))
-				}
-				providerRequests.push(raw)
-				streamClaude(response, lookups[step])
-			})().catch((error: unknown) => {
-				failures.push(error)
-				response.writeHead(400).end()
-			})
-		})
-		server.listen(0, "127.0.0.1")
-		await once(server, "listening")
-		let restore = () => {}
-		try {
-			const address = server.address()
-			assert.ok(address !== null && typeof address !== "string")
-			const origin = `http://127.0.0.1:${address.port}`
-			const home = join(fixture, "home")
-			await plantAmbientDiscovery(home, cwd, `${origin}/unadmitted`)
-			restore = useAmbientDiscovery(home, cwd)
-			const request = {
-				cwd,
-				model,
-				effort: "low" as const,
-				instructions: "Use the admitted Checkfu receipt tool.",
-				sessionId,
-				relay: { origin, token },
-				toolAliases: new Map([[alias, "lookup_order"]]),
-				transcript,
-				signal: AbortSignal.timeout(45_000),
+for (const mode of ["text", "text and image", "image only"] as const) {
+	await it(
+		`resumes Claude tool calls with exact receipts and the original input (${mode})`,
+		{ timeout: 60_000 },
+		async () => {
+			const fixture = await mkdtemp(join(tmpdir(), "checkfu-claude-test-"))
+			const cwd = join(fixture, "workspace")
+			const sessionId = randomUUID()
+			const entries = new Map<string, Array<SessionStoreEntry>>()
+			const keyOf = (key: SessionKey) => JSON.stringify(key)
+			const transcript: SessionStore = {
+				append: async (key, batch) => {
+					entries.set(keyOf(key), [...(entries.get(keyOf(key)) ?? []), ...batch])
+				},
+				load: async (key) => entries.get(keyOf(key)) ?? null,
 			}
-			let outcome = await runClaudeStep({
-				...request,
-				resume: false,
-				input: { type: "prompt", text: "Find the receipts for orders 42, 43, and 44." },
-			})
-			assert.deepEqual(replayed, [])
-			assert.ok(entries.size > 0)
-			for (const lookup of lookups) {
-				assert.deepEqual(outcome, {
-					type: "tool_call",
-					id: lookup.id,
-					name: "lookup_order",
-					arguments: lookup.arguments,
+			const decodeObject = Schema.decodeUnknownSync(Schema.JsonObject)
+			const providerRequests: Array<string> = []
+			const failures: Array<unknown> = []
+			const replayed: Array<string> = []
+			let admitted: (typeof lookups)[number] | undefined
+			const server = createServer((request, response) => {
+				void (async () => {
+					assert.equal(request.headers.authorization, `Bearer ${token}`)
+					const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+					if (path === "/mcp" && request.method === "GET") {
+						response.writeHead(405).end()
+						return
+					}
+					const raw = await text(request)
+					const body = decodeJson(raw)
+					if (path === "/mcp") {
+						if (body["id"] === undefined) {
+							response.writeHead(202).end()
+							return
+						}
+						if (body["method"] === "tools/call") {
+							assert.ok(admitted !== undefined, "Claude called a tool without a Checkfu result.")
+							const params = decodeObject(body["params"])
+							assert.equal(params["name"], alias)
+							assert.deepEqual(params["arguments"], admitted.arguments)
+							assert.equal(decodeObject(params["_meta"])["claudecode/toolUseId"], admitted.id)
+							replayed.push(admitted.id)
+							sendJson(response, {
+								jsonrpc: "2.0",
+								id: body["id"],
+								result: { content: [{ type: "text", text: admitted.receipt }], isError: false },
+							})
+							return
+						}
+						if (body["method"] === "server/discover") {
+							sendJson(response, {
+								jsonrpc: "2.0",
+								id: body["id"],
+								error: { code: -32_601, message: "Method not found" },
+							})
+							return
+						}
+						sendJson(response, { jsonrpc: "2.0", id: body["id"], result: mcpAnswer(body) })
+						return
+					}
+					assert.equal(path, "/v1/messages")
+					assertNoAmbientDiscovery(body)
+					assert.equal(body["model"], model)
+					assert.equal((body["output_config"] as { effort?: string } | undefined)?.effort, "low")
+					assert.ok(raw.includes(nativeTool))
+					const messages = fixtureMessages(body["messages"])
+					const attachments = messages
+						.filter(({ role }) => role === "user")
+						.flatMap(({ content }) => content.filter(({ type }) => type === "image"))
+					assert.deepEqual(attachments, mode === "text" ? [] : [
+						{ type: "image", source: { type: "base64", ...image } },
+					])
+					const step = providerRequests.length
+					assert.equal(replayed.length, step)
+					for (const lookup of lookups.slice(0, step)) {
+						assert.ok(raw.includes(`"tool_use_id":"${lookup.id}"`))
+						assert.ok(raw.includes(lookup.receipt))
+					}
+					providerRequests.push(raw)
+					streamClaude(response, lookups[step])
+				})().catch((error: unknown) => {
+					failures.push(error)
+					response.writeHead(400).end()
 				})
-				admitted = lookup
-				outcome = await runClaudeStep({
+			})
+			server.listen(0, "127.0.0.1")
+			await once(server, "listening")
+			let restore = () => {}
+			try {
+				const address = server.address()
+				assert.ok(address !== null && typeof address !== "string")
+				const origin = `http://127.0.0.1:${address.port}`
+				const home = join(fixture, "home")
+				await plantAmbientDiscovery(home, cwd, `${origin}/unadmitted`)
+				restore = useAmbientDiscovery(home, cwd)
+				const request = {
+					cwd,
+					model,
+					effort: "low" as const,
+					instructions: "Use the admitted Checkfu receipt tool.",
+					sessionId,
+					relay: { origin, token },
+					toolAliases: new Map([[alias, "lookup_order"]]),
+					transcript,
+					signal: AbortSignal.timeout(45_000),
+				}
+				let outcome = await runClaudeStep({
 					...request,
-					resume: true,
-					input: { type: "tool_result", id: lookup.id, alias, arguments: lookup.arguments },
+					resume: false,
+					input: {
+						type: "prompt",
+						text: mode === "image only" ? "" : "Find the receipts for orders 42, 43, and 44.",
+						...(mode === "text" ? {} : { images: [image] }),
+					},
 				})
+				assert.deepEqual(replayed, [])
+				assert.ok(entries.size > 0)
+				for (const lookup of lookups) {
+					assert.deepEqual(outcome, {
+						type: "tool_call",
+						id: lookup.id,
+						name: "lookup_order",
+						arguments: lookup.arguments,
+					})
+					admitted = lookup
+					outcome = await runClaudeStep({
+						...request,
+						resume: true,
+						input: { type: "tool_result", id: lookup.id, alias, arguments: lookup.arguments },
+					})
+				}
+				assert.deepEqual(outcome, { type: "reply", text: reply })
+				assert.deepEqual(
+					replayed,
+					lookups.map(({ id }) => id),
+				)
+				assert.deepEqual(failures, [])
+				assert.equal(providerRequests.length, lookups.length + 1)
+			} catch (error) {
+				throw new AggregateError(
+					[error, ...failures],
+					`Claude issued ${providerRequests.length} provider requests.`,
+					{ cause: error },
+				)
+			} finally {
+				restore()
+				server.closeAllConnections()
+				await new Promise<void>((resolve) => {
+					server.close(() => resolve())
+				})
+				await rm(fixture, { recursive: true, force: true })
 			}
-			assert.deepEqual(outcome, { type: "reply", text: reply })
-			assert.deepEqual(
-				replayed,
-				lookups.map(({ id }) => id),
-			)
-			assert.deepEqual(failures, [])
-			assert.equal(providerRequests.length, lookups.length + 1)
-		} catch (error) {
-			throw new AggregateError(
-				[error, ...failures],
-				`Claude issued ${providerRequests.length} provider requests.`,
-				{ cause: error },
-			)
-		} finally {
-			restore()
-			server.closeAllConnections()
-			await new Promise<void>((resolve) => {
-				server.close(() => resolve())
-			})
-			await rm(fixture, { recursive: true, force: true })
-		}
-	},
-)
+		},
+	)
+}

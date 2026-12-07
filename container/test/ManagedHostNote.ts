@@ -2,6 +2,18 @@ import assert from "node:assert/strict"
 import * as Schema from "effect/Schema"
 import { hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
 
+export const managedVisionInput = {
+	media_type: "image/png",
+	data: "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDMKIQlcg0gBg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAcei748l92fnvEAAAAASUVORK5CYII=",
+} as const
+
+const ImagePart = Schema.Struct({
+	type: Schema.Literal("image_url"),
+	image_url: Schema.Struct({ url: Schema.String }),
+})
+const TextPart = Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })
+const contentParts = Schema.decodeUnknownSync(Schema.Array(Schema.Union([ImagePart, TextPart])))
+
 const decodeObject = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
 
 export const decodeChatRequest = Schema.decodeUnknownSync(
@@ -33,8 +45,19 @@ export const assertManagedPrompt = (
 	wrapper: "USER_REQUEST" | "user_query",
 	task: string,
 	completed: ReadonlyArray<ReturnType<typeof managedHostNote>>,
+	withImage = false,
 ) => {
-	const user = request.messages.findLast(({ role }) => role === "user")?.content
+	const content = request.messages.findLast(({ role }) => role === "user")?.content
+	const parts = Array.isArray(content) ? contentParts(content) : undefined
+	if (withImage) {
+		assert.ok(parts, "Expected the native image in the user prompt.")
+		assert.deepEqual(parts.flatMap((part) => part.type === "image_url" ? [part.image_url.url] : []), [
+			"data:image/png;base64," + managedVisionInput.data,
+		])
+	}
+	const user = parts === undefined ? content : parts.flatMap(
+		(part) => part.type === "text" ? [part.text] : [],
+	).find((text) => text.startsWith(`<${wrapper}>`))
 	const opening = `<${wrapper}>\n`
 	assert.ok(typeof user === "string" && user.startsWith(opening), "Expected the managed user prompt.")
 	const end = user.indexOf(`\n</${wrapper}>`, opening.length)

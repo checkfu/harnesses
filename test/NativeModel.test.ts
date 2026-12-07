@@ -12,6 +12,7 @@ import { setImmediate } from "node:timers/promises"
 import { expect, it, vi } from "vitest"
 import { makeNativeDispatch, makeNativeModel } from "../src/Harness/Native/NativeModel.ts"
 import { makeNativeChat } from "../src/Harness/Native/NativeChat.ts"
+import { rejectMissingNativeImages } from "../src/Harness/Native/NativeImages.ts"
 import type { NativeModelScope } from "../src/Harness/Native/NativeModel.ts"
 import { ModelSpendRefused } from "../src/Pi/ModelUsageCalls.ts"
 import { startFakeOpenAIResponsesServer } from "../src/Testing/OpenAIResponses.ts"
@@ -20,6 +21,91 @@ const tool = "cf0_lookup"
 const model = "gpt-5.4"
 const session = "sess_00000000000000000000000000000000"
 const pricing = providerModelPrice("openai", model)
+
+it.each([
+	["chat", { type: "image_url", image_url: { url: "data:image/png" } }],
+	["chat", { type: "image_url", image_url: { url: "data:image/png;base64," } }],
+	["openai", { type: "input_image", image_url: "data:image/png;base64,iVBORw==\n" }],
+	["anthropic", { type: "image", source: { type: "base64", media_type: "image/png", data: "bad=base64" } }],
+] as const)("rejects a malformed inline image in %s", (dialect, image) => {
+	const reject = vi.fn()
+	const guard = { count: 1, prompt: "", reject, rejected: () => false }
+	const rejected = rejectMissingNativeImages(
+		guard,
+		[{ role: "user", content: [image] }],
+		dialect,
+		() => true,
+		new AbortController().signal,
+	)
+	expect(rejected?.status).toBe(422)
+	expect(reject).toHaveBeenCalledOnce()
+})
+
+it.each([
+	{ format: "anthropic-messages", field: "messages", text: "text", image: {
+		type: "image", source: { type: "base64", media_type: "image/png", data: "aW1hZ2U=" },
+	} },
+	{ format: "openai-responses", field: "input", text: "input_text", image: {
+		type: "input_image", image_url: "data:image/png;base64,aW1hZ2U=",
+	} },
+] as const)("fences a $format dispatch if the runner loses its admitted image", async ({ format, field, text, image }) => {
+	const held = Promise.withResolvers<void>()
+	const started = Promise.withResolvers<void>()
+	const begin = vi.fn(async () => {
+		started.resolve()
+		await held.promise
+	})
+	const settle = vi.fn(async () => {})
+	const fetchUpstream = vi.fn(async () => new Response())
+	let rejected = false
+	const relay = makeNativeModel(
+		{ endpoint: new URL("https://provider.test"), headers: {}, format, model, provider: "fixture", fetch: fetchUpstream },
+		{
+			session,
+			turn: 1,
+			model,
+			pricing,
+			history: [],
+			names: new Set(),
+			active: () => true,
+			signal: AbortSignal.timeout(10_000),
+			record: { begin, settle },
+			checkpoint: async () => {},
+			observed: () => {},
+			inputImages: {
+				count: 1,
+				prompt: "Check the screenshot.",
+				rejected: () => rejected,
+				reject: () => { rejected = true },
+			},
+		},
+	)
+	const send = (attached: boolean) => relay(new Request("http://engine/model", {
+		method: "POST",
+		body: JSON.stringify({
+			model,
+			stream: true,
+			[field]: [{ role: "user", content: [
+				{ type: text, text: "Check the screenshot." },
+				...(attached ? [image] : []),
+			] }],
+		}),
+	}))
+	const pending = send(true)
+	await started.promise
+	try {
+		expect((await send(false)).status).toBe(422)
+	} finally {
+		held.resolve()
+	}
+	expect((await pending).status).toBe(403)
+	expect((await send(true)).status).toBe(422)
+	expect(begin).toHaveBeenCalledOnce()
+	expect(settle).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+		cost: { type: "cancelled_before_dispatch", micro_usd: 0 },
+	}))
+	expect(fetchUpstream).not.toHaveBeenCalled()
+})
 
 it("returns a terminal refusal to the native SDK when a Session cannot spend", async () => {
 	const signal = AbortSignal.timeout(5000)

@@ -5,6 +5,7 @@ import {
 	VendorHarness,
 	encodeNativeStepResult,
 	nativeToolAliases,
+	managedStepPrompt,
 } from "../src/Protocol/Native.ts"
 import type { NativeStepRequest } from "../src/Protocol/Native.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
@@ -291,6 +292,105 @@ it.each(["codex", "claude-code", "antigravity", "grok-build"] as const)(
 		expect(await driver().settle(first, signal)).toEqual(outcome)
 		expect(send).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN + 1)
 		expect(execute).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN)
+	},
+)
+
+it.each(VendorHarness.literals.flatMap((harness) =>
+	(["missing", "remote", "misplaced"] as const).map((invalid) => ({ harness, invalid })),
+))(
+	"refuses $invalid images on $harness before dispatch and retains the refusal",
+	async ({ harness, invalid }) => {
+		const session = "sess_00000000000000000000000000000000"
+		const image = { media_type: "image/png", data: "aW1hZ2U=" } as const
+		const first = {
+			harness,
+			operationId: "turn:1",
+			turn: 1,
+			provider: "fixture",
+			modelId: "fixture/model",
+			system: null,
+			text: "Consider my image.",
+			images: [image],
+			unpublishedOperationIds: [],
+		}
+		const storage = {
+			kv: memoryKv(),
+			sql: { exec: () => [] },
+			transactionSync: <A>(action: () => A) => action(),
+			sync: async () => {},
+			setAlarm: async () => {},
+		}
+		const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+		const fetchUpstream = vi.fn(async () => new Response(null, { status: 500 }))
+		const relay = makeNativeRelay({ session, storage, record })
+		const send = vi.fn(async (step: NativeStepRequest) => {
+			expect("images" in step && step.images).toEqual([image])
+			const path = harness === "grok-build"
+				? "/v1/chat/completions"
+				: `/model/${encodeURIComponent(step.relayToken)}/v1/chat/completions`
+			const call = (body: string | ReadableStream<Uint8Array>) => {
+				const init: RequestInit & { readonly duplex: "half" } = {
+					method: "POST",
+					headers: { authorization: "Bearer " + step.relayToken },
+					body,
+					duplex: "half",
+				}
+				return relay.fetch(new Request(NATIVE_RELAY_ORIGIN + path, init))
+			}
+			const wire = (content: Schema.Json) => JSON.stringify({
+				model: first.modelId, messages: [{ role: "user", content }], stream: true,
+			})
+			const text = { type: "text", text: managedStepPrompt(step) }
+			const admitted = { type: "image_url", image_url: { url: "data:image/png;base64," + image.data } }
+			const opened = Promise.withResolvers<void>()
+			const release = Promise.withResolvers<void>()
+			const held = call(new ReadableStream<Uint8Array>({
+				async pull(controller) {
+					opened.resolve()
+					await release.promise
+					controller.enqueue(new TextEncoder().encode(wire([text, admitted])))
+					controller.close()
+				},
+			}))
+			await opened.promise
+			const remote = { type: "image_url", image_url: { url: "https://unadmitted.example/image.png" } }
+			const bad = invalid === "missing" ? [text] :
+				invalid === "remote" ? [text, admitted, remote] : [{ ...text, text: step.input }, admitted]
+			try {
+				expect((await call(wire(bad))).status).toBe(422)
+			} finally {
+				release.resolve()
+			}
+			expect((await held).status).toBe(422)
+			throw new Error("The native runner returned a failed step.")
+		})
+		const driver = openNativeHarness({
+			harness,
+			first,
+			ctx: { id: { name: session }, storage } as unknown as Parameters<typeof openNativeHarness>[0]["ctx"],
+			relay,
+			binding: {
+				format: "chat-completions",
+				provider: first.provider,
+				model: first.modelId,
+				endpoint: new URL(providerEndpoint),
+				headers: {},
+				fetch: fetchUpstream,
+			},
+			pricing: providerModelPrice(first.provider, first.modelId),
+			history: () => [],
+			restoreWorkspace: () => {},
+			tools: { list: async () => [], call: async () => { throw new Error("No tool was offered.") } },
+			send,
+		})
+		const signal = AbortSignal.timeout(10_000)
+		const outcome = await driver.settle(first, signal)
+		expect(outcome).toMatchObject({ ok: false, error: { error_type: "native_harness_image_rejected" } })
+		expect(await driver.settle(first, signal)).toEqual(outcome)
+		expect(send).toHaveBeenCalledOnce()
+		expect(fetchUpstream).not.toHaveBeenCalled()
+		expect(record.begin).not.toHaveBeenCalled()
+		expect(record.settle).not.toHaveBeenCalled()
 	},
 )
 

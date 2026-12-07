@@ -47,6 +47,10 @@ for (const harness of HARNESS_IDS) {
 assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "user_message")), [
 	"pi",
 	"opencode",
+	"codex",
+	"claude-code",
+	"antigravity",
+	"grok-build",
 ])
 assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "custom_tool_result")), ["pi"])
 assert.equal(harnessAcceptsImages("constructor", "user_message"), false)

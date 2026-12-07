@@ -36,6 +36,7 @@ interface AntigravityInput {
 	readonly state_directory: string
 	readonly instructions: string
 	readonly prompt: string
+	readonly images?: NonNullable<Parameters<typeof runManagedStep>[0]["images"]>
 	readonly mcp_url: string
 	readonly mcp_token: string
 }
@@ -125,6 +126,7 @@ export const runAntigravityStep = async (
 							.filter(Boolean)
 							.join("\n\n"),
 						prompt,
+						...(step.images === undefined ? {} : { images: step.images }),
 						mcp_url: mcp.url,
 						mcp_token: mcp.token,
 					},

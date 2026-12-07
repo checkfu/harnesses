@@ -1,3 +1,4 @@
+import { HarnessImages } from "../Protocol/ImageInput.ts"
 import { AgentEffort } from "../Protocol/ModelEffort.ts"
 import { PublishedTurn } from "../Protocol/PublishedTurn.ts"
 import {
@@ -58,16 +59,7 @@ export const McpServerErrors = Schema.Array(McpServerError)
 export const mcpServerErrorKey = (error: McpServerError): string =>
 	`${error.mcp_server_name}\n${error.attempt}`
 
-export const HARNESS_IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const
-
-/** An image the model reads, as base64 bytes. */
-export const HarnessImage = Schema.Struct({
-	media_type: Schema.Literals(HARNESS_IMAGE_MEDIA_TYPES),
-	data: Schema.String.check(Schema.isMinLength(1)),
-})
-export type HarnessImage = typeof HarnessImage.Type
-
-export const HarnessImages = Schema.Array(HarnessImage)
+export { HARNESS_IMAGE_MEDIA_TYPES, HarnessImage, HarnessImages } from "../Protocol/ImageInput.ts"
 
 /** The most bytes one user input or one custom tool result with images takes as JSON, text included. */
 export const MAX_IMAGE_INPUT_BYTES = 1_500_000
