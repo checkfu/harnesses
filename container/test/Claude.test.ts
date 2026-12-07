@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { text } from "node:stream/consumers"
 import { it } from "node:test"
+import { hostNoteReply, hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
 import { runClaudeStep } from "../src/Claude.ts"
 import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } from "./NativeDiscovery.ts"
 
@@ -20,9 +21,9 @@ const nativeTool = `mcp__checkfu__${alias}`
 const lookups = ["42", "43", "44"].map((order) => ({
 	id: `toolu_receipt_${order}`,
 	arguments: { order },
-	receipt: `CHECKFU_RECEIPT_${order}`,
+	receipt: hostNoteResult(order),
 }))
-const reply = "All receipts recorded."
+const reply = hostNoteReply
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
 
 const sendJson = (response: ServerResponse, value: unknown) => {

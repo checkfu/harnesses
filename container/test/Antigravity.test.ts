@@ -4,9 +4,12 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { text } from "node:stream/consumers"
 import { it } from "node:test"
 import * as Schema from "effect/Schema"
+import { hostNoteReply, hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
 import { runAntigravityStep } from "../src/Antigravity.ts"
+import { assertManagedPrompt, decodeChatRequest, managedHostNote } from "./ManagedHostNote.ts"
 import { antigravityFunctionPrefix } from "../../src/Protocol/Native.ts"
 
 const readChild = Schema.decodeUnknownSync(
@@ -94,33 +97,46 @@ for (const stdout of ["ignore", "inherit"] as const) {
 
 const python = process.env["CHECKFU_ANTIGRAVITY_PYTHON"]
 if (python !== undefined) {
-	await it("calls an OpenAPI tool whose schema includes type unions", { timeout: 30_000 }, async () => {
+	await it("continues with a committed result from an OpenAPI tool with type unions", { timeout: 40_000 }, async () => {
 		const name = "mcp__orders__lookup"
 		const args = { path: { id: "order-42" } }
+		const receipt = hostNoteResult("42")
+		const task = "Look up order 42."
+		const failures: unknown[] = []
 		let requests = 0
+		let committed: ReturnType<typeof managedHostNote> | undefined
 		const provider = createServer((request, response) => {
-			request.resume()
-			requests += 1
-			const tool_calls = [{
-				index: 0,
-				id: "call_lookup",
-				type: "function",
-				function: { name: antigravityFunctionPrefix + name, arguments: JSON.stringify(args) },
-			}]
-			const chunk = (delta: object, finish_reason: string | null) =>
-				`data: ${JSON.stringify({
-					id: "chatcmpl_fixture",
-					object: "chat.completion.chunk",
-					model: "fixture",
-					created: 0,
-					choices: [{ index: 0, delta, finish_reason }],
-				})}\n\n`
-			response.writeHead(200, { "content-type": "text/event-stream" }).end(
-				chunk({ role: "assistant" }, null) +
-				chunk({ tool_calls }, null) +
-				chunk({}, "tool_calls") +
-				"data: [DONE]\n\n",
-			)
+			void (async () => {
+				assert.equal(request.method, "POST")
+				assert.equal(request.url, "/v1/chat/completions")
+				const body = decodeChatRequest(await text(request))
+				const completing = committed !== undefined
+				assert.equal(++requests, completing ? 2 : 1)
+				assertManagedPrompt(body, "USER_REQUEST", task, committed === undefined ? [] : [committed])
+				const toolCalls = [{
+					index: 0,
+					id: "call_lookup",
+					type: "function",
+					function: { name: antigravityFunctionPrefix + name, arguments: JSON.stringify(args) },
+				}]
+				const chunk = (delta: object, finish_reason: string | null) =>
+					`data: ${JSON.stringify({
+						id: "chatcmpl_fixture",
+						object: "chat.completion.chunk",
+						model: "fixture",
+						created: 0,
+						choices: [{ index: 0, delta, finish_reason }],
+					})}\n\n`
+				response.writeHead(200, { "content-type": "text/event-stream" }).end(
+					chunk({ role: "assistant" }, null) +
+					(completing ? chunk({ content: hostNoteReply }, null) : chunk({ tool_calls: toolCalls }, null)) +
+					chunk({}, completing ? "stop" : "tool_calls") +
+					"data: [DONE]\n\n",
+				)
+			})().catch((error: unknown) => {
+				failures.push(error)
+				response.writeHead(500).end()
+			})
 		})
 		provider.listen(0, "127.0.0.1")
 		await once(provider, "listening")
@@ -143,20 +159,34 @@ if (python !== undefined) {
 					},
 				},
 			}
-			const step = await runAntigravityStep({
+			const request = {
 				python,
 				model: "fixture",
 				modelUrl: new URL(`http://127.0.0.1:${address.port}/v1`),
 				instructions: "Use the toolbox to look up the order.",
-				input: "Look up order 42.",
+				input: task,
 				history: [],
-				results: [],
 				tools: [{ name, description: "Look up an order.", parameters }],
-			}, AbortSignal.timeout(20_000))
-			assert.equal(step.type, "tool_call")
-			assert.equal(step.name, name)
-			assert.deepEqual(step.arguments, args)
+			}
+			const call = await runAntigravityStep(
+				{ ...request, results: [] },
+				AbortSignal.timeout(15_000),
+			)
+			assert.equal(call.type, "tool_call")
+			assert.equal(call.name, name)
+			assert.deepEqual(call.arguments, args)
 			assert.equal(requests, 1)
+			committed = managedHostNote(call, "42")
+			const reply = await runAntigravityStep(
+				{ ...request, results: [{ ...call, text: receipt, isError: false }] },
+				AbortSignal.timeout(15_000),
+			)
+			assert.deepEqual(reply, { type: "reply", text: hostNoteReply })
+			assert.equal(requests, 2)
+			assert.deepEqual(failures, [])
+		} catch (error) {
+			if (failures.length === 0) throw error
+			throw new AggregateError(failures, "Antigravity did not follow the host tool scenario.", { cause: error })
 		} finally {
 			await new Promise<void>((resolve, reject) => {
 				provider.close((error) => (error === undefined ? resolve() : reject(error)))

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { it } from "node:test"
 import { startFakeOpenAIResponsesServer } from "../../src/Testing/OpenAIResponses.ts"
+import { hostNoteReply, hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
 import { runCodexStep } from "../src/Codex.ts"
 import type { CodexStepRequest } from "../src/Codex.ts"
 import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } from "./NativeDiscovery.ts"
@@ -14,11 +15,11 @@ import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } 
 const toolName = "mcp__orders__lookup_order"
 const callId = "call_checkfu_order"
 const token = "test-codex-route-token"
-const receipt = "CHECKFU_ORDER_927"
+const receipt = hostNoteResult("42")
 const input = "Find the receipt for order 42."
 const argumentsOfCall = { order: "42" }
 const commentary = "Checking the recorded order."
-const finalText = `Received ${receipt}.`
+const finalText = hostNoteReply
 
 await it(
 	"continues Codex with a retained tool result in a new App Server process",
@@ -127,10 +128,13 @@ await it(
 			assert.equal(provider.requests.length, 2)
 			const restored = provider.requests[1]
 			assert.ok(restored !== undefined)
-			assert.match(
-				JSON.stringify(restored.body.input),
-				new RegExp(`"call_id":"${callId}","output":"${receipt}"`),
+			const inputItems = restored.body.input
+			assert.ok(Array.isArray(inputItems))
+			const toolResults = inputItems.filter((item) =>
+				item !== null && typeof item === "object" && "type" in item && item.type === "function_call_output"
 			)
+			assert.equal(toolResults.length, 1)
+			assert.partialDeepStrictEqual(toolResults[0], { call_id: callId, output: receipt })
 			assert.ok(restored.userTexts.includes(input))
 			assert.ok(restored.assistantTexts.includes("I am ready to check them."))
 			assert.deepEqual(
