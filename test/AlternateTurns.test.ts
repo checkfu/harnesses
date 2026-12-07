@@ -654,7 +654,9 @@ it("refuses images it cannot pass to the model, before opening the runtime or wo
 	const open = vi.fn(async () => {
 		throw new Error("The harness driver must stay closed.")
 	})
-	const answerCall = vi.fn(() => "delivered" as const)
+	const saveAnswer = vi.fn(() => "delivered" as const)
+	const answerCall: Parameters<typeof makeAlternateTurns>[4]["answerCall"] =
+		(_id, _answer, validate) => validate?.() ?? saveAnswer()
 	const { enter, turns } = fixture(open, values, { ready: () => false, events: () => [], answerCall })
 	const image = { media_type: "image/png", data: "iVBORw0KGgo=" } as const
 	await expect(turns.run({ ...request, images: [image] })).resolves.toMatchObject({
@@ -664,7 +666,7 @@ it("refuses images it cannot pass to the model, before opening the runtime or wo
 	expect(
 		turns.answerCall("tu_1_1", { type: "result", text: "shot", images: [image], is_error: false }),
 	).toMatchObject({ _tag: "HarnessAnswerRefused", error_type: "image_input_unsupported" })
-	expect(answerCall).not.toHaveBeenCalled()
+	expect(saveAnswer).not.toHaveBeenCalled()
 	expect(values.size).toBe(0)
 	expect(enter).not.toHaveBeenCalled()
 	expect(open).not.toHaveBeenCalled()
