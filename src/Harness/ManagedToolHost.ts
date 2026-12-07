@@ -250,15 +250,22 @@ export const makeManagedToolHost = (options: {
 		return loading
 	}
 
+	const listWorkspace = (request: HarnessTurnRequest, includeApprovals: boolean) =>
+		options.workspace.flatMap(({ parallel, ...tool }) => {
+			const permission = builtinPermission(request.builtins, tool.name)
+			if (permission === null || (permission === "ask" && !includeApprovals)) return []
+			return [permission === "allow" && parallel === true ? { ...tool, parallel } : tool]
+		})
+
 	const list: HarnessToolHost["list"] = async (request, signal) => [
-		...options.workspace.filter(({ name }) => builtinPermission(request.builtins, name) !== null),
+		...listWorkspace(request, true),
 		...Array.from(
 			(await catalog(request, signal)).tools.values(),
 			({ declaration }) => declaration,
 		),
 	]
 	const listAutomaticallyAllowed: HarnessToolHost["list"] = async (request, signal) => [
-		...options.workspace.filter(({ name }) => builtinPermission(request.builtins, name) === "allow"),
+		...listWorkspace(request, false),
 		...Array.from((await catalog(request, signal)).tools.values())
 			.filter(
 				({ policy, scriptDiscoverable }) => policy.awaits === null && scriptDiscoverable !== false,

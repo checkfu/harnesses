@@ -78,7 +78,7 @@ export const harnessCapabilities = {
 		images: { user: true, toolResult: true, mcp: "inline-for-vision-model" },
 		effort: "model",
 		reasoningText: true,
-		parallelTools: false,
+		parallelTools: true,
 		// The pinned DeepSeek engine configures this ceiling.
 		outputCap: { kind: "configured", maximumTokens: 8_192 },
 	},
