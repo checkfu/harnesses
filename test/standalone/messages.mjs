@@ -3,8 +3,9 @@
 /**
  * @param {Request} request
  * @param {string | ((payload: unknown) => string | ToolCall | ReadonlyArray<ToolCall>)} answer
+ * @param {string | undefined} [thinking]
  */
-export const modelResponse = async (request, answer) => {
+export const modelResponse = async (request, answer, thinking) => {
 	if (new URL(request.url).pathname !== "/v1/messages" || request.method !== "POST") {
 		return new Response(null, { status: 401 })
 	}
@@ -19,12 +20,16 @@ export const modelResponse = async (request, answer) => {
 	}
 	const result = typeof answer === "string" ? answer : answer(payload)
 	const text = typeof result === "string"
-	const blocks = text
+	const contentBlocks = text
 		? [{ content: { type: "text", text: "" }, delta: { type: "text_delta", text: result } }]
 		: [result].flat().map(({ id, name, input }) => ({
 				content: { type: "tool_use", id, name, input: {} },
 				delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
 			}))
+	const blocks = thinking === undefined ? contentBlocks : [
+		{ content: { type: "thinking", thinking: "" }, delta: { type: "thinking_delta", thinking } },
+		...contentBlocks,
+	]
 	const frames = [
 		{
 			type: "message_start",
@@ -42,6 +47,9 @@ export const modelResponse = async (request, answer) => {
 		...blocks.flatMap(({ content, delta }, index) => [
 			{ type: "content_block_start", index, content_block: content },
 			{ type: "content_block_delta", index, delta },
+			...(content.type === "thinking" ? [{
+				type: "content_block_delta", index, delta: { type: "signature_delta", signature: "fixture-signature" },
+			}] : []),
 			{ type: "content_block_stop", index },
 		]),
 		{
