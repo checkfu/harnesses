@@ -9,8 +9,10 @@ import { openCustomHarness } from "../src/Harness/CustomHarness.ts"
 import type { ConnectorDiscovery } from "../src/Harness/ConnectorCall.ts"
 import type { HarnessToolDeclaration, HarnessToolOutcome } from "../src/Harness/HarnessTools.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
+import { toolLimitLog } from "../src/Harness/ToolLimit.ts"
 import { MCP_CONNECTION_FAILED } from "../src/Harness/TurnContract.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
+import { MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
 import { SCRIPT_LIMITS } from "../src/Workspace/CodeModeLimits.ts"
 
 type ScriptInput = {
@@ -209,10 +211,13 @@ const makeFixture = (
 	const writes: Array<unknown> = []
 	const storage = storageOf(data, writes, options.beforePut)
 	const calls = turnCalls()
+	const toolLimit = toolLimitLog(storage.kv)
 	const actions = makeHarnessToolActions(
 		storage,
 		() => false,
 		() => calls,
+		undefined,
+		(request) => toolLimit.mark(request.operationId),
 	)
 	const execute = vi.fn(async () =>
 		result.kind === "result"
@@ -257,7 +262,7 @@ const makeFixture = (
 		code = "return await tools.report({})",
 		signal = new AbortController().signal,
 	) => host.call(request, { id, name: "codemode", arguments: { code } }, signal)
-	return { call, data, execute, host, run, writes }
+	return { call, data, execute, host, run, writes, toolLimitReached: toolLimit.reached }
 }
 
 it("honors built-in script permissions while preserving the connector catalog", async () => {
@@ -402,6 +407,41 @@ it("keeps a custom harness cursor bounded while recovering an exact connector ca
 		{ id: "send", name: target.name, arguments: {} },
 		{ id: "send", name: target.name, arguments: {} },
 	])
+})
+
+it("ends a stepped turn when a nested Code Mode call exhausts the shared tool budget", async () => {
+	runScript.mockImplementation(executeGeneratedModule)
+	const { call, data, execute, host, toolLimitReached } = makeFixture(output("Read."))
+	const signal = AbortSignal.timeout(5_000)
+	for (let index = 1; index < MAX_TOOL_CALLS_PER_TURN; index++) {
+		await call(request, { id: `read-${index}`, name: report.name, arguments: {} }, signal)
+	}
+	const storage = storageOf(data, [], undefined)
+	const send = vi.fn(async () => Response.json({
+		version: 1,
+		type: "tool_call",
+		id: "script",
+		name: "codemode",
+		arguments: { code: "return await tools.report({})" },
+	}))
+	const open = () => openCustomHarness({
+		ctx: { id: { name: "sess_fixture" }, storage: { ...storage, setAlarm: async () => {} } },
+		first: request,
+		tools: host,
+		history: () => [],
+		restoreWorkspace: () => {},
+		toolLimitReached,
+		endpoint: "https://harness.example/step",
+		token: "fixture",
+		send,
+	})
+	const outcome = await open().settle(request, signal)
+	expect(runScript).toHaveBeenCalledOnce()
+	expect(toolLimitReached(request.operationId)).toBe(true)
+	expect(outcome).toMatchObject({ ok: false, error: { error_type: "tool_limit", terminal: false } })
+	expect(await open().settle(request, signal)).toEqual(outcome)
+	expect(send).toHaveBeenCalledOnce()
+	expect(execute).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN - 1)
 })
 
 it("describes and returns the HTTP text fallback in a script", async () => {

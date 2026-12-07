@@ -40,6 +40,10 @@ assert.equal(MAX_QUERY_INTEGER, 999_999_999_999_999)
 assert.equal(MAX_TOOL_CALLS_PER_TURN, 64)
 assert.equal(truncateText("a😊b", 2), "a")
 assert.deepEqual(Object.keys(harnessCapabilities).sort(), [...HARNESS_IDS].sort())
+for (const harness of HARNESS_IDS) {
+	assert.equal(harnessCapabilities[harness].toolCallOverflow, "fail-turn", harness)
+	assert.equal(harnessCapabilities[harness].toolCallsPerTurn, MAX_TOOL_CALLS_PER_TURN, harness)
+}
 assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "user_message")), [
 	"pi",
 	"opencode",
