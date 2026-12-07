@@ -23,7 +23,7 @@ import { PositiveInt, TextBlock } from "@checkfu/sdk/Schemas"
 import * as Hex from "effect/encoding/Hex"
 import * as Schema from "effect/Schema"
 import { HarnessActionAnswer, turnOperationId } from "./TurnContract.ts"
-import type { HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
+import type { HarnessAnswerRefused, HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import { SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
 import { workspaceOutputLimits } from "../Workspace/Tools.ts"
 import type { WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
@@ -183,6 +183,7 @@ export const makeHarnessToolActions = (
 		row: ActionRow,
 		output: ManagedToolResult,
 		alreadyTruncated?: true,
+		imageRoom = row.tool.inlineImages === true ? MAX_HARNESS_TOOL_IMAGE_CHARS : 0,
 	): CapturedResult => {
 		const parts = output.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
 		const text = parts.join("\n")
@@ -190,10 +191,7 @@ export const makeHarnessToolActions = (
 			? workspaceOutputLimits(row.tool.name).maxBytes
 			: MAX_TOOL_RESULT_TEXT_LENGTH
 		const bounded = truncateText(text, limit)
-		const retained =
-			row.tool.inlineImages === true
-				? boundedToolImages(output.content, MAX_HARNESS_TOOL_IMAGE_CHARS).retained
-				: []
+		const retained = boundedToolImages(output.content, imageRoom).retained
 		// Structured MCP output is replayed only for nested script calls.
 		const structuredOutput = row.tool.visibility === "private" ? output.structuredOutput : undefined
 		const fitsStructuredOutput =
@@ -294,7 +292,8 @@ export const makeHarnessToolActions = (
 	const answerCall = (
 		id: string,
 		answer: typeof HarnessActionAnswer.Type,
-	): "delivered" | "gone" => {
+		validate?: () => HarnessAnswerRefused | undefined,
+	): "delivered" | "gone" | HarnessAnswerRefused => {
 		const row = action(id)
 		if (row === undefined || row.tool.awaits !== answer.type || isCancelled(row.operation)) {
 			return "gone"
@@ -305,6 +304,8 @@ export const makeHarnessToolActions = (
 		if (row.state !== "pending") {
 			return "gone"
 		}
+		const refusal = validate?.()
+		if (refusal !== undefined) return refusal
 		save(id, { ...row, answer })
 		return "delivered"
 	}
@@ -451,7 +452,12 @@ export const makeHarnessToolActions = (
 				],
 				isError: row.answer.is_error,
 			}
-			const { result, truncated } = finish(id, row, output)
+			// The coordinator already bounded the full DeepSeek answer. This
+			// also admits images for a durable call written by an older runtime.
+			const imageRoom = request.harness === "deepseek" && row.answer.images !== undefined
+				? Number.POSITIVE_INFINITY
+				: undefined
+			const { result, truncated } = finish(id, row, output, undefined, imageRoom)
 			return toolResult(result, truncated)
 		}
 		if (row.answer?.type === "confirmation" && !row.answer.allow) {

@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema"
+import { HarnessImage } from "../../Protocol/ImageInput.ts"
 import type { PublishedTurn } from "../../Protocol/PublishedTurn.ts"
 import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
@@ -24,6 +26,8 @@ import { modelRequestsForTurn } from "./RequestUsage.ts"
 import type { makeDeepSeekReceipts } from "./RequestUsage.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import { toolLimitFailure } from "../ToolLimit.ts"
+
+const isHarnessImage = Schema.is(HarnessImage)
 
 const providerEffort = {
 	low: "low",
@@ -88,13 +92,22 @@ export const openDeepSeek = async (options: {
 			list: (request, signal) => tools.list(request, signal),
 			call: async (request, call, signal) => {
 				const outcome = await tools.call(request, call, signal)
-				return outcome.kind === "paused"
-					? outcome
-					: {
-							kind: "result",
-							text: modelToolText(outcome.result, outcome.truncated),
-							isError: outcome.result.isError,
-						}
+				if (outcome.kind === "paused") return outcome
+				const { result, truncated } = outcome
+				const attachments = result.content.flatMap((part) =>
+					part.type === "image" ? [{ media_type: part.mimeType, data: part.data }] : [],
+				)
+				const images = attachments.filter(isHarnessImage)
+				const text = modelToolText(result, truncated)
+				const unsupported = images.length !== attachments.length
+				return {
+					kind: "result",
+					text: unsupported
+						? [text, "[Unsupported tool result image.]"].filter(Boolean).join("\n")
+						: text,
+					isError: result.isError || unsupported,
+					...(images.length === 0 ? {} : { images }),
+				}
 			},
 		},
 		apiKey: options.apiKey,

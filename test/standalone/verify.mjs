@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { crc32, deflateSync } from "node:zlib"
 import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/harnesses"
 import {
@@ -29,6 +30,7 @@ import { makeDurableConformance } from "./conformance/in-do.mjs"
 import { makeToolLimitConformance } from "./conformance/tool-limits.mjs"
 import knownGaps from "./conformance/known-gaps.json" with { type: "json" }
 import { modelResponse, piPausePrompt } from "./messages.mjs"
+import { deepSeekImage, mcpImageName } from "./deepseek-image.mjs"
 import { verifyStarter } from "./verify-starter.mjs"
 import { verifySessionWorker } from "./verify-session-worker.mjs"
 import { verifyOpenCodeReceipt } from "./verify-opencode-receipt.mjs"
@@ -53,11 +55,11 @@ assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "user_messa
 	"antigravity",
 	"grok-build",
 ])
-assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "custom_tool_result")), ["pi"])
+assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "custom_tool_result")), ["pi", "deepseek"])
 assert.equal(harnessAcceptsImages("constructor", "user_message"), false)
 assert.deepEqual(
 	HARNESS_IDS.filter((id) => harnessCapabilities[id].images.mcp === "workspace-file"),
-	["deepseek", "custom"],
+	["custom"],
 )
 assert.deepEqual(HARNESS_IDS.filter((id) => harnessCapabilities[id].reasoningText), [
 	"pi",
@@ -123,11 +125,30 @@ const openCodeThinking = "The first choice preserves the original document."
 const openCodeMessages = []
 const png =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
-const deepSeekImage = {
-	media_type: "image/png",
-	data: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGOQDD1BEmIY1TCqYfhqAAAf1jYQ+DKwBwAAAABJRU5ErkJggg==",
-}
 const deepSeekImagePrompt = "Read the attached image in DeepSeek."
+const deepSeekResultPrompt = "Request an image from the owner tool."
+const deepSeekResultCall = { id: "toolu_image_note", name: "receive_image_note", input: {} }
+const deepSeekToolResultRequests = []
+const largePng = () => {
+	const chunk = (name, data) => {
+		const type = Buffer.from(name)
+		const size = Buffer.alloc(4)
+		size.writeUInt32BE(data.length)
+		const checksum = Buffer.alloc(4)
+		checksum.writeUInt32BE(crc32(Buffer.concat([type, data])))
+		return Buffer.concat([size, type, data, checksum])
+	}
+	const edge = 600
+	const header = Buffer.from([0, 0, 2, 88, 0, 0, 2, 88, 8, 2, 0, 0, 0])
+	const pixels = Buffer.alloc((edge * 3 + 1) * edge, 42)
+	for (let row = 0; row < edge; row++) pixels[row * (edge * 3 + 1)] = 0
+	return Buffer.concat([
+		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+		chunk("IHDR", header),
+		chunk("IDAT", deflateSync(pixels, { level: 0 })),
+		chunk("IEND", Buffer.alloc(0)),
+	]).toString("base64")
+}
 const openCodeImagePrompt = "Read the attached image in OpenCode."
 const expectOpenCodeImage = (messages) => {
 	const input = messages.find(
@@ -146,7 +167,7 @@ const conformance = {
 	approvals: makeApprovalConformance(),
 	limits: makeToolLimitConformance(),
 }
-const startWorker = (path = script) =>
+const startWorker = (path = script, bindImages = true) =>
 	new Miniflare(
 		convertV4MiniflareOptions({
 			compatibilityDate,
@@ -157,7 +178,7 @@ const startWorker = (path = script) =>
 				SESSIONS: { className: "Session", useSQLite: true },
 				RECEIPTS: { className: "OpenCodeReceiptProbe", useSQLite: true },
 			},
-			images: { binding: "IMAGES" },
+			...(bindImages ? { images: { binding: "IMAGES" } } : {}),
 			resourcePersistencePath: join(directory, "storage"),
 			outboundService: async (request) => {
 				const { origin } = new URL(request.url)
@@ -181,6 +202,16 @@ const startWorker = (path = script) =>
 							assert.ok(Buffer.from(source.data, "base64").subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])))
 						}
 						deepSeekImageRequests.push(images)
+					}
+					if (body.includes(deepSeekResultPrompt)) {
+						const tool = payload.tools.find(({ name }) =>
+							name === deepSeekResultCall.name || name === mcpImageName)
+						assert.ok(tool)
+						const call = { ...deepSeekResultCall, name: tool.name }
+						const result = payload.messages.flatMap(({ content }) => content)
+							.find(({ type, tool_use_id }) => type === "tool_result" && tool_use_id === call.id)
+						if (result === undefined) return modelResponse(request, () => call)
+						deepSeekToolResultRequests.push(result)
 					}
 					if (body.includes(credentialPrompt)) {
 						return Response.json({
@@ -624,6 +655,159 @@ try {
 	assert.equal(deepSeekRequests, deepSeekBeforeImages + 4)
 	await worker.dispose()
 	worker = startWorker()
+
+	const ownerImageTurn = {
+		...textTurn,
+		text: deepSeekResultPrompt,
+		tools: JSON.stringify([{
+			type: "custom", name: deepSeekResultCall.name,
+			description: "Get an image from the owner.",
+			input_schema: { type: "object", properties: {}, additionalProperties: false },
+		}]),
+	}
+	const ownerImageAnswer = { type: "result", text: "Attached by the owner.", is_error: false, images: [deepSeekImage] }
+	const ownerImagePath = "/deepseek-vision-tool-output"
+	const beforeOwnerImage = deepSeekRequests
+	const ownerImagePause = await post(worker, ownerImagePath, ownerImageTurn)
+	assert.equal(ownerImagePause.ok, "paused", JSON.stringify(ownerImagePause))
+	assert.equal(ownerImagePause.calls[0].awaits, "result")
+	assert.equal(deepSeekRequests, beforeOwnerImage + 1)
+	await worker.dispose()
+	worker = startWorker()
+	assert.equal(await post(worker, ownerImagePath + "/answer", {
+		id: ownerImagePause.calls[0].tool_use_id, answer: ownerImageAnswer,
+	}), "delivered")
+	const ownerImageDone = await post(worker, ownerImagePath, ownerImageTurn)
+	assert.equal(ownerImageDone.reply?.text, "Installed DeepSeek reply.", JSON.stringify(ownerImageDone))
+	assert.equal(deepSeekRequests, beforeOwnerImage + 2)
+	const ownerImageWire = deepSeekToolResultRequests.at(-1).content
+	assert.equal(ownerImageWire.filter(({ type }) => type === "text")[0].text, ownerImageAnswer.text)
+	const ownerImageBlocks = ownerImageWire.filter(({ type }) => type === "image")
+	assert.equal(ownerImageBlocks.length, 1)
+	const ownerJpeg = ownerImageBlocks[0].source
+	assert.equal(ownerJpeg.type, "base64")
+	assert.equal(ownerJpeg.media_type, "image/jpeg")
+	assert.deepEqual(Buffer.from(ownerJpeg.data, "base64").subarray(0, 3), Buffer.from([0xff, 0xd8, 0xff]))
+	await worker.dispose()
+	worker = startWorker()
+	assert.deepEqual(await post(worker, ownerImagePath + "/recover", { operationId: ownerImageTurn.operationId }), ownerImageDone)
+	assert.equal(deepSeekRequests, beforeOwnerImage + 2)
+
+	const textToolPath = "/deepseek-vision-text-tool-output"
+	const textToolTurn = { ...ownerImageTurn, modelId: "deepseek-v4-pro" }
+	const textToolPause = await post(worker, textToolPath, textToolTurn)
+	assert.equal(textToolPause.ok, "paused", JSON.stringify(textToolPause))
+	const textToolId = textToolPause.calls[0].tool_use_id
+	const textOnlyImageAnswer = await worker.dispatchFetch(`http://standalone.test${textToolPath}/answer`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ id: textToolId, answer: ownerImageAnswer }),
+	})
+	assert.equal(textOnlyImageAnswer.status, 422)
+	assert.deepEqual(await textOnlyImageAnswer.json(), { error_type: "image_input_unsupported" })
+	assert.equal(deepSeekRequests, beforeOwnerImage + 3)
+	assert.equal(await post(worker, textToolPath + "/answer", {
+		id: textToolId, answer: { ...ownerImageAnswer, images: [] },
+	}), "delivered")
+	assert.equal((await post(worker, textToolPath, textToolTurn)).reply?.text, "Installed DeepSeek reply.")
+	assert.deepEqual(deepSeekToolResultRequests.at(-1).content, [{ type: "text", text: ownerImageAnswer.text }])
+	assert.equal(deepSeekRequests, beforeOwnerImage + 4)
+
+	const largeToolPath = "/deepseek-vision-large-tool-output"
+	await worker.dispose()
+	worker = startWorker(previousScript)
+	const beforeLargeImage = deepSeekRequests
+	const largePause = await post(worker, largeToolPath, ownerImageTurn)
+	assert.equal(largePause.ok, "paused", JSON.stringify(largePause))
+	assert.equal(deepSeekRequests, beforeLargeImage + 1)
+	await worker.dispose()
+	worker = startWorker()
+	const largeImage = { media_type: "image/png", data: largePng() }
+	assert.ok(largeImage.data.length > 1_400_000 && largeImage.data.length < 1_500_000)
+	const largeId = largePause.calls[0].tool_use_id
+	const tooMany = await worker.dispatchFetch(`http://standalone.test${largeToolPath}/answer`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			id: largeId, answer: { ...ownerImageAnswer, images: Array(11).fill(deepSeekImage) },
+		}),
+	})
+	assert.equal(tooMany.status, 422)
+	assert.deepEqual(await tooMany.json(), { error_type: "images_too_large" })
+	const tooLarge = await worker.dispatchFetch(`http://standalone.test${largeToolPath}/answer`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			id: largeId, answer: { ...ownerImageAnswer, images: [largeImage, largeImage] },
+		}),
+	})
+	assert.equal(tooLarge.status, 422)
+	assert.deepEqual(await tooLarge.json(), { error_type: "images_too_large" })
+	assert.equal(deepSeekRequests, beforeLargeImage + 1)
+	const largeAnswer = { ...ownerImageAnswer, images: [largeImage], is_error: true }
+	assert.equal(await post(worker, largeToolPath + "/answer", { id: largeId, answer: largeAnswer }), "delivered")
+	await worker.dispose()
+	worker = startWorker()
+	assert.equal(await post(worker, largeToolPath + "/answer", { id: largeId, answer: largeAnswer }), "delivered")
+	assert.equal(await post(worker, largeToolPath + "/answer", {
+		id: largeId, answer: { ...largeAnswer, text: "A different answer." },
+	}), "gone")
+	assert.equal(deepSeekRequests, beforeLargeImage + 1)
+	const largeDone = await post(worker, largeToolPath, ownerImageTurn)
+	assert.equal(largeDone.reply?.text, "Installed DeepSeek reply.", JSON.stringify(largeDone))
+	assert.equal(deepSeekRequests, beforeLargeImage + 2)
+	const largeWire = deepSeekToolResultRequests.at(-1)
+	assert.equal(largeWire.is_error, true)
+	assert.deepEqual(
+		largeWire.content.filter(({ type }) => type === "image").map(({ source }) => source.media_type),
+		["image/jpeg"],
+	)
+	assert.deepEqual(await post(worker, largeToolPath + "/recover", { operationId: ownerImageTurn.operationId }), largeDone)
+	assert.equal(deepSeekRequests, beforeLargeImage + 2)
+
+	const bindingLossPath = "/deepseek-vision-tool-binding-loss"
+	const beforeBindingLoss = deepSeekRequests
+	const bindingLossPause = await post(worker, bindingLossPath, ownerImageTurn)
+	assert.equal(bindingLossPause.ok, "paused", JSON.stringify(bindingLossPause))
+	const bindingLossAnswer = { id: bindingLossPause.calls[0].tool_use_id, answer: ownerImageAnswer }
+	assert.equal(await post(worker, bindingLossPath + "/answer", bindingLossAnswer), "delivered")
+	await worker.dispose()
+	worker = startWorker(script, false)
+	assert.equal(await post(worker, bindingLossPath + "/answer", bindingLossAnswer), "delivered")
+	assert.equal(deepSeekRequests, beforeBindingLoss + 1)
+	const bindingLossDone = await post(worker, bindingLossPath, ownerImageTurn)
+	assert.equal(bindingLossDone.reply?.text, "Installed DeepSeek reply.", JSON.stringify(bindingLossDone))
+	assert.equal(deepSeekRequests, beforeBindingLoss + 2)
+	const bindingLossWire = deepSeekToolResultRequests.at(-1)
+	assert.equal(bindingLossWire.is_error, true)
+	assert.deepEqual(bindingLossWire.content, [{
+		type: "text", text: ownerImageAnswer.text + "\nThis tool result requires a vision model and an Images binding.",
+	}])
+	await worker.dispose()
+	worker = startWorker()
+
+	const mcpToolTurn = { ...textTurn, text: deepSeekResultPrompt, mcp: { servers: [], networking: null } }
+	for (const { path, model, inline } of [
+		{ path: "/deepseek-vision-mcp-tool-output", model: "deepseek-flash", inline: true },
+		{ path: "/deepseek-vision-mcp-text-output", model: "deepseek-v4-pro", inline: false },
+		{ path: "/deepseek-vision-mcp-no-binding", model: "deepseek-flash", inline: false },
+	]) {
+		const before = deepSeekRequests
+		const result = await post(worker, path, { ...mcpToolTurn, modelId: model })
+		assert.equal(result.reply?.text, "Installed DeepSeek reply.", JSON.stringify(result))
+		assert.equal(deepSeekRequests, before + 2)
+		const blocks = deepSeekToolResultRequests.at(-1).content
+		assert.deepEqual(blocks.filter(({ type }) => type === "image").map(({ source }) => source),
+			inline ? [ownerJpeg] : [])
+		assert.match(blocks.find(({ type }) => type === "text").text, /Tool result image: .*\/2\.png/u)
+		const persisted = await post(worker, path + "/mcp-image-record", {})
+		assert.equal(persisted.calls, 1)
+		assert.deepEqual(persisted.files, [{
+			name: "2.png", bytes: [...Buffer.from(deepSeekImage.data, "base64")],
+		}])
+		assert.deepEqual(await post(worker, path + "/recover", { operationId: mcpToolTurn.operationId }), result)
+		assert.equal(deepSeekRequests, before + 2)
+	}
 	assert.deepEqual(openCodeEfforts, ["low"])
 	const openCodeTurn = {
 		operationId: turnOperationId(2),

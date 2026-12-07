@@ -15,6 +15,7 @@ import { makeModelUsageRecorder, ModelUsageCalls } from "@checkfu/harnesses/usag
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { modelResponse, piPausePrompt } from "./messages.mjs"
+import { deepSeekImage, mcpImageName } from "./deepseek-image.mjs"
 import {
 	conformanceModelOrigin,
 	conformanceSessionOf,
@@ -372,6 +373,13 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 		case "deepseek-vision":
 		case "deepseek-vision-routed":
 		case "deepseek-vision-text-only":
+		case "deepseek-vision-tool-output":
+		case "deepseek-vision-large-tool-output":
+		case "deepseek-vision-tool-binding-loss":
+		case "deepseek-vision-text-tool-output":
+		case "deepseek-vision-mcp-tool-output":
+		case "deepseek-vision-mcp-text-output":
+		case "deepseek-vision-mcp-no-binding":
 		case "deepseek-no-images":
 		case "deepseek-rejected-direct":
 		case "deepseek-rejected-routed":
@@ -381,7 +389,36 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 				providerConfig,
 				deepSeek: { key: "fixture-model-key", baseUrl: "https://provider.invalid" },
 				openRouter: { key: "fixture-model-key", baseUrl: "https://provider.invalid" },
-				...(deepSeekImages !== undefined && name.startsWith("deepseek-vision")
+				...(name.startsWith("deepseek-vision-mcp-") ? {
+					workspace: () => ({
+						...workspace(),
+						saveToolResultFiles: async (_turn, files) => {
+							state.storage.kv.put("mcp-image-files", files.map(({ name, content }) => ({
+								name, bytes: typeof content === "string" ? content : [...content],
+							})))
+							return true
+						},
+					}),
+					createMcp: () => ({
+						publish: () => true,
+						discover: async () => {},
+						mcpErrors: () => [],
+						managedTools: () => [{
+							name: mcpImageName, publicName: mcpImageName, server: "fixture",
+							description: "Get a connector image.", parameters: { type: "object" },
+							outputSchema: undefined, permission: "allow",
+							execute: async () => {
+								const calls = Number(state.storage.kv.get("mcp-image-calls") ?? 0)
+								state.storage.kv.put("mcp-image-calls", calls + 1)
+								return { ok: true, isError: false, content: [
+									{ type: "text", text: "The connector image." },
+									{ type: "image", mimeType: deepSeekImage.media_type, data: deepSeekImage.data },
+								] }
+							},
+						}],
+					}),
+				} : {}),
+				...(deepSeekImages !== undefined && name.startsWith("deepseek-vision") && !name.endsWith("-no-binding")
 					? { deepSeekImages: { binding: deepSeekImages, maxInputImages: 10 } }
 					: {}),
 			}
@@ -415,6 +452,12 @@ export class Session extends DurableObject {
 		}
 		if (pathname.endsWith("/custom-protocol-requests")) {
 			return Response.json(this.ctx.storage.kv.get("custom-protocol-requests") ?? [])
+		}
+		if (pathname.endsWith("/mcp-image-record")) {
+			return Response.json({
+				calls: this.ctx.storage.kv.get("mcp-image-calls"),
+				files: this.ctx.storage.kv.get("mcp-image-files"),
+			})
 		}
 		if (pathname.endsWith("/model-admissions")) {
 			return Response.json(this.ctx.storage.kv.get("model-admissions") ?? 0)
@@ -476,6 +519,13 @@ const durableHarnesses = new Set([
 	"deepseek-vision",
 	"deepseek-vision-routed",
 	"deepseek-vision-text-only",
+	"deepseek-vision-tool-output",
+	"deepseek-vision-large-tool-output",
+	"deepseek-vision-tool-binding-loss",
+	"deepseek-vision-text-tool-output",
+	"deepseek-vision-mcp-tool-output",
+	"deepseek-vision-mcp-text-output",
+	"deepseek-vision-mcp-no-binding",
 	"deepseek-no-images",
 	"deepseek-rejected-direct",
 	"deepseek-rejected-routed",

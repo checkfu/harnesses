@@ -75,7 +75,7 @@ export const harnessCapabilities = {
 	},
 	deepseek: {
 		...alternate,
-		images: { user: true, toolResult: false, mcp: "workspace-file" },
+		images: { user: true, toolResult: true, mcp: "inline-for-vision-model" },
 		effort: "model",
 		reasoningText: true,
 		parallelTools: false,
