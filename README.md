@@ -30,7 +30,7 @@ With a matching image, a Durable Object can recover a completed step whose recei
 The Claude Agent SDK, Codex app-server, Antigravity SDK, and Grok Build ACP pass tool requests to the host for approval and execution.
 Codex, Antigravity, and Grok Build run in private working directories and access the workspace through host tools.
 
-To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. [Deploy the starter](examples/custom-harness)
+To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. Opt in to `custom.protocol: 2` for images and reasoning text. [Deploy the starter](examples/custom-harness)
 
 Use `/storage-manifest` to include the runtime’s storage shapes in your deployment compatibility checks.
 

@@ -1,21 +1,25 @@
 import {
-	CUSTOM_HARNESS_VERSION,
-	CustomHarnessRequest,
 	CustomHarnessResponse,
+	CustomHarnessResponseV2,
+	readCustomHarnessRequest,
 } from "@checkfu/harnesses/custom-harness"
 import { MAX_MESSAGE_TEXT_LENGTH } from "@checkfu/harnesses/session-protocol"
 import * as Schema from "effect/Schema"
 
 const providerUrl = "https://api.openai.com/v1/chat/completions"
-const decodeStep = Schema.decodeUnknownSync(Schema.fromJsonString(CustomHarnessRequest))
-const encodeStep = Schema.encodeSync(Schema.fromJsonString(CustomHarnessResponse))
-const reply = (value) =>
-	new Response(encodeStep({ version: CUSTOM_HARNESS_VERSION, ...value }), {
+const encodeStep = Schema.encodeSync(Schema.fromJsonString(
+	Schema.Union([CustomHarnessResponse, CustomHarnessResponseV2]),
+))
+const reply = (version, value) =>
+	new Response(encodeStep({ version, ...value }), {
 		headers: { "content-type": "application/json" },
 	})
-const failure = () => reply({ type: "error" })
 const encoder = new TextEncoder()
 const tokenLimit = 100_000_000
+const imagePart = ({ media_type, data }) => ({
+	type: "image_url",
+	image_url: { url: `data:${media_type};base64,${data}` },
+})
 
 const boundReply = (text) => {
 	const prefix = text.slice(0, MAX_MESSAGE_TEXT_LENGTH)
@@ -60,18 +64,30 @@ const authorized = (request, token) => {
 
 export default {
 	async fetch(request, env) {
-		if (request.method !== "POST") {
+		if (request.method !== "POST" && request.method !== "GET") {
 			return new Response(null, { status: 405 })
 		}
 		if (!authorized(request, env.HARNESS_TOKEN)) {
 			return new Response(null, { status: 401 })
 		}
-		let step
-		try {
-			step = decodeStep(await request.text())
-		} catch {
-			return new Response(null, { status: 400 })
+		const imageModels = (env.HARNESS_IMAGE_MODELS ?? "").split(",")
+			.map((model) => model.trim()).filter((model) => model !== "" && model.length <= 256).slice(0, 32)
+		if (request.method === "GET") {
+			return Response.json({
+				versions: [1, 2],
+				...(imageModels.length === 0 ? {} : { image_models: imageModels }),
+			}, { headers: { "cache-control": "no-store" } })
 		}
+		const admitted = await readCustomHarnessRequest(request)
+		if (!admitted.ok) return new Response(null, { status: admitted.status })
+		const { request: step } = admitted
+		if (step.version === 2 && !imageModels.includes(step.model) &&
+			((step.images?.length ?? 0) > 0 ||
+				step.tool_results.some(({ content }) => content?.some(({ type }) => type === "image")))) {
+			return new Response(null, { status: 422 })
+		}
+		const result = (value) => reply(step.version, value)
+		const failure = () => result({ type: "error" })
 		try {
 			const system = [step.system, step.system_context].filter(Boolean).join("\n\n")
 			const messages = [
@@ -80,7 +96,12 @@ export default {
 					{ role: "user", content: user },
 					{ role: "assistant", content: assistant },
 				]),
-				{ role: "user", content: step.input },
+				{
+					role: "user",
+					content: step.version === 2 && step.images?.length > 0
+						? [{ type: "text", text: step.input }, ...step.images.map(imagePart)]
+						: step.input,
+				},
 			]
 			for (const result of step.tool_results) {
 				messages.push(
@@ -104,6 +125,15 @@ export default {
 						}),
 					},
 				)
+				if (step.version === 2 && result.content?.some(({ type }) => type === "image")) {
+					messages.push({
+						role: "user",
+						content: [
+							{ type: "text", text: "Attachments from the preceding tool result." },
+							...result.content.map((part) => part.type === "image" ? imagePart(part) : part),
+						],
+					})
+				}
 			}
 			const tools = step.tools.map(({ name, description, parameters }) => ({
 				type: "function",
@@ -143,7 +173,7 @@ export default {
 				) {
 					return failure()
 				}
-				return reply({
+				return result({
 					type: "tool_call",
 					id: tool.id,
 					name: tool.function.name,
@@ -170,7 +200,7 @@ export default {
 			}
 			const bounded = boundReply(content)
 			const usage = terminalUsage(answer?.usage)
-			return reply({
+			return result({
 				type: "reply",
 				text: bounded,
 				...(usage === undefined ? {} : { usage }),
