@@ -8,7 +8,7 @@ import {
 	CustomHarnessResponseV2,
 	CustomHarnessStreamFrame,
 	CustomHarnessStreamFrameV2,
-	CustomHarnessCapabilities,
+	discoverCustomHarnessCapabilities,
 	MAX_CUSTOM_HARNESS_REQUEST_BYTES,
 	MAX_CUSTOM_HARNESS_RESPONSE_BYTES,
 	MAX_CUSTOM_HARNESS_TOOL_CALLS,
@@ -19,7 +19,6 @@ import type { CustomHarnessToolResult } from "../Protocol/CustomHarness.ts"
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import { HarnessImage } from "../Protocol/ImageInput.ts"
 import { customEndpointDigest } from "../Protocol/CustomEndpoint.ts"
-import { readBoundedBody } from "../Protocol/BoundedBody.ts"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -53,7 +52,6 @@ const parseResponse = Schema.decodeUnknownOption(
 	Schema.fromJsonString(Schema.Union([CustomHarnessResponse, CustomHarnessResponseV2])), strict,
 )
 const decodeFrame = Schema.decodeUnknownEffect(Schema.Union([CustomHarnessStreamFrame, CustomHarnessStreamFrameV2]), strict)
-const parseCapabilities = Schema.decodeUnknownOption(Schema.fromJsonString(CustomHarnessCapabilities), strict)
 const supportedImage = Schema.is(HarnessImage)
 const encoder = new TextEncoder()
 
@@ -217,31 +215,15 @@ const readResponse = async (
 const discoverProtocol = async (
 	options: StepHttpEndpoint, model: string, signal: AbortSignal,
 ): Promise<CustomStepProtocol | null> => {
-	const deadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)])
-	const send = options.send ?? fetch
+	const advertised = await discoverCustomHarnessCapabilities(options, signal)
+	if (advertised === null || !advertised.versions.includes(2)) {
+		return null
+	}
 	try {
-		const response = await send(options.endpoint, {
-			method: "GET",
-			headers: { accept: "application/json", authorization: `Bearer ${options.token}` },
-			redirect: "manual",
-			signal: deadline,
-		})
-		const body = response.body
-		if (body === null) return null
-		try {
-			if (!response.ok) return null
-			const value = await readBoundedBody(response, deadline, 16 * 1024)
-			if (value === null) return null
-			const advertised = Option.getOrUndefined(parseCapabilities(value.text))
-			return advertised?.versions.includes(2) === true
-				? {
-						version: 2,
-						endpointDigest: await customEndpointDigest(options.endpoint),
-						...(advertised.image_models?.includes(model) === true ? { images: true as const } : {}),
-					}
-				: null
-		} finally {
-			void body.cancel().catch(() => undefined)
+		return {
+			version: 2,
+			endpointDigest: await customEndpointDigest(options.endpoint),
+			...(advertised.image_models?.includes(model) === true ? { images: true as const } : {}),
 		}
 	} catch {
 		return null
