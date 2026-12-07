@@ -20,9 +20,13 @@ const input = "Find the receipt for order 42."
 const argumentsOfCall = { order: "42" }
 const commentary = "Checking the recorded order."
 const finalText = hostNoteReply
+const image = {
+	media_type: "image/png",
+	data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+} as const
 
 await it(
-	"continues Codex with a retained tool result in a new App Server process",
+	"continues Codex with the original image and retained result in a new App Server process",
 	{ timeout: 60_000 },
 	async ({ mock }) => {
 		const connect = CodexAppServerClient.prototype.connect
@@ -91,6 +95,7 @@ await it(
 				effort: "high" as const,
 				instructions: "Use the Checkfu order lookup tool.",
 				input,
+				images: [image],
 				history: [
 					{ role: "user", text: "We are discussing today's order receipts." },
 					{ role: "assistant", text: "I am ready to check them." },
@@ -126,6 +131,18 @@ await it(
 			})
 			assert.deepEqual(reply, { type: "reply", text: finalText })
 			assert.equal(provider.requests.length, 2)
+			for (const { body } of provider.requests) {
+				assert.ok(Array.isArray(body.input))
+				const userContent = body.input.flatMap((item) =>
+					item !== null && typeof item === "object" && "role" in item && item.role === "user" &&
+					"content" in item && Array.isArray(item.content) ? item.content : [],
+				)
+				const images = userContent.flatMap((part) =>
+					part !== null && typeof part === "object" && "type" in part && part.type === "input_image" &&
+					"image_url" in part ? [part.image_url] : [],
+				)
+				assert.deepEqual(images, ["data:image/png;base64," + image.data])
+			}
 			const restored = provider.requests[1]
 			assert.ok(restored !== undefined)
 			const inputItems = restored.body.input
@@ -148,6 +165,7 @@ await it(
 				...request,
 				history: [...request.history, { role: "assistant", text: reply.text }],
 				input: "Confirm it.",
+				images: [],
 				effort: "low",
 				results: [],
 			})

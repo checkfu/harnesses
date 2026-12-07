@@ -175,6 +175,7 @@
 		"container/bun.lock",
 		"container/antigravity-requirements.txt",
 		"container/src",
+		"src/Protocol/ImageInput.ts",
 		"src/Protocol/Limits.ts",
 		"src/Protocol/ModelEffort.ts",
 		"src/Protocol/Native.ts"

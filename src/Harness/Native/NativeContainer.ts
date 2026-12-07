@@ -10,6 +10,8 @@ import {
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_RECEIPTS,
 	NATIVE_STEP_PROTOCOL,
+	NATIVE_CODEX_USER_IMAGES,
+	NativeStepImagesUnsupported,
 	NativeCapabilities,
 	NativeFailureReason,
 	NativeStepRequest,
@@ -49,6 +51,7 @@ const protocolUnavailable = () => new NativeContainerUnavailable({ reason: "prot
 
 type NativeStepError =
 	| NativeContainerUnavailable
+	| NativeStepImagesUnsupported
 	| Cloudflare.ContainerCrashedError
 	| Cloudflare.ContainerError
 	| Cloudflare.ContainerNotRunningError
@@ -76,7 +79,7 @@ export const makeNativeContainer = (
 		let negotiated: {
 			token: string
 			protocol: typeof NATIVE_STEP_PROTOCOL | undefined
-			stepReceipts: boolean
+			features: ReadonlySet<string>
 		} | undefined
 
 		const controlToken = Effect.gen(function* () {
@@ -123,7 +126,7 @@ export const makeNativeContainer = (
 				),
 			)
 			if (response.status === 404) {
-				negotiated = { token, protocol: undefined, stepReceipts: false }
+				negotiated = { token, protocol: undefined, features: new Set() }
 				return negotiated
 			}
 			if (response.status !== 200) return yield* protocolUnavailable()
@@ -143,7 +146,7 @@ export const makeNativeContainer = (
 			negotiated = {
 				token,
 				protocol: NATIVE_STEP_PROTOCOL,
-				stepReceipts: capabilities.features.includes(NATIVE_STEP_RECEIPTS),
+				features: new Set(capabilities.features),
 			}
 			return negotiated
 		}).pipe(Semaphore.withPermits(startup, 1))
@@ -160,8 +163,12 @@ export const makeNativeContainer = (
 					if (limit.encode(legacyBody).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}
-					const { token, protocol, stepReceipts } = yield* ready
-					const receiptToken = stepReceipts ? request[nativeStepReceiptToken] : undefined
+					const { token, protocol, features } = yield* ready
+					if (request.harness === "codex" && (request.images?.length ?? 0) > 0 &&
+						!features.has(NATIVE_CODEX_USER_IMAGES)) {
+						return yield* Effect.fail(new NativeStepImagesUnsupported())
+					}
+					const receiptToken = features.has(NATIVE_STEP_RECEIPTS) ? request[nativeStepReceiptToken] : undefined
 					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...request, protocol })
 					if (protocol !== undefined && limit.encode(body).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })

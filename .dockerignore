@@ -11,6 +11,7 @@ container/*
 src/*
 !src/Protocol/
 src/Protocol/*
+!src/Protocol/ImageInput.ts
 !src/Protocol/Limits.ts
 !src/Protocol/ModelEffort.ts
 !src/Protocol/Native.ts

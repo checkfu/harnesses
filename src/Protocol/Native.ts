@@ -1,5 +1,6 @@
 import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
 import { MAX_TOOL_INPUT_JSON_LENGTH } from "./Limits.ts"
+import { HarnessImages } from "./ImageInput.ts"
 import { AgentEffort } from "./ModelEffort.ts"
 import * as Schema from "effect/Schema"
 import * as Tuple from "effect/Tuple"
@@ -13,6 +14,7 @@ export const NATIVE_STEP_PROTOCOL = 1
 export const NATIVE_FAILURE_HEADER = "x-checkfu-native-failure"
 export const NATIVE_STEP_RECEIPT_HEADER = "x-checkfu-native-step-receipt"
 export const NATIVE_STEP_RECEIPTS = "step-receipts"
+export const NATIVE_CODEX_USER_IMAGES = "codex-user-images"
 export const nativeStepReceiptToken = Symbol("native-step-receipt")
 export const isNativeStepReceiptToken = Schema.is(Schema.String.check(Schema.isUUID()))
 
@@ -49,6 +51,10 @@ export class NativeEngineFailure extends Schema.TaggedError<
 >()("NativeEngineFailure", { reason: NativeFailureReason }) {}
 
 export const isNativeEngineFailure = Schema.is(NativeEngineFailure)
+
+export class NativeStepImagesUnsupported extends Error {
+	override readonly name = "NativeStepImagesUnsupported"
+}
 
 const NonEmpty = Schema.String.check(Schema.isMinLength(1))
 const ProtocolVersion = Schema.Int.check(Schema.isGreaterThan(0))
@@ -108,6 +114,7 @@ export const NativeStepRequest = Schema.Union([
 	Schema.Struct({
 		...NativeStepFields,
 		harness: Schema.Literal("codex"),
+		images: Schema.optionalKey(HarnessImages),
 	}),
 	Schema.Struct({
 		...NativeStepFields,

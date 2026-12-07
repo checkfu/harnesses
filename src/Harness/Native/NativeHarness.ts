@@ -1,10 +1,11 @@
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../../Protocol/Limits.ts"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
-import { nativeStepReceiptToken } from "../../Protocol/Native.ts"
+import { nativeStepReceiptToken, NativeStepImagesUnsupported } from "../../Protocol/Native.ts"
 import type { NativeStepDispatch, NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
 import { addModelUsage } from "@checkfu/sdk/Schemas"
 import type { ModelUsage } from "@checkfu/sdk/Schemas"
+import { hasImages } from "../ImageInput.ts"
 import type { HarnessTurnRequest } from "../TurnContract.ts"
 import type { StartRuntimePreview } from "../TurnPreviews.ts"
 import { openSteppedHarness } from "../SteppedHarness.ts"
@@ -207,15 +208,25 @@ export const openNativeHarness = (options: {
 					const step: NativeStepDispatch = {
 						...common,
 						...engine,
+						...(engine.harness === "codex" && hasImages(turn.images) ? { images: turn.images } : {}),
 						relayToken: lease.token,
 						...(receipt === undefined ? {} : { [nativeStepReceiptToken]: receipt.token }),
 					}
-					const response = await options.send(step, signal).catch(() => undefined)
+					const response = await options.send(step, signal).catch((error: unknown) => {
+						if (error instanceof NativeStepImagesUnsupported) throw error
+						return undefined
+					})
 					signal.throwIfAborted()
 					return response === undefined && completion !== undefined
 						? completion
 						: outcomeOf(response, lease)
-				} catch {
+				} catch (error) {
+					if (error instanceof NativeStepImagesUnsupported && !signal.aborted) {
+						return failedHarnessTurn(
+							"native_harness_feature_unavailable",
+							"The Codex container needs to be updated to accept images.",
+						)
+					}
 					return signal.aborted
 						? interruptedTurn
 						: failedHarnessTurn(

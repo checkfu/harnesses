@@ -8,6 +8,7 @@ import {
 	isNativeStepReceiptToken,
 	MAX_NATIVE_REQUEST_BYTES,
 	NATIVE_FAILURE_HEADER,
+	NATIVE_CODEX_USER_IMAGES,
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_STEP_RECEIPTS,
@@ -43,7 +44,7 @@ export const createNativeStepServer = (
 ) => {
 	const capabilities = JSON.stringify({
 		protocol: [NATIVE_STEP_PROTOCOL, NATIVE_STEP_PROTOCOL],
-		features: complete === undefined ? [] : [NATIVE_STEP_RECEIPTS],
+		features: [NATIVE_CODEX_USER_IMAGES, ...(complete === undefined ? [] : [NATIVE_STEP_RECEIPTS])],
 	} satisfies NativeCapabilities)
 	const expected = Buffer.from(`Bearer ${controlToken}`)
 	const authorised = (request: IncomingMessage) => {
@@ -82,7 +83,8 @@ export const createNativeStepServer = (
 		const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(120_000)])
 		void (async () => {
 			const { protocol, ...step } = await readRequest(request)
-			if (receipt !== undefined && protocol === undefined) {
+			const hasImages = step.harness === "codex" && (step.images?.length ?? 0) > 0
+			if (protocol === undefined && (receipt !== undefined || hasImages)) {
 				response.writeHead(400).end()
 				return
 			}

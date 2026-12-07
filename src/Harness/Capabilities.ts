@@ -88,7 +88,7 @@ export const harnessCapabilities = {
 		effort: "endpoint",
 		outputCap: { kind: "endpoint", managedModelMaximumTokens: 1_024 },
 	},
-	codex: { ...stepped, effort: "engine" },
+	codex: { ...stepped, images: { ...stepped.images, user: true }, effort: "engine" },
 	"claude-code": { ...stepped, effort: "engine" },
 	antigravity: { ...stepped, effort: "chat-gateway" },
 	"grok-build": { ...stepped, effort: "chat-gateway" },
