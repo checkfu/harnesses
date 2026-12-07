@@ -3,5 +3,25 @@
 		"harness": "deepseek",
 		"capability": "parallelTools",
 		"reason": "DeepSeek finishes the first ordinary tool before starting the second when both are proposed in one model response."
+	},
+	{
+		"harness": "deepseek",
+		"capability": "unattendedApprovalToolEvent",
+		"reason": "The engine returns an approval refusal to the model but emits no blocked tool event."
+	},
+	{
+		"harness": "deepseek",
+		"capability": "unattendedResultToolEvent",
+		"reason": "The engine returns an unattended custom-result refusal to the model but emits no blocked tool event."
+	},
+	{
+		"harness": "opencode",
+		"capability": "unattendedApprovalToolEvent",
+		"reason": "The engine returns an approval refusal to the model but emits no blocked tool event."
+	},
+	{
+		"harness": "opencode",
+		"capability": "unattendedResultToolEvent",
+		"reason": "The engine returns an unattended custom-result refusal to the model but emits no blocked tool event."
 	}
 ]

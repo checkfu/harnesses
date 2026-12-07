@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema"
 import { modelResponse, piPausePrompt } from "./messages.mjs"
 import {
 	conformanceModelOrigin,
-	conformanceHarnessOf,
+	conformanceSessionOf,
 	conformanceWorkspace,
 	readToolEvents,
 } from "./conformance/fixture.mjs"
@@ -134,6 +134,26 @@ const workspace = () => ({
 	writeScriptOutput: async () => undefined,
 })
 
+/** @param {DurableObjectStorage} storage @returns {import("@checkfu/harnesses").PiWorkspace} */
+const reportWorkspace = (storage) => ({
+	...workspace(),
+	declarations: async () =>
+		["read", "write"].map((name) => ({
+			name,
+			description: `Workspace ${name}`,
+			parameters: { type: "object" },
+		})),
+	call: async (_turn, call) => {
+		if (call.name !== "read") {
+			throw new Error("Unexpected workspace dispatch.")
+		}
+		decodeReport(call.arguments)
+		const count = Number(storage.kv.get("workspace-count") ?? 0)
+		storage.kv.put("workspace-count", count + 1)
+		return { content: [{ type: "text", text: "Report read." }], isError: false }
+	},
+})
+
 /**
  * @param {DurableObjectState} state
  * @returns {import("@checkfu/harnesses").HarnessSessionOptions}
@@ -161,17 +181,20 @@ const sessionOptions = (state) => {
 	const common = { state, workspace, usage, createMcp }
 	const providerConfig = { env: { ANTHROPIC_API_KEY: "fixture-model-key" } }
 	const name = state.id.name?.slice("host/".length) ?? ""
-	const conformanceHarness = conformanceHarnessOf(name)
-	if (conformanceHarness !== undefined) {
-		const baseUrl = conformanceModelOrigin(conformanceHarness)
+	const conformance = conformanceSessionOf(name)
+	if (conformance !== undefined) {
+		const baseUrl = conformanceModelOrigin(conformance)
 		const host = {
 			...common,
-			workspace: () => conformanceWorkspace(state.storage, workspace()),
+			workspace: () =>
+				conformance.suite === "approvals"
+					? reportWorkspace(state.storage)
+					: conformanceWorkspace(state.storage, workspace()),
 		}
 		// Use ordinary Messages endpoints so the wire contains the full history.
 		// Pi's direct Anthropic route can send only a thread continuation.
 		const config = { ...providerConfig, baseUrlOverrides: { anthropic: baseUrl } }
-		switch (conformanceHarness) {
+		switch (conformance.harness) {
 			case "pi":
 				return {
 					...host,
@@ -199,24 +222,7 @@ const sessionOptions = (state) => {
 				harness: "custom",
 				providerConfig,
 				custom: { endpoint, token, fetch: customBuiltinStep },
-				workspace: () => ({
-					...workspace(),
-					declarations: async () =>
-						["read", "write"].map((name) => ({
-							name,
-							description: `Workspace ${name}`,
-							parameters: { type: "object" },
-						})),
-					call: async (_turn, call) => {
-						if (call.name !== "read") {
-							throw new Error("Unexpected workspace dispatch.")
-						}
-						decodeReport(call.arguments)
-						const count = Number(state.storage.kv.get("workspace-count") ?? 0)
-						state.storage.kv.put("workspace-count", count + 1)
-						return { content: [{ type: "text", text: "Report read." }], isError: false }
-					},
-				}),
+				workspace: () => reportWorkspace(state.storage),
 			}
 		case "pi":
 			return {
@@ -327,7 +333,7 @@ export class Session extends DurableObject {
 	async fetch(request) {
 		const session = await this.#session
 		const pathname = new URL(request.url).pathname
-		if (pathname === "/custom-builtins/workspace-count") {
+		if (pathname.endsWith("/workspace-count")) {
 			return Response.json(this.ctx.storage.kv.get("workspace-count") ?? 0)
 		}
 		if (pathname.endsWith("/conformance-tool-events")) {
@@ -388,7 +394,7 @@ export default {
 			return env.RECEIPTS.getByName(path.slice(receiptPath.length)).fetch(request)
 		}
 		const name = path.split("/")[1] ?? ""
-		const harness = durableHarnesses.has(name) || conformanceHarnessOf(name) !== undefined
+		const harness = durableHarnesses.has(name) || conformanceSessionOf(name) !== undefined
 		return env.SESSIONS.getByName(`host/${harness ? name : "custom"}`).fetch(request)
 	},
 }

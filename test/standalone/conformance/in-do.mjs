@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { harnessCapabilities, turnOperationId } from "@checkfu/harnesses/session-protocol"
 import { modelResponse } from "../messages.mjs"
 import { conformancePath, durableHarnesses } from "./fixture.mjs"
-import knownGaps from "./known-gaps.json" with { type: "json" }
 
 const notes = ["Vancouver", "Toronto"]
 const calls = notes.map((note) => ({
@@ -22,14 +21,14 @@ const blocks = (messages, role, type) =>
 			: [],
 	)
 
-const messageText = (messages, role) =>
+export const messageText = (messages, role) =>
 	messages.filter((message) => message.role === role).flatMap(({ content }) =>
 		typeof content === "string"
 			? [content]
 			: content.filter(({ type }) => type === "text").map(({ text }) => text),
 	)
 
-const modelHistory = ({ messages }) => ({
+export const modelHistory = ({ messages }) => ({
 	uses: blocks(messages, "assistant", "tool_use"),
 	results: blocks(messages, "user", "tool_result"),
 })
@@ -65,7 +64,7 @@ const checkPublishedToolExchange = (events, harness) => {
 	}
 }
 
-const turn = (harness, number, text) => ({
+export const conformanceTurn = (harness, number, text) => ({
 	harness,
 	operationId: turnOperationId(number),
 	turn: number,
@@ -101,7 +100,7 @@ export const makeDurableConformance = () => {
 			const gaps = []
 			for (const harness of durableHarnesses) {
 				const path = conformancePath(harness)
-				const reply = await post(path, turn(harness, 1, initialPrompt))
+				const reply = await post(path, conformanceTurn(harness, 1, initialPrompt))
 				assert.equal(reply.reply?.text, completed, `${harness}: ${JSON.stringify(reply)}`)
 				assert.equal(reply.ok, true, harness)
 				const [firstRequest, completionRequest] = requests.get(harness)
@@ -124,7 +123,7 @@ export const makeDurableConformance = () => {
 			await restart()
 			for (const harness of durableHarnesses) {
 				const path = conformancePath(harness)
-				const reply = await post(path, turn(harness, 2, followUpPrompt))
+				const reply = await post(path, conformanceTurn(harness, 2, followUpPrompt))
 				assert.equal(reply.reply?.text, followUp, `${harness}: ${JSON.stringify(reply)}`)
 				assert.equal(requests.get(harness).length, 3, harness)
 				const { messages } = requests.get(harness)[2]
@@ -146,11 +145,7 @@ export const makeDurableConformance = () => {
 				process.stdout.write(`Durable conformance ${harness}: ${JSON.stringify(capabilities)}\n`)
 			}
 
-			assert.deepEqual(
-				gaps.sort(),
-				knownGaps.map(({ harness, capability }) => `${harness}.${capability}`).sort(),
-				"The executed conformance gaps changed.",
-			)
+			return gaps
 		},
 	}
 }
