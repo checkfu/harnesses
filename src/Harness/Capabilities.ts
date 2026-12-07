@@ -48,7 +48,7 @@ const stepped = {
 
 const native = {
 	...stepped,
-	images: { ...stepped.images, user: true },
+	images: { ...stepped.images, user: true, toolResult: true },
 	reasoningText: true,
 } as const
 

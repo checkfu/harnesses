@@ -91,7 +91,7 @@ const fixture = (history: CustomHarnessRequest["history"] = []) => {
 	const open = (
 		values = state,
 		startPreview?: StartRuntimePreview,
-		options?: Partial<Pick<Parameters<typeof openCustomHarness>[0], "endpoint" | "protocol" | "toolResultContent">>,
+		options?: Partial<Pick<Parameters<typeof openCustomHarness>[0], "endpoint" | "protocol" | "stepToolImages">>,
 	) =>
 		openCustomHarness({
 			ctx: {
@@ -145,7 +145,9 @@ it("pins a v2 operation across approval and restart and projects saved images on
 	const signal = new AbortController().signal
 	const endpoint = "https://harness.example/step"
 	const verdict = { ...reply, version: 2, thinking: "Checked both attachments." }
-	const readImage = vi.fn(() => stepAfterRestart.result.content)
+	const readImage = vi.fn(() => new Map([
+		[lookupCall.id, { content: stepAfterRestart.result.content, truncated: false }],
+	]))
 	send
 		.mockResolvedValueOnce(Response.json({ versions: [1, 2], image_models: [input.modelId] }))
 		.mockResolvedValueOnce(Response.json({ ...lookupCall, version: 2 }))
@@ -161,7 +163,7 @@ it("pins a v2 operation across approval and restart and projects saved images on
 	expect(Schema.is(CustomStepV2Cursor)(stored)).toBe(true)
 	expect(JSON.stringify(stored)).not.toContain(image.data)
 	const recovered = new Map(structuredClone([...state]))
-	const second = open(recovered, undefined, { ...v2, toolResultContent: readImage })
+	const second = open(recovered, undefined, { ...v2, stepToolImages: readImage })
 	const done = await second.settle(task, signal)
 	expect(done).toMatchObject({ ok: true, reply: { text: verdict.text, thinking: verdict.thinking } })
 	expect(await open(recovered).settle(task, signal)).toEqual(done)
@@ -175,7 +177,7 @@ it("pins a v2 operation across approval and restart and projects saved images on
 		text: "Before.\nAfter.",
 		content: [{ type: "text", text: "Before." }, { type: "image", ...image }, { type: "text", text: "After." }],
 	}] })
-	expect(readImage).toHaveBeenCalledExactlyOnceWith(task, lookupCall.id)
+	expect(readImage).toHaveBeenCalledExactlyOnceWith(task, [lookupCall.id])
 })
 
 it("continues a v1 operation using its original wire version after a v2 upgrade", async () => {
@@ -194,14 +196,16 @@ it("continues a v1 operation using its original wire version after a v2 upgrade"
 it("does not attach journal images to a replaced legacy discovery result", async () => {
 	const { open, send, tools, execute } = fixture()
 	const tool = savedSearchDeclaration(true)
-	const journal = vi.fn(() => stepAfterRestart.result.content)
+	const journal = vi.fn(() => new Map([
+		[lookupCall.id, { content: stepAfterRestart.result.content, truncated: false }],
+	]))
 	tools.mockResolvedValue([tool])
 	execute.mockResolvedValueOnce(stepAfterRestart)
 	send
 		.mockResolvedValueOnce(Response.json({ versions: [2], image_models: [input.modelId] }))
 		.mockResolvedValueOnce(Response.json({ ...lookupCall, version: 2, name: tool.name }))
 		.mockResolvedValueOnce(Response.json({ ...reply, version: 2 }))
-	expect(await open(undefined, undefined, { ...v2, toolResultContent: journal })
+	expect(await open(undefined, undefined, { ...v2, stepToolImages: journal })
 		.settle(input, new AbortController().signal)).toMatchObject({ ok: true })
 	const { tool_results } = v2Request(send.mock.calls[2]?.[1]?.body)
 	expect(tool_results).toMatchObject([{ is_error: true, text: LEGACY_DISCLOSURE_UNAVAILABLE }])

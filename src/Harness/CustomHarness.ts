@@ -28,9 +28,9 @@ import * as Ndjson from "effect/encoding/Ndjson"
 import type { WorkspaceToolResult } from "../Workspace/Tools.ts"
 import { failedHarnessTurn, interruptedTurn } from "./HarnessTurn.ts"
 import { hasImages } from "./ImageInput.ts"
+import { interleaveToolImages, type HarnessToolImage } from "./HarnessTools.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
 import { legacyConnectorDeclarations } from "./LegacyConnectorDiscovery.ts"
-import { boundedToolImages, interleaveToolImages, MAX_HARNESS_TOOL_IMAGE_CHARS } from "./HarnessTools.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
 import { openSteppedHarness } from "./SteppedHarness.ts"
 import type { CustomStepProtocol, SteppedHarnessContext, StepOutcome, StepRequest, ToolCall } from "./SteppedHarness.ts"
@@ -43,7 +43,7 @@ interface StepHttpEndpoint {
 	readonly protocol?: 2
 	readonly send?: typeof fetch
 	readonly startPreview?: StartRuntimePreview
-	readonly toolResultContent?: ReturnType<typeof makeHarnessToolActions>["resultContent"]
+	readonly stepToolImages?: ReturnType<typeof makeHarnessToolActions>["stepToolImages"]
 }
 
 const stringifyRequest = Schema.encodeSync(Schema.fromJsonString(CustomHarnessRequest))
@@ -251,25 +251,26 @@ const discoverProtocol = async (
 const requestBodyV2 = (
 	options: StepHttpEndpoint, request: StepRequest, turn: HarnessTurnRequest, protocol: CustomStepProtocol,
 ) => {
-	const read = protocol.images === true ? options.toolResultContent : undefined
 	const legacy = legacyConnectorDeclarations(request.tools)
-	let room = MAX_HARNESS_TOOL_IMAGE_CHARS
-	const toolResults = request.tool_results.toReversed().map((result) => {
-		if (read === undefined || legacy.has(result.name)) return result
-		const parts = read(turn, result.id)
-		const { retained, room: remaining } = boundedToolImages(parts, room)
-		room = remaining
-		const valid = retained.filter(({ data, mimeType }) => supportedImage({ data, media_type: mimeType }))
-		const truncated = result.truncated === true ||
-			valid.length !== parts.filter(({ type }) => type === "image").length
-		const content = valid.length === 0 ? undefined : interleaveToolImages(parts, valid, result.text.length)
-			.map((part) => part.type === "text" ? part : { type: part.type, data: part.data, media_type: part.mimeType })
+	const calls = request.tool_results.filter(({ name }) => !legacy.has(name)).map(({ id }) => id)
+	const projected = protocol.images === true && calls.length > 0 ? options.stepToolImages?.(turn, calls) : undefined
+	const toolResults = request.tool_results.map((result) => {
+		const images = projected?.get(result.id)
+		if (images === undefined) return result
+		const retained = images.content.filter((part): part is HarnessToolImage =>
+			part.type === "image" && supportedImage({ data: part.data, media_type: part.mimeType }))
+		const truncated = result.truncated === true || images.truncated ||
+			retained.length !== images.content.filter(({ type }) => type === "image").length
+		const content = retained.length > 0
+			? interleaveToolImages(images.content, retained, result.text.length)
+				.map((part) => part.type === "text" ? part : { type: part.type, data: part.data, media_type: part.mimeType })
+			: undefined
 		return {
 			...result,
 			...(truncated ? { truncated: true as const } : {}),
 			...(content === undefined ? {} : { content }),
 		}
-	}).reverse()
+	})
 	return stringifyRequestV2({
 		...request,
 		version: 2,

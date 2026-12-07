@@ -55,10 +55,15 @@ assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "user_messa
 	"antigravity",
 	"grok-build",
 ])
-assert.deepEqual(
-	HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "custom_tool_result")),
-	["pi", "deepseek", "opencode"],
-)
+assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "custom_tool_result")), [
+	"pi",
+	"deepseek",
+	"opencode",
+	"codex",
+	"claude-code",
+	"antigravity",
+	"grok-build",
+])
 assert.equal(harnessAcceptsImages("constructor", "user_message"), false)
 assert.deepEqual(
 	HARNESS_IDS.filter((id) => harnessCapabilities[id].images.mcp === "workspace-file"),
@@ -676,10 +681,22 @@ try {
 	assert.equal(ownerImagePause.calls[0].awaits, "result")
 	assert.equal(deepSeekRequests, beforeOwnerImage + 1)
 	await worker.dispose()
+	const probe = (path, id) => worker.dispatchFetch(
+		`http://standalone.test${path}/pending-result-images?id=${encodeURIComponent(id)}`,
+	)
+	const ownerImageCall = ownerImagePause.calls[0].tool_use_id
+	worker = startWorker(previousScript)
+	assert.equal((await probe(ownerImagePath, ownerImageCall)).status, 404)
+	assert.equal(deepSeekRequests, beforeOwnerImage + 1)
+	await worker.dispose()
 	worker = startWorker()
+	assert.deepEqual(await (await probe(ownerImagePath, ownerImageCall)).json(), { maxImages: 10 })
+	assert.equal(await (await probe(ownerImagePath, "tu_1_99")).json(), null)
+	assert.equal(deepSeekRequests, beforeOwnerImage + 1)
 	assert.equal(await post(worker, ownerImagePath + "/answer", {
-		id: ownerImagePause.calls[0].tool_use_id, answer: ownerImageAnswer,
+		id: ownerImageCall, answer: ownerImageAnswer,
 	}), "delivered")
+	assert.equal(await (await probe(ownerImagePath, ownerImageCall)).json(), null)
 	const ownerImageDone = await post(worker, ownerImagePath, ownerImageTurn)
 	assert.equal(ownerImageDone.reply?.text, "Installed DeepSeek reply.", JSON.stringify(ownerImageDone))
 	assert.equal(deepSeekRequests, beforeOwnerImage + 2)
@@ -701,6 +718,7 @@ try {
 	const textToolPause = await post(worker, textToolPath, textToolTurn)
 	assert.equal(textToolPause.ok, "paused", JSON.stringify(textToolPause))
 	const textToolId = textToolPause.calls[0].tool_use_id
+	assert.equal(await (await probe(textToolPath, textToolId)).json(), null)
 	const textOnlyImageAnswer = await worker.dispatchFetch(`http://standalone.test${textToolPath}/answer`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },

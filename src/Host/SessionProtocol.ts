@@ -2,6 +2,7 @@ export { chatGatewayEffortFormat, harnessCapabilities } from "../Harness/Capabil
 export type { HarnessCapability } from "../Harness/Capabilities.ts"
 export { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
 export { canonicalSessionOf, conversationName } from "../Harness/RuntimeConversation.ts"
+export { MAX_HARNESS_TOOL_IMAGE_CHARS, toolImageWireSize } from "../Protocol/ImageInput.ts"
 export {
 	AgentEffort,
 	HARNESS_IMAGE_MEDIA_TYPES,

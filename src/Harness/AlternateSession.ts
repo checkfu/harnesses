@@ -27,8 +27,10 @@ import {
 	resolveCustomManagedModel,
 } from "./AgentHarnessAdmission.ts"
 import { makeAlternateTurns } from "./AlternateTurns.ts"
+import type { ToolResultImageSupport } from "./AlternateTurns.ts"
 import { harnessCapabilities } from "./Capabilities.ts"
 import { withRepliesOnly } from "./HarnessTools.ts"
+import { MAX_HARNESS_TOOL_IMAGE_CHARS } from "../Protocol/ImageInput.ts"
 import { failedHarnessTurn, failedDriver } from "./HarnessTurn.ts"
 import { makeHarnessUsageReceipts } from "./HarnessUsageReceipts.ts"
 import { makeManagedToolHost } from "./ManagedToolHost.ts"
@@ -86,9 +88,14 @@ export interface AlternateSessionOptions {
 	) => ManagedConnectorSession | Promise<ManagedConnectorSession>
 }
 
+export interface AlternateHarnessSession extends RelayHarnessSession {
+	/** Read the image limits for this exact pending owner-supplied result, without answering it. */
+	readonly pendingToolResultImages: (toolUseId: string) => Effect.Effect<ToolResultImageSupport | null>
+}
+
 export const makeAlternateSession = (
 	options: AlternateSessionOptions,
-): Effect.Effect<RelayHarnessSession> =>
+): Effect.Effect<AlternateHarnessSession> =>
 	Effect.gen(function* () {
 		const raw = options.state
 		const { storage } = raw
@@ -107,14 +114,17 @@ export const makeAlternateSession = (
 				? options.deepSeekImages
 				: undefined
 		const maxDeepSeekImages = options.deepSeekImages?.maxInputImages ?? 8
-		const toolResultImageSupport = (request: HarnessTurnRequest) => {
-			if (request.harness === "opencode") return hasVisionModel(request) ? {} : undefined
+		const smallToolImageBudget: ToolResultImageSupport = { maxImageChars: MAX_HARNESS_TOOL_IMAGE_CHARS }
+		const toolResultImageSupport = (request: HarnessTurnRequest): ToolResultImageSupport | undefined => {
 			if (request.harness === "deepseek") {
 				return deepSeekImages(request) === undefined ? undefined : { maxImages: maxDeepSeekImages }
 			}
+			if (isAgentHarness(request.harness) && harnessCapabilities[request.harness].images.toolResult) {
+				return hasVisionModel(request) ? smallToolImageBudget : undefined
+			}
 			if (!isExternalCustomV2(request) || customDigest === undefined) return undefined
 			const protocol = readCustomStepProtocol(storage.kv, request.operationId)
-			return protocol?.endpointDigest === customDigest && protocol.images === true ? {} : undefined
+			return protocol?.endpointDigest === customDigest && protocol.images === true ? smallToolImageBudget : undefined
 		}
 		const hasInlineToolImages = (request: HarnessTurnRequest) =>
 			toolResultImageSupport(request) !== undefined || (isAgentHarness(request.harness) &&
@@ -268,7 +278,7 @@ export const makeAlternateSession = (
 								format: format === "openai-completions" ? "chat-completions" : format,
 							},
 							pricing: snapshotRequestPricing(pricing.model, pricing.evidence),
-							...(hasInlineToolImages(first) ? { toolResultContent: actions.resultContent } : {}),
+							...(hasInlineToolImages(first) ? { stepToolImages: actions.stepToolImages } : {}),
 							relay,
 							send,
 							toolLimitReached: toolLimit.reached,
@@ -387,7 +397,7 @@ export const makeAlternateSession = (
 							endpoint: custom.endpoint,
 							token: custom.token,
 							...(custom.protocol === undefined ? {} : { protocol: custom.protocol }),
-							toolResultContent: actions.resultContent,
+							stepToolImages: actions.stepToolImages,
 							...(custom.fetch === undefined ? {} : { send: custom.fetch }),
 							history: (request) => alternate.history(request),
 							restoreWorkspace: actions.restoreWorkspace,
@@ -398,7 +408,13 @@ export const makeAlternateSession = (
 			actions,
 			{
 				supportsImageInput,
-				toolResultImageSupport,
+				toolResultImageSupport: (request) => {
+					const support = toolResultImageSupport(request)
+					if (support === undefined || !("maxImageChars" in support) || request.harness === "opencode") {
+						return support
+					}
+					return { maxImageChars: actions.ownerToolImageRoom(request) }
+				},
 				checkModelCredential: async (request, signal) => {
 					const id = request.modelCredentialId
 					const provider = harnessModelProvider(
@@ -444,6 +460,8 @@ export const makeAlternateSession = (
 				Effect.flatMap(Effect.sync(() => alternate.answerCall(toolUseId, answer)), (outcome) =>
 					typeof outcome === "string" ? Effect.succeed(outcome) : Effect.fail(outcome),
 				),
+			pendingToolResultImages: (toolUseId) =>
+				Effect.sync(() => alternate.pendingToolResultImages(toolUseId)),
 			closeUnsubmittedTurn: (operation: string) =>
 				Effect.sync(() => alternate.closeUnsubmitted(operation)),
 			alarm: () =>

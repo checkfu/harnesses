@@ -15,7 +15,7 @@ import type { HarnessActionAnswer, HarnessTurnOutcome, McpServerError } from "./
 import type { makeTurnPreviews } from "./TurnPreviews.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
 import type { ProjectLegacyDiscovery } from "./HarnessTools.ts"
-import { boundedToolImages, harnessToolImages, MAX_HARNESS_TOOL_IMAGE_CHARS } from "./HarnessTools.ts"
+import { boundedToolImages, harnessToolImages } from "./HarnessTools.ts"
 import type { SqliteTurnFence } from "../Pi/TurnFence.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
 import { failedHarnessTurn, interruptedTurn, unavailableModelCredential } from "./HarnessTurn.ts"
@@ -41,13 +41,15 @@ const IMAGES_UNSUPPORTED = {
 	error_type: "image_input_unsupported",
 	message: "Choose a harness and model that support images, or send text only.",
 }
-type ToolResultImageSupport = { readonly maxImages?: number }
+export type ToolResultImageSupport =
+	| { readonly maxImages: number }
+	| { readonly maxImageChars: number }
 const toolAnswerImageLimit = (
 	answer: Extract<typeof HarnessActionAnswer.Type, { type: "result" }>,
 	support: ToolResultImageSupport,
 ) => {
 	const input = { text: answer.text, images: answer.images }
-	if (support.maxImages !== undefined) {
+	if ("maxImages" in support) {
 		if ((answer.images?.length ?? 0) > support.maxImages) {
 			return {
 				error_type: "images_too_large",
@@ -57,10 +59,10 @@ const toolAnswerImageLimit = (
 		return imageInputLimit(input)
 	}
 	const images = harnessToolImages(answer.images)
-	const { retained } = boundedToolImages(images, MAX_HARNESS_TOOL_IMAGE_CHARS)
+	const { retained } = boundedToolImages(images, support.maxImageChars)
 	return retained.length === images.length ? imageInputLimit(input) : {
 		error_type: "images_too_large",
-		message: "The images in this tool result exceed the 128 KiB tool image budget. Send fewer or smaller images.",
+		message: "The images exceed the available tool result image budget. Send fewer or smaller images.",
 	}
 }
 const zeroUsage: ModelUsage = { input_tokens: 0, output_tokens: 0 }
@@ -135,7 +137,7 @@ export const makeAlternateTurns = (
 	open: (request: AlternateTurnRequest) => Promise<HarnessTurnDriver>,
 	actions: Pick<
 		ReturnType<typeof makeHarnessToolActions>,
-		"ready" | "events" | "answerCall" | "confirmLegacyEvents"
+		"ready" | "events" | "answerCall" | "awaitsResult" | "confirmLegacyEvents"
 	>,
 	runtime: RuntimeControls,
 	previews?: Pick<ReturnType<typeof makeTurnPreviews>, "start">,
@@ -210,6 +212,18 @@ export const makeAlternateTurns = (
 		return exchanges.reverse()
 	}
 	const storedPause = (id: string) => readPause(storage.kv, pauseKey(id))
+	const pendingToolResultImages = (id: string): ToolResultImageSupport | null => {
+		const call = toolUseOf(id)
+		if (call === undefined || !actions.awaitsResult(id)) return null
+		const operation = turnOperationId(call.turn)
+		const pause = storedPause(operation)
+		if (receipt(operation) !== undefined ||
+			!pause?.outcome.calls.some((entry) => entry.tool_use_id === id && entry.awaits === "result")) {
+			return null
+		}
+		const admitted = request(operation)
+		return admitted === undefined ? null : runtime.toolResultImageSupport?.(admitted) ?? null
+	}
 	const reported = (id: string) => new Set(readReported(storage.kv, eventKey(id)) ?? [])
 	const reportedMcpErrors = (id: string) =>
 		new Set(readReportedMcpErrors(storage.kv, mcpErrorKey(id)) ?? [])
@@ -575,6 +589,7 @@ export const makeAlternateTurns = (
 		history,
 		pauseUsage,
 		answerCall,
+		pendingToolResultImages,
 		run,
 		closeUnsubmitted: (id: string) => {
 			if (storedRequest(id) !== undefined) {

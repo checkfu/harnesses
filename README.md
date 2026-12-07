@@ -11,7 +11,7 @@ Run coding agents on Cloudflare Workers with one session API for streaming repli
 ## Get started
 
 ```sh
-npm install @checkfu/harnesses effect@4.1.7
+npm install @checkfu/harnesses effect@4.2.1
 ```
 
 If npm has `engine-strict` enabled, use Node 26.4 or later for OpenCode's dependencies.
@@ -22,7 +22,7 @@ Enable `nodejs_compat`. Run `makeHarnessSession` inside a SQLite Durable Object 
 
 Use `/alchemy` with Alchemy or `/workerd` with Rolldown. Import turn schemas from `/session-protocol` and model selection helpers from `/providers`.
 
-Pi, OpenCode, Claude Code, Codex, Antigravity, Grok Build, and DeepSeek can send turn images to vision models. DeepSeek needs a Cloudflare Images binding passed as `deepSeekImages.binding`. Container harnesses need an image build that advertises image input. Pi also accepts images in custom tool results.
+For image support, check `harnessCapabilities` from `/session-protocol` and choose a vision model. DeepSeek takes a Cloudflare Images binding as `deepSeekImages.binding`. Container harnesses use an image build that advertises image input.
 
 Build `container/Dockerfile` from the installed package. For plain Wrangler Workers, import `makeCloudflareNativeContainer` from `/cloudflare-container` and pass the Durable Object's container, storage and egress entrypoint. Keep one adapter on the Durable Object and submit one step at a time. For Alchemy, use `makeNativeContainer` from `/alchemy`.
 With a matching image, a Durable Object can recover a completed step whose receipt reached storage before the restart. An uncertain step is interrupted without another model request.

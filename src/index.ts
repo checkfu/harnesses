@@ -8,6 +8,7 @@ export type {
 } from "./Harness/Session.ts"
 export { makeAlternateSession } from "./Harness/AlternateSession.ts"
 export type {
+	AlternateHarnessSession,
 	AlternateSessionOptions,
 	HarnessProviderEndpoint,
 } from "./Harness/AlternateSession.ts"

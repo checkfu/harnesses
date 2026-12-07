@@ -43,7 +43,7 @@ const fixture = (inlineImages = false) => {
 	const data = new Map<string, unknown>()
 	const cancelled = new Set<string>()
 	const calls = turnCalls()
-	const open = (state = data) =>
+	const open = (state = data, supportsImages = inlineImages) =>
 		makeHarnessToolActions(
 			{
 				kv: {
@@ -57,7 +57,7 @@ const fixture = (inlineImages = false) => {
 			},
 			(operation) => cancelled.has(operation),
 			() => calls,
-			() => inlineImages,
+			() => supportsImages,
 		)
 	return { open, cancelled, calls, snapshot: () => structuredClone(data) }
 }
@@ -582,7 +582,9 @@ it("replays inline images between their original captions", async () => {
 		kind: "result",
 		result: { content, isError: false },
 	})
-	expect(open(snapshot()).resultContent(selected, call.id)).toEqual(content)
+	expect(open(snapshot()).stepToolImages(selected, [call.id]).get(call.id)).toEqual({
+		content, truncated: false,
+	})
 	expect(execute).toHaveBeenCalledOnce()
 })
 
@@ -599,16 +601,47 @@ it("retains an admitted image for private replay without adding it to public too
 		truncated: true,
 	})
 	const reopened = open(snapshot())
-	expect(reopened.resultContent(selected, call.id)).toEqual([caption, image])
-	expect(reopened.resultContent({ ...selected, turn: 2, operationId: "turn:2" }, call.id)).toEqual(
-		[],
-	)
+	expect(reopened.stepToolImages(selected, [call.id]).get(call.id)).toEqual({
+		content: [caption, image], truncated: false,
+	})
+	expect(reopened.stepToolImages({ ...selected, turn: 2, operationId: "turn:2" }, [call.id]).size).toBe(0)
 	expect(reopened.events(selected)).toMatchObject([
 		{ type: "tool_use", tool_use_id: "tu_1_1" },
 		{ type: "tool_result", tool_use_id: "tu_1_1", truncated: true, content: [caption] },
 	])
 	expect(JSON.stringify(reopened.events(selected))).not.toContain(image.data)
 	expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it("uses the durable owner image budget after recovery and gives owner images priority over later results", async () => {
+	const { open, snapshot } = fixture()
+	const selected = { ...request, harness: "codex" }
+	const old = open()
+	const parked = await old.invoke(selected, call, resultTool, signal())
+	if (parked.kind !== "paused") throw new Error("Expected the old runtime to park the tool.")
+	const state = snapshot()
+	const current = open(state, true)
+	const ownerImage = { ...image, data: "A".repeat(80_000) }
+	const maximum = current.ownerToolImageRoom(selected)
+	const answer = {
+		type: "result" as const, text: "This is the owner's image.", is_error: true,
+		images: [{ data: ownerImage.data, media_type: "image/png" as const }],
+	}
+	expect(current.answerCall(parked.action.tool_use_id, answer)).toBe("delivered")
+	expect(current.answerCall(parked.action.tool_use_id, answer)).toBe("delivered")
+	const restarted = open(state, true)
+	expect(restarted.ownerToolImageRoom(selected)).toBe(maximum - 80_128)
+	await restarted.invoke(selected, call, resultTool, signal())
+	const connector = { ...call, id: "connector-call" }
+	await restarted.invoke(selected, connector, {
+		name: "lookup", server: "reports", awaits: null,
+		execute: async () => ({ content: [caption, { ...image, data: "B".repeat(80_000) }], isError: false }),
+	}, signal())
+	const projected = restarted.stepToolImages(selected, [call.id, connector.id])
+	expect(projected.get(call.id)).toEqual({
+		content: [{ type: "text", text: answer.text }, ownerImage], truncated: false,
+	})
+	expect(projected.get(connector.id)).toEqual({ content: [caption], truncated: true })
 })
 
 it("reopens a resumable script on the same durable call and cannot reinterpret it as an ordinary tool", async () => {
@@ -684,7 +717,7 @@ it("keeps a script’s tool results private and isolates their call IDs from mod
 	})
 	const reopened = open(snapshot())
 	expect(reopened.events(request)).toEqual([])
-	expect(reopened.resultContent(request, call.id)).toEqual([])
+	expect(reopened.stepToolImages(request, [call.id]).size).toBe(0)
 	await expect(reopened.invoke(request, call, privateTool, signal(), "private")).resolves.toEqual({
 		kind: "result",
 		result: privateOutput,
