@@ -5,6 +5,7 @@ import type {
 	NativeStepResult,
 	nativeToolAliases,
 } from "../../src/Protocol/Native.ts"
+import { MAX_TOOL_INPUT_JSON_LENGTH } from "../../src/Protocol/SessionFields.ts"
 import { openStepMcp } from "./StepMcp.ts"
 
 type Step = Pick<NativeStepRequest, "instructions" | "input" | "history" | "tools" | "results">
@@ -44,6 +45,12 @@ export const runManagedStep = async (
 			const name = names.get(alias)
 			if (name === undefined) {
 				throw new Error("The engine called an unavailable Checkfu tool.")
+			}
+			if (JSON.stringify(arguments_).length > MAX_TOOL_INPUT_JSON_LENGTH) {
+				return {
+					text: `The arguments to ${name} are over ${MAX_TOOL_INPUT_JSON_LENGTH} characters. Send a shorter call.`,
+					isError: true,
+				}
 			}
 			observed.resolve({ type: "tool_call", id: randomUUID(), name, arguments: arguments_ })
 			await setTimeout(120_000, undefined, { signal: AbortSignal.any([active, requested]) })
