@@ -108,6 +108,7 @@ export const makeAlternateSession = (
 				: undefined
 		const maxDeepSeekImages = options.deepSeekImages?.maxInputImages ?? 8
 		const toolResultImageSupport = (request: HarnessTurnRequest) => {
+			if (request.harness === "opencode") return hasVisionModel(request) ? {} : undefined
 			if (request.harness === "deepseek") {
 				return deepSeekImages(request) === undefined ? undefined : { maxImages: maxDeepSeekImages }
 			}

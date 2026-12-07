@@ -9,6 +9,7 @@ import type { SettleUsageInput } from "../Pi/ModelUsageCalls.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
 import { readNativeBody } from "./Native/NativeBody.ts"
 import { openCodeOperationOf } from "./OpenCodeToolPauses.ts"
+import { restoreOpenCodeImageErrors } from "./OpenCodeImageResults.ts"
 import {
 	meteredModelStream,
 	modelRequestCost,
@@ -32,6 +33,9 @@ const decodePayload = Schema.decodeUnknownSync(
 
 const decodeObject = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
 const terminalKey = "checkfu/opencode/provider-terminal"
+const decodeImageErrors = Schema.decodeUnknownSync(
+	Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Array(Schema.String)])),
+)
 
 export const openCodeRequestUsage = (options: {
 	readonly endpoint: URL
@@ -72,11 +76,13 @@ export const openCodeRequestUsage = (options: {
 	return {
 		recover,
 		endingOf,
-		mark: (request: SessionRequest, boundary: string | undefined) => {
+		mark: (request: SessionRequest, boundary: string | undefined, imageErrors: ReadonlyArray<string> | undefined) => {
 			if (boundary !== undefined) {
 				// Request options survive provider retries and compaction's transcript reduction.
 				// The transport removes the identifier before it sends the provider request.
-				request.options.metadata = { user_id: boundary }
+				request.options.metadata = {
+					user_id: imageErrors === undefined ? boundary : JSON.stringify([boundary, imageErrors]),
+				}
 			}
 		},
 		fetch: async (input: Request | URL | string, init?: RequestInit): Promise<Response> => {
@@ -93,8 +99,9 @@ export const openCodeRequestUsage = (options: {
 			const payload = { ...decodeObject(body) }
 			const {
 				model,
-				metadata: { user_id: message },
+				metadata: { user_id: metadata },
 			} = decodePayload(payload)
+			const [message, imageErrors] = metadata.startsWith("[") ? decodeImageErrors(metadata) : [metadata, []] as const
 			const operation = openCodeOperationOf(message)
 			const owner = operation === undefined ? undefined : options.readRequest(operation)
 			if (owner === undefined || owner.modelId !== model) {
@@ -122,7 +129,6 @@ export const openCodeRequestUsage = (options: {
 			if (inFlight || previousFailure !== undefined) {
 				throw new Error("OpenCode could not account for another request in this turn segment.")
 			}
-			delete payload["metadata"]
 			const dispatch = options.dispatch
 			const headers = new Headers(request.headers)
 			headers.delete("content-length")
@@ -136,13 +142,6 @@ export const openCodeRequestUsage = (options: {
 					headers.set(name, value)
 				}
 			}
-			const upstreamRequest = new Request(dispatch?.endpoint ?? request.url, {
-				method: "POST",
-				body: JSON.stringify({ ...payload, model: dispatch?.model ?? model }),
-				headers,
-				signal,
-				redirect: "manual",
-			})
 			const pricing = dispatch?.pricing ?? providerModelPrice("anthropic", model)
 			const request_id = crypto.randomUUID()
 			let dispatched = false
@@ -160,6 +159,25 @@ export const openCodeRequestUsage = (options: {
 			})
 			assertActive()
 			inFlight = true
+			let upstreamRequest: Request
+			try {
+				delete payload["metadata"]
+				if (imageErrors.length > 0) {
+					const messages = await restoreOpenCodeImageErrors(payload["messages"], imageErrors)
+					if (messages !== undefined) payload["messages"] = messages
+					assertActive()
+				}
+				upstreamRequest = new Request(dispatch?.endpoint ?? request.url, {
+					method: "POST",
+					body: JSON.stringify({ ...payload, model: dispatch?.model ?? model }),
+					headers,
+					signal,
+					redirect: "manual",
+				})
+			} catch (error) {
+				inFlight = false
+				throw error
+			}
 			try {
 				await receipts.begin(
 					{

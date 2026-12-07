@@ -11,6 +11,10 @@ const approve = { type: "confirmation", allow: true, deny_message: "" }
 const deny = { type: "confirmation", allow: false, deny_message: denial }
 const supply = { type: "result", text: ownerResult, is_error: false }
 const unattended = { approvals: "refuse", custom_tools: "refuse" }
+const fixtureImage = {
+	media_type: "image/png",
+	data: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGOQDD1BEmIY1TCqYfhqAAAf1jYQ+DKwBwAAAABJRU5ErkJggg==",
+}
 
 const cases = [
 	{ id: "approve", tool: read, answer: approve, executions: 1, result: /Report read\./u },
@@ -29,6 +33,19 @@ const cases = [
 		executions: 0,
 		result: /Owner supplied the held report\./u,
 	},
+	...[
+		{ id: "held-image-result", isError: false },
+		{ id: "held-image-error", isError: true },
+	].map(({ id, isError }) => ({
+		id,
+		harness: "opencode",
+		tool: external,
+		answer: { ...supply, is_error: isError, images: [fixtureImage] },
+		executions: 0,
+		result: /Owner supplied the held report\./u,
+		isError,
+		image: true,
+	})),
 	{
 		id: "unattended-approval",
 		tool: read,
@@ -50,6 +67,9 @@ const cases = [
 const prompt = ({ id }) => `Run the approval fixture ${id}.`
 const replyText = ({ id }) => `Finished the approval fixture ${id}.`
 const modelToolId = ({ id }) => `toolu_approval_${id.replaceAll("-", "_")}`
+const originalToolId = (scenario) => scenario.id === "held-image-error"
+	? modelToolId(scenario).replace("_approval_", ".approval.")
+	: modelToolId(scenario)
 const toolConfig = (scenario) => ({
 	...(scenario.tool === read
 		? { builtins: { tools: { read: { policy: "always_ask" }, write: { enabled: false } } } }
@@ -82,6 +102,13 @@ const checkTerminal = (outcome, scenario, wire, label) => {
 	assert.equal(results[0].tool_use_id, modelToolId(scenario), label)
 	assert.equal(results[0].is_error ?? false, scenario.isError ?? false, label)
 	assert.match(JSON.stringify(results[0].content), scenario.result, label)
+	if (scenario.image) {
+		assert.equal(wire[1].metadata, undefined, `${label}: provider request included private metadata`)
+		assert.deepEqual(results[0].content, [
+			{ type: "text", text: ownerResult },
+			{ type: "image", source: { type: "base64", ...fixtureImage } },
+		], label)
+	}
 }
 
 const hasBlockedToolEvent = (outcome, scenario, label) => {
@@ -115,7 +142,7 @@ export const makeApprovalConformance = () => {
 				observed.set(key(harness, scenario), wire)
 				if (wire.length === 1) {
 					assert.ok(payload.tools.some(({ name }) => name === scenario.tool.name))
-					return { id: modelToolId(scenario), ...scenario.tool }
+					return { id: originalToolId(scenario), ...scenario.tool }
 				}
 				assert.equal(wire.length, 2, key(harness, scenario))
 				return replyText(scenario)
@@ -126,6 +153,7 @@ export const makeApprovalConformance = () => {
 			const gaps = []
 			for (const harness of durableHarnesses) {
 				for (const scenario of cases) {
+					if (scenario.harness !== undefined && scenario.harness !== harness) continue
 					const path = conformancePath(harness, scenario.id)
 					const label = key(harness, scenario)
 					const turn = { ...conformanceTurn(harness, 1, prompt(scenario)), ...toolConfig(scenario) }
@@ -167,6 +195,7 @@ export const makeApprovalConformance = () => {
 					"delivered",
 					label,
 				)
+				if (scenario.image) await restart()
 				const terminal = await post(`${path}/recover`, { ...recover, segment: 2 })
 				checkTerminal(terminal, scenario, wire(), label)
 				const [result, ...duplicateResults] = (terminal.tool_events ?? []).filter(

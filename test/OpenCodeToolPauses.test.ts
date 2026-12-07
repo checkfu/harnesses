@@ -2,6 +2,7 @@ import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../src/Protocol/SessionFields.ts"
 import type { SessionRequest } from "@opencode/plugin/promise/session"
 import { expect, it, vi } from "vitest"
 import type { HarnessToolHost } from "../src/Harness/HarnessTools.ts"
+import { openCodeImageFingerprint } from "../src/Harness/OpenCodeImageResults.ts"
 import { openCodeToolContent, openCodeToolPauses } from "../src/Harness/OpenCodeToolPauses.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 
@@ -21,6 +22,7 @@ it.each([
 	{ truncated: true, image: false, isError: true },
 	{ truncated: false, image: true, isError: false },
 	{ truncated: true, image: true, isError: false },
+	{ truncated: true, image: true, isError: true },
 ])(
 	"restores an OpenCode tool result with truncated=$truncated, image=$image, error=$isError",
 	async ({ truncated, image, isError }) => {
@@ -54,8 +56,8 @@ it.each([
 		const stop = vi.fn(async () => true)
 		const signal = new AbortController().signal
 		await started.prepare(turn, signal, stop)
-		const call = { id: "native-message:provider-call", name: "lookup", arguments: {} }
-		const marker = started.record(turn.operationId, "provider-call", call, {
+		const call = { id: "native-message:provider.call", name: "lookup", arguments: {} }
+		const marker = started.record(turn.operationId, "provider.call", call, {
 			awaits: "confirmation",
 			tool_use_id: "tu_1_1",
 			name: call.name,
@@ -71,7 +73,7 @@ it.each([
 					content: [
 						{
 							type: "tool-result",
-							id: "provider-call",
+							id: "provider.call",
 							name: call.name,
 							result: { type: "text", value: marker },
 						},
@@ -79,10 +81,15 @@ it.each([
 				},
 			],
 		}
-		await open().protect(modelRequest)
+		const recovered = open()
+		const errors = await recovered.protect(modelRequest)
+		expect(errors).toEqual(image && isError ? [await openCodeImageFingerprint("provider_call", [
+			{ type: "text", text: expected },
+			{ type: "file", mime: "image/png", uri: "data:image/png;base64,iVBORw==" },
+		])] : undefined)
 		expect(modelRequest.messages[0]?.content[0]).toEqual({
 			type: "tool-result",
-			id: "provider-call",
+			id: "provider.call",
 			name: call.name,
 			result: image
 				? {

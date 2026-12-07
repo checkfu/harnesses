@@ -7,6 +7,8 @@ import { modelToolContent, modelToolText } from "./HarnessTools.ts"
 import type { HarnessToolHost } from "./HarnessTools.ts"
 import { nativeOperationId } from "./HarnessTurn.ts"
 import type { HarnessParkedOutcome } from "./HarnessTurn.ts"
+import { openCodeImageFingerprint, openCodeProviderToolId } from "./OpenCodeImageResults.ts"
+import type { OpenCodeToolResult } from "./OpenCodeImageResults.ts"
 
 type DurableStorage = WorkerObjectState["storage"]
 type Storage = Pick<DurableStorage, "transactionSync"> & {
@@ -53,11 +55,6 @@ export const cancelOpenCodeOperation = (storage: Storage, operation: string) => 
 }
 const waitForNativeStop = () => new Promise<never>(() => {})
 
-type ToolResult = Extract<
-	SessionRequest["messages"][number],
-	{ readonly role: "tool" }
->["content"][number]
-
 export const openCodeToolContent = (
 	result: WorkspaceToolResult,
 	truncated?: true,
@@ -72,7 +69,7 @@ export const openCodeToolContent = (
 	)
 }
 
-const markerOf = ({ result }: ToolResult): string | undefined => {
+const markerOf = ({ result }: OpenCodeToolResult): string | undefined => {
 	const value =
 		typeof result.value === "string"
 			? result.value
@@ -125,6 +122,7 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 			return waitForNativeStop()
 		}
 		const pending = new Set<string>()
+		const imageErrors = new Set<OpenCodeToolResult>()
 		request.messages = request.messages.flatMap<SessionRequest["messages"][number]>((message) => {
 			if (message.metadata?.["notice"] === "restart") {
 				return []
@@ -138,7 +136,7 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 			if (message.role !== "tool") {
 				return [message]
 			}
-			const content = message.content.map((part): ToolResult => {
+			const content = message.content.map((part): OpenCodeToolResult => {
 				const marker = markerOf(part)
 				if (marker === undefined) {
 					return part
@@ -159,14 +157,14 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 				}
 				const result = saved.result
 				const content = openCodeToolContent(result)
-				return {
+				const restored: OpenCodeToolResult = {
 					...part,
-					result: result.isError
-						? { type: "error", value: modelToolText(result) }
-						: typeof content === "string"
-							? { type: "text", value: content }
-							: { type: "content", value: content },
+					result: typeof content === "string"
+						? { type: result.isError ? "error" : "text", value: content }
+						: { type: "content", value: content },
 				}
+				if (typeof content !== "string" && result.isError) imageErrors.add(restored)
+				return restored
 			})
 			return [Object.assign(message, { content })]
 		})
@@ -174,6 +172,31 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 			getGate(operation).resolve([...pending])
 			return waitForNativeStop()
 		}
+		// Media and error are exclusive in the pinned OpenCode result type. Carry
+		// the error separately from the transcript, including through compaction.
+		if (imageErrors.size === 0) return undefined
+		const errors: string[] = []
+		const ids = new Set([...imageErrors].map((part) => openCodeProviderToolId(part.id)))
+		const seen = new Map<string, boolean>()
+		for (const message of request.messages) {
+			if (message.role !== "tool") continue
+			for (const part of message.content) {
+				const id = openCodeProviderToolId(part.id)
+				if (part.result.type !== "content" || !ids.has(id)) continue
+				const key = await openCodeImageFingerprint(id, part.result.value)
+				const isError = imageErrors.has(part)
+				if (key === undefined) {
+					if (isError) throw new Error("OpenCode could not identify an image tool result.")
+					continue
+				}
+				if (seen.has(key) && (isError || seen.get(key))) {
+					throw new Error("OpenCode found ambiguous image tool results.")
+				}
+				seen.set(key, isError)
+				if (isError) errors.push(key)
+			}
+		}
+		return errors
 	}
 	return {
 		active,
