@@ -11,6 +11,7 @@ import {
 	NATIVE_STEP_RECEIPTS,
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_CODEX_USER_IMAGES,
+	NATIVE_MANAGED_USER_IMAGES,
 	NativeStepImagesUnsupported,
 	NativeCapabilities,
 	NativeFailureReason,
@@ -159,17 +160,21 @@ export const makeNativeContainer = (
 		return {
 			step: (request: NativeStepDispatch) =>
 				Effect.gen(function* () {
-					const legacyBody = encodeStep(request)
+					const step = { ...request }
+					if ("images" in step && step.images?.length === 0) delete step.images
+					const legacyBody = encodeStep(step)
 					if (limit.encode(legacyBody).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}
 					const { token, protocol, features } = yield* ready
-					if (request.harness === "codex" && (request.images?.length ?? 0) > 0 &&
-						!features.has(NATIVE_CODEX_USER_IMAGES)) {
+					const imageFeature = request.harness === "codex"
+						? NATIVE_CODEX_USER_IMAGES
+						: NATIVE_MANAGED_USER_IMAGES
+					if ("images" in request && (request.images?.length ?? 0) > 0 && !features.has(imageFeature)) {
 						return yield* Effect.fail(new NativeStepImagesUnsupported())
 					}
 					const receiptToken = features.has(NATIVE_STEP_RECEIPTS) ? request[nativeStepReceiptToken] : undefined
-					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...request, protocol })
+					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...step, protocol })
 					if (protocol !== undefined && limit.encode(body).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}

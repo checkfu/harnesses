@@ -10,6 +10,7 @@ import {
 	NativeTranscriptAppend,
 	NativeTranscriptKey,
 	nativeToolAliases,
+	managedStepPrompt,
 } from "../../Protocol/Native.ts"
 import type { NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
 import {
@@ -52,6 +53,7 @@ interface Lease {
 	readonly observed: NativeModelScope["observed"]
 	readonly pricing: NativeModelScope["pricing"]
 	readonly toolContent?: NativeModelScope["toolContent"]
+	readonly inputImageCount?: number
 	readonly startPreview?: () => RuntimeResponsePreview | undefined
 	readonly receipt?: {
 		readonly token: string
@@ -213,6 +215,7 @@ export const makeNativeRelay = (options: {
 			let response: symbol | undefined
 			let ending: MeteredReplyEnding | undefined
 			let credentialRejected = false
+			let imagesRejected = false
 			const scope: NativeModelScope = {
 				session,
 				turn: lease.step.turn,
@@ -262,20 +265,29 @@ export const makeNativeRelay = (options: {
 							scope,
 							lease.step.harness === "grok-build",
 							lease.step.effort,
+							lease.inputImageCount === undefined ? undefined : {
+								count: lease.inputImageCount,
+								prompt: managedStepPrompt(lease.step),
+								rejected: () => imagesRejected,
+								reject: () => { imagesRejected = true },
+							},
 						)
 					: makeNativeModel(lease.binding, scope)
 			const current = {
 				...lease,
 				token,
 				tools,
-				fetchModel: async (request: Request) =>
-					ending?.type === "refusal" ? stoppedAfterProviderRefusal() : fetchModel(request),
+				fetchModel: async (request: Request) => {
+					if (imagesRejected) return new Response(null, { status: 422 })
+					return ending?.type === "refusal" ? stoppedAfterProviderRefusal() : fetchModel(request)
+				},
 			} satisfies Lease
 			admitted = current
 			return {
 				token: current.token,
 				ending: () => ending,
 				credentialRejected: () => credentialRejected,
+				imagesRejected: () => imagesRejected,
 				previewOrigin: (text: string) =>
 					completed?.matches(text) === true ? completed.startedAt : undefined,
 				close: () => {

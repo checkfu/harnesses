@@ -90,8 +90,8 @@ export const harnessCapabilities = {
 	},
 	codex: { ...stepped, images: { ...stepped.images, user: true }, effort: "engine" },
 	"claude-code": { ...stepped, effort: "engine" },
-	antigravity: { ...stepped, effort: "chat-gateway" },
-	"grok-build": { ...stepped, effort: "chat-gateway" },
+	antigravity: { ...stepped, images: { ...stepped.images, user: true }, effort: "chat-gateway" },
+	"grok-build": { ...stepped, images: { ...stepped.images, user: true }, effort: "chat-gateway" },
 } as const satisfies Readonly<Record<AgentHarness, HarnessCapability>>
 
 /** Effort field used on the Antigravity and Grok Build Chat Completions routes. */

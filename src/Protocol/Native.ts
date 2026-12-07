@@ -15,6 +15,7 @@ export const NATIVE_FAILURE_HEADER = "x-checkfu-native-failure"
 export const NATIVE_STEP_RECEIPT_HEADER = "x-checkfu-native-step-receipt"
 export const NATIVE_STEP_RECEIPTS = "step-receipts"
 export const NATIVE_CODEX_USER_IMAGES = "codex-user-images"
+export const NATIVE_MANAGED_USER_IMAGES = "managed-user-images"
 export const nativeStepReceiptToken = Symbol("native-step-receipt")
 export const isNativeStepReceiptToken = Schema.is(Schema.String.check(Schema.isUUID()))
 
@@ -106,6 +107,7 @@ export type VendorHarness = typeof VendorHarness.Type
 export const VendorStepRequest = Schema.Struct({
 	...NativeStepFields,
 	harness: VendorHarness,
+	images: Schema.optionalKey(HarnessImages),
 })
 export type VendorStepRequest = typeof VendorStepRequest.Type
 
@@ -126,6 +128,20 @@ export type NativeStepRequest = typeof NativeStepRequest.Type
 export type NativeStepDispatch = NativeStepRequest & {
 	readonly [nativeStepReceiptToken]?: string
 }
+
+export const managedStepPrompt = (
+	step: Pick<VendorStepRequest, "history" | "input" | "results">,
+) => JSON.stringify({
+	history: step.history,
+	task: step.input,
+	completed_tool_calls: step.results.map(({ id, name, arguments: args, text, isError }) => ({
+		id,
+		name,
+		arguments: args,
+		result: text,
+		is_error: isError,
+	})),
+})
 
 export const NativeToolCall = Schema.Struct({ type: Schema.Literal("tool_call"), ...ToolCallFields })
 export const NativeStepResult = Schema.Union([

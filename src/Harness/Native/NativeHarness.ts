@@ -40,6 +40,12 @@ const outcomeOf = (response: NativeStepResult | undefined, lease: NativeLease): 
 			"The model provider rejected the credential. Choose an active credential on the Agent and start a new Session, or update the deployment’s provider key.",
 		)
 	}
+	if (lease.imagesRejected()) {
+		return failedHarnessTurn(
+			"native_harness_image_rejected",
+			"The harness could not send all the attached images. Check the supported formats and dimensions, and try again.",
+		)
+	}
 	const ending = lease.ending()
 	if (ending?.type === "refusal") {
 		return {
@@ -148,6 +154,9 @@ export const openNativeHarness = (options: {
 				await options.relay.recoverUsage()
 				signal.throwIfAborted()
 				const effort = turn.effort
+				const images = options.harness !== "claude-code" && hasImages(turn.images)
+					? turn.images
+					: undefined
 				const common = {
 					turn: turn.turn,
 					...(effort === undefined ? {} : { effort }),
@@ -195,6 +204,7 @@ export const openNativeHarness = (options: {
 					binding: options.binding,
 					pricing,
 					toolContent: toolContent(turn, prompt.tool_results),
+					...(images === undefined ? {} : { inputImageCount: images.length }),
 					signal,
 					...(receipt === undefined ? {} : { receipt }),
 					startPreview: () => options.startPreview?.(turn.operationId),
@@ -208,7 +218,7 @@ export const openNativeHarness = (options: {
 					const step: NativeStepDispatch = {
 						...common,
 						...engine,
-						...(engine.harness === "codex" && hasImages(turn.images) ? { images: turn.images } : {}),
+						...(images === undefined ? {} : { images }),
 						relayToken: lease.token,
 						...(receipt === undefined ? {} : { [nativeStepReceiptToken]: receipt.token }),
 					}
@@ -224,7 +234,7 @@ export const openNativeHarness = (options: {
 					if (error instanceof NativeStepImagesUnsupported && !signal.aborted) {
 						return failedHarnessTurn(
 							"native_harness_feature_unavailable",
-							"The Codex container needs to be updated to accept images.",
+							"The harness container needs to be updated to accept images.",
 						)
 					}
 					return signal.aborted

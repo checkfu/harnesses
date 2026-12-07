@@ -15,6 +15,7 @@ import {
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_RECEIPTS,
 	NATIVE_CODEX_USER_IMAGES,
+	NATIVE_MANAGED_USER_IMAGES,
 	NativeStepRequest,
 	NativeStepResult,
 	nativeStepReceiptToken,
@@ -127,7 +128,7 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 	expect((await fetch(`${origin}/capabilities`)).status).toBe(401)
 	const advertised = await fetch(`${origin}/capabilities`, { headers: { authorization } })
 	expect(advertised.status).toBe(200)
-	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [NATIVE_CODEX_USER_IMAGES, NATIVE_STEP_RECEIPTS] })
+	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [NATIVE_CODEX_USER_IMAGES, NATIVE_MANAGED_USER_IMAGES, NATIVE_STEP_RECEIPTS] })
 	expect((await post(origin, request, 2)).status).toBe(500)
 	expect(steps).not.toHaveBeenCalled()
 
@@ -292,27 +293,42 @@ it("rejects missing protocol in a negotiated reply without resubmitting", async 
 })
 
 
-it("sends Codex images only to containers that advertise the image feature", async () => {
-	const imageRequest = {
-		...request,
-		images: [{ media_type: "image/png", data: "aW1hZ2U=" }],
-	} satisfies NativeStepRequest
-	const engine = vi.fn(async () => reply)
-	const modern = await listen(createNativeStepServer(controlToken, engine))
-	expect((await post(modern, imageRequest)).status).toBe(400)
-	const nextWorker = await makeWorker(modern)
-	expect(await run(nextWorker.native.step(imageRequest))).toEqual(reply)
-	expect(engine).toHaveBeenCalledWith(imageRequest, expect.any(AbortSignal))
-	expect(nextWorker.submit).toHaveBeenCalledTimes(1)
+it.each(["codex", "antigravity", "grok-build"] as const)(
+	"sends %s images only to containers that advertise the image feature",
+	async (harness) => {
+		const imageRequest = {
+			...request,
+			harness,
+			images: [{ media_type: "image/png", data: "aW1hZ2U=" }],
+		} satisfies NativeStepRequest
+		const engine = vi.fn(async () => reply)
+		const modern = await listen(createNativeStepServer(controlToken, engine))
+		expect((await post(modern, imageRequest)).status).toBe(400)
+		const nextWorker = await makeWorker(modern)
+		expect(await run(nextWorker.native.step(imageRequest))).toEqual(reply)
+		expect(engine).toHaveBeenCalledWith(imageRequest, expect.any(AbortSignal))
+		expect(nextWorker.submit).toHaveBeenCalledTimes(1)
 
-	const old = await listen(createServer((_request, response) => {
-		response.writeHead(200, { "content-type": "application/json" }).end(
-			JSON.stringify({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] }),
-		)
-	}))
-	const previousWorker = await makeWorker(old)
-	expect(await run(Effect.flip(previousWorker.native.step(imageRequest)))).toMatchObject({
-		name: "NativeStepImagesUnsupported",
-	})
-	expect(previousWorker.submit).not.toHaveBeenCalled()
-})
+		const bodies: Array<object> = []
+		const old = await listen(createServer(async (incoming, response) => {
+			if (incoming.method === "GET") {
+				response.writeHead(200, { "content-type": "application/json" }).end(
+					JSON.stringify({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] }),
+				)
+				return
+			}
+			incoming.setEncoding("utf8")
+			let body = ""
+			for await (const chunk of incoming) body += chunk
+			bodies.push(JSON.parse(body))
+			response.end(JSON.stringify({ ...reply, protocol: 1 }))
+		}))
+		const previousWorker = await makeWorker(old)
+		expect(await run(Effect.flip(previousWorker.native.step(imageRequest)))).toMatchObject({
+			name: "NativeStepImagesUnsupported",
+		})
+		expect(previousWorker.submit).not.toHaveBeenCalled()
+		expect(await run(previousWorker.native.step({ ...imageRequest, images: [] }))).toEqual(reply)
+		expect(bodies).toEqual([{ ...request, harness, protocol: 1 }])
+	},
+)

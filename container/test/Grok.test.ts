@@ -10,7 +10,7 @@ import { it } from "node:test"
 import type * as Schema from "effect/Schema"
 import { hostNoteReply, hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
 import { runGrokStep } from "../src/Grok.ts"
-import { assertManagedPrompt, decodeChatRequest, managedHostNote } from "./ManagedHostNote.ts"
+import { assertManagedPrompt, decodeChatRequest, managedHostNote, managedVisionInput } from "./ManagedHostNote.ts"
 import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } from "./NativeDiscovery.ts"
 
 const executable = process.env["CHECKFU_GROK_BUILD_BIN"]
@@ -52,7 +52,7 @@ await it(
 				)
 				const title = body.tools.length === 1 && toolNames[0] === "session_title"
 				const completing = committed !== undefined
-				assertManagedPrompt(body, "user_query", task, committed === undefined ? [] : [committed])
+				assertManagedPrompt(body, "user_query", task, committed === undefined ? [] : [committed], !title)
 				if (title) {
 					assert.equal(++titleRequests, completing ? 2 : 1)
 				} else {
@@ -118,6 +118,7 @@ await it(
 				relay: { baseUrl: new URL("/v1", origin), token },
 				instructions: "Use Checkfu tools for the requested lookup.",
 				input: task,
+				images: [managedVisionInput],
 				history: [],
 				tools: [
 					{

@@ -143,7 +143,12 @@ export const runGrokStep = async (
 					]
 						.filter(Boolean)
 						.join("\n\n"),
-					prompt: [{ type: "text", text: prompt }],
+					prompt: [
+						{ type: "text", text: prompt },
+						...(step.images ?? []).map(({ data, media_type }) =>
+							({ type: "image" as const, data, mimeType: media_type }),
+						),
+					],
 					signal,
 				})
 				if (result.stopReason !== "end_turn") {

@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
 import type {
-	NativeStepRequest,
 	NativeStepResult,
+	VendorStepRequest,
 	nativeToolAliases,
 } from "../../src/Protocol/Native.ts"
+import { managedStepPrompt } from "../../src/Protocol/Native.ts"
 import { MAX_TOOL_INPUT_JSON_LENGTH } from "../../src/Protocol/Limits.ts"
 import { openStepMcp } from "./StepMcp.ts"
 
-type Step = Pick<NativeStepRequest, "instructions" | "input" | "history" | "tools" | "results">
+type Step = Pick<VendorStepRequest, "instructions" | "input" | "history" | "tools" | "results" | "images">
 
 interface EngineInput {
 	readonly instructions: string
@@ -60,17 +61,7 @@ export const runManagedStep = async (
 	const task = Promise.resolve().then(() =>
 		run({
 			instructions: step.instructions,
-			prompt: JSON.stringify({
-				history: step.history,
-				task: step.input,
-				completed_tool_calls: step.results.map(({ id, name, arguments: args, text, isError }) => ({
-					id,
-					name,
-					arguments: args,
-					result: text,
-					is_error: isError,
-				})),
-			}),
+			prompt: managedStepPrompt(step),
 			mcp: { url: mcp.url, token },
 			toolNames: new Set(names.keys()),
 			signal: active,
