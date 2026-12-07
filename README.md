@@ -26,6 +26,9 @@ Pi and OpenCode can send turn images to models that support images. Pi also acce
 
 For container harnesses, build `container/Dockerfile` from the installed package. Import `makeNativeContainer` from `/native-container` to wire the private relay.
 
+The Claude Agent SDK, Codex app-server, Antigravity SDK, and Grok Build ACP pass tool requests to the host for approval and execution.
+Codex, Antigravity, and Grok Build run in private working directories and access the workspace through host tools.
+
 To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. [Deploy the starter](examples/custom-harness)
 
 Use `/storage-manifest` to include the runtime’s storage shapes in your deployment compatibility checks.

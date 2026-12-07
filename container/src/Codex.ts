@@ -31,7 +31,6 @@ const decodeThread = Schema.decodeUnknownSync(
 )
 
 export interface CodexStepRequest {
-	readonly cwd: string
 	readonly model: string
 	readonly effort?: AgentEffort
 	readonly instructions: string
@@ -99,8 +98,9 @@ const historyItems = (
 export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStepResult> => {
 	const { model, effort, instructions, tools, relay, signal, results } = request
 	signal.throwIfAborted()
-	const cwd = await realpath(request.cwd)
-	const configDir = await mkdtemp(join(tmpdir(), "checkfu-codex-"))
+	// The host supplies workspace tools. A private cwd also keeps repository
+	// instructions, skills, hooks, and MCP configuration out of app-server.
+	const cwd = await mkdtemp(join(await realpath(tmpdir()), "checkfu-codex-"))
 	const binding = `model_providers.${provider}`
 	const catalog = nativeToolAliases(tools)
 	const names = new Map(catalog.map(({ name, alias }) => [alias, name]))
@@ -124,11 +124,13 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			// App Server warms up plugins before opening a thread.
 			"features.plugins=false",
 			"skills.bundled.enabled=false",
+			"skills.include_instructions=false",
 		],
 		env: {
 			...environment,
+			HOME: cwd,
 			PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
-			CODEX_HOME: configDir,
+			CODEX_HOME: cwd,
 			CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG: "1",
 			[routeToken]: relay.token,
 		},
@@ -224,6 +226,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 					config: {
 						web_search: "disabled",
 						features: {
+							memories: false,
 							multi_agent: false,
 							apps: false,
 							plugins: false,
@@ -231,6 +234,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 							computer_use: false,
 							view_image: false,
 							image_generation: false,
+							shell_tool: false,
 						},
 					},
 					dynamicTools: catalog.map(({ name, alias, description, parameters }) => ({
@@ -285,7 +289,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			await native.close()
 		} finally {
 			closeTool.resolve({ success: false, contentItems: [] })
-			await rm(configDir, { recursive: true, force: true })
+			await rm(cwd, { recursive: true, force: true })
 		}
 	}
 }

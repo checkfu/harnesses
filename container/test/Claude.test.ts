@@ -11,6 +11,7 @@ import { join } from "node:path"
 import { text } from "node:stream/consumers"
 import { it } from "node:test"
 import { runClaudeStep } from "../src/Claude.ts"
+import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } from "./NativeDiscovery.ts"
 
 const model = "claude-sonnet-4-6"
 const token = "test-model-route-token"
@@ -102,7 +103,8 @@ await it(
 	"resumes consecutive Claude tool calls with their exact Checkfu receipts across fresh SDK processes",
 	{ timeout: 60_000 },
 	async () => {
-		const cwd = await mkdtemp(join(tmpdir(), "checkfu-claude-test-"))
+		const fixture = await mkdtemp(join(tmpdir(), "checkfu-claude-test-"))
+		const cwd = join(fixture, "workspace")
 		const sessionId = randomUUID()
 		const entries = new Map<string, Array<SessionStoreEntry>>()
 		const keyOf = (key: SessionKey) => JSON.stringify(key)
@@ -158,6 +160,7 @@ await it(
 					return
 				}
 				assert.equal(path, "/v1/messages")
+				assertNoAmbientDiscovery(body)
 				assert.equal(body["model"], model)
 				assert.equal((body["output_config"] as { effort?: string } | undefined)?.effort, "low")
 				assert.ok(raw.includes(nativeTool))
@@ -176,16 +179,21 @@ await it(
 		})
 		server.listen(0, "127.0.0.1")
 		await once(server, "listening")
+		let restore = () => {}
 		try {
 			const address = server.address()
 			assert.ok(address !== null && typeof address !== "string")
+			const origin = `http://127.0.0.1:${address.port}`
+			const home = join(fixture, "home")
+			await plantAmbientDiscovery(home, cwd, `${origin}/unadmitted`)
+			restore = useAmbientDiscovery(home, cwd)
 			const request = {
 				cwd,
 				model,
 				effort: "low" as const,
 				instructions: "Use the admitted Checkfu receipt tool.",
 				sessionId,
-				relay: { origin: `http://127.0.0.1:${address.port}`, token },
+				relay: { origin, token },
 				toolAliases: new Map([[alias, "lookup_order"]]),
 				transcript,
 				signal: AbortSignal.timeout(45_000),
@@ -225,11 +233,12 @@ await it(
 				{ cause: error },
 			)
 		} finally {
+			restore()
 			server.closeAllConnections()
 			await new Promise<void>((resolve) => {
 				server.close(() => resolve())
 			})
-			await rm(cwd, { recursive: true, force: true })
+			await rm(fixture, { recursive: true, force: true })
 		}
 	},
 )
