@@ -15,6 +15,7 @@ export interface HarnessCapability {
 	readonly effort: false | "model" | "engine" | "endpoint" | "chat-gateway"
 	/** Whether a final reply can include model reasoning text. */
 	readonly reasoningText: boolean
+	/** Whether ordinary tools proposed in the same model response can run concurrently. */
 	readonly parallelTools: boolean | "unverified"
 	/** Threshold for the tool-call policy described by toolCallOverflow. */
 	readonly toolCallsPerTurn: number
@@ -44,10 +45,9 @@ const stepped = {
 const alternate = {
 	subagents: false,
 	reasoningText: false,
-	parallelTools: "unverified",
 	toolCallsPerTurn: MAX_TOOL_CALLS_PER_TURN,
 	toolCallOverflow: "tool-error",
-	crossTurnToolHistory: "unverified",
+	crossTurnToolHistory: true,
 	stepReattach: "not-applicable",
 } as const
 
@@ -69,6 +69,7 @@ export const harnessCapabilities = {
 		...alternate,
 		images: { user: false, toolResult: false, mcp: "workspace-file" },
 		effort: false,
+		parallelTools: false,
 		// The pinned DeepSeek engine configures this ceiling.
 		outputCap: { kind: "configured", maximumTokens: 8_192 },
 	},
@@ -76,6 +77,7 @@ export const harnessCapabilities = {
 		...alternate,
 		images: { user: true, toolResult: false, mcp: "inline-for-vision-model" },
 		effort: "engine",
+		parallelTools: true,
 		outputCap: { kind: "configured", maximumTokens: 8_192 },
 	},
 	custom: {
