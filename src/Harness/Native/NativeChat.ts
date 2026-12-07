@@ -183,7 +183,7 @@ export const makeNativeChat = (
 					redirect: "manual",
 				}),
 			stream: (body, settle) => {
-				const finishResponse = scope.startResponse?.()
+				const response = scope.startResponse?.()
 				let toolName = ""
 				let reportedCost: number | undefined
 				const preview = scope.startPreview?.()
@@ -207,12 +207,16 @@ export const makeNativeChat = (
 							const choices = event["choices"]
 							const first: unknown = Array.isArray(choices) ? choices[0] : undefined
 							const delta = isObject(first) ? first["delta"] : undefined
-							if (isObject(delta) && typeof delta["content"] === "string") {
-								preview?.text(0, delta["content"])
+							if (isObject(delta)) {
+								if (typeof delta["content"] === "string") preview?.text(0, delta["content"])
+								const reasoning = delta["reasoning"]
+								const alias = delta["reasoning_content"]
+								if (typeof reasoning === "string" && reasoning !== "") response?.reasoning(reasoning)
+								else if (typeof alias === "string") response?.reasoning(alias)
 							}
 						},
 						complete: (ending) => {
-							finishResponse?.(ending)
+							response?.complete(ending)
 							if (ending.type !== "refusal") {
 								preview?.complete()
 							}

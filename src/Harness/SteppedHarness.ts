@@ -4,6 +4,7 @@ import { CustomHarnessRequest, CustomHarnessToolResultV2 } from "../Protocol/Cus
 import type { CustomHarnessToolResult } from "../Protocol/CustomHarness.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
+import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import { NativeToolCall } from "../Protocol/Native.ts"
 import * as Schema from "effect/Schema"
 import * as Struct from "effect/Struct"
@@ -35,17 +36,22 @@ export interface ToolCall {
 	readonly arguments: Schema.JsonObject
 }
 
+const ToolCallWithThinking = Schema.Struct({
+	...NativeToolCall.fields,
+	thinking: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_THINKING_TEXT_LENGTH))),
+})
+
 export type StepToolResult = CustomHarnessToolResult
 export type StepRequest = Omit<CustomHarnessRequest, "version">
 
-export type StepOutcome = ToolCall | HarnessTurnOutcome
+export type StepOutcome = typeof ToolCallWithThinking.Type | HarnessTurnOutcome
 export const CustomStepProtocol = Schema.Struct({
 	version: Schema.Literal(2),
 	endpointDigest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
 	images: Schema.optionalKey(Schema.Literal(true)),
 })
 export type CustomStepProtocol = typeof CustomStepProtocol.Type
-export const NativeStepReceipt = Schema.Union([NativeToolCall, HarnessSettledTurn])
+export const NativeStepReceipt = Schema.Union([ToolCallWithThinking, HarnessSettledTurn])
 export type NativeStepReceipt = typeof NativeStepReceipt.Type
 const sameReceipt = Schema.toEquivalence(NativeStepReceipt)
 export const NativeStepCheckpoint = Schema.Struct({
@@ -91,9 +97,8 @@ interface StepProgress {
 }
 
 type Settled = { readonly status: "settled"; readonly outcome: HarnessTurnOutcome }
-type Cursor =
+type ActiveCursor = (
 	| { readonly status: "ready"; readonly progress: StepProgress }
-	| { readonly status: "started" }
 	| {
 		readonly status: "sending"
 			readonly progress: StepProgress
@@ -106,7 +111,8 @@ type Cursor =
 			readonly call: ToolCall
 			readonly action: HarnessParkedCall
 	  }
-	| Settled
+) & { readonly thinking?: string }
+type Cursor = ActiveCursor | { readonly status: "started" } | Settled
 const customV2Progress = Schema.Struct({
 	prompt: CustomHarnessRequest.mapFields(Struct.omit(["version", "step", "tool_results"])),
 	protocol: CustomStepProtocol,
@@ -145,6 +151,13 @@ export interface SteppedHarnessContext {
 
 const decodeJsonObject = Schema.decodeUnknownSync(Schema.JsonObject)
 const encoder = new TextEncoder()
+
+const combineThinking = (previous: string | undefined, next: string | null | undefined) =>
+	previous === undefined || next === null || next === undefined
+		? previous ?? next ?? undefined
+		: previous + truncateText("\n\n" + next, MAX_THINKING_TEXT_LENGTH - previous.length)
+
+const carriedThinking = (thinking: string | undefined) => thinking === undefined ? {} : { thinking }
 
 const requestOf = ({ prompt, results }: StepProgress): StepRequest => ({
 	...prompt,
@@ -243,7 +256,7 @@ export const openSteppedHarness = (
 					throw new Error("The harness turn has settled.")
 				}
 			}
-			const ready = (progress: StepProgress): Cursor => {
+			const ready = (progress: StepProgress, thinking?: string): Cursor => {
 				if (
 					encoder.encode(JSON.stringify(progress)).byteLength > MAX_CURSOR_BYTES ||
 					!transport.fits(requestOf(progress), progress.protocol)
@@ -258,7 +271,7 @@ export const openSteppedHarness = (
 						),
 					}
 				}
-				return write({ status: "ready", progress })
+				return write({ status: "ready", progress, ...carriedThinking(thinking) })
 			}
 			const saved = read()
 			let cursor: Cursor | undefined = saved?.status === "started" && isCustomStepV2Cursor(saved) ? saved.v2 : saved
@@ -332,6 +345,7 @@ export const openSteppedHarness = (
 						case "sending":
 						case "ready": {
 							const progress: StepProgress = cursor.progress
+							const previousThinking: string | undefined = cursor.thinking
 							let response: StepOutcome
 							if (cursor.status === "sending") {
 								if (cursor.nativeReceipt?.result === undefined) {
@@ -343,7 +357,12 @@ export const openSteppedHarness = (
 								await alarm()
 								assertActive()
 								const stepId = transport.kind === "native" ? crypto.randomUUID() : undefined
-								write({ status: "sending", progress, ...(stepId === undefined ? {} : { nativeReceipt: { id: stepId } }) })
+								write({
+									status: "sending",
+									progress,
+									...carriedThinking(previousThinking),
+									...(stepId === undefined ? {} : { nativeReceipt: { id: stepId } }),
+								})
 								await storage.sync()
 								assertActive()
 								const step = await projectStep(progress, request, signal)
@@ -366,6 +385,10 @@ export const openSteppedHarness = (
 							}
 							assertActive()
 							if ("ok" in response) {
+								if (response.ok === true && previousThinking !== undefined && response.reply.stop_reason.type !== "refusal") {
+									const thinking = combineThinking(previousThinking, response.reply.thinking) ?? null
+									return finish({ ...response, reply: { ...response.reply, thinking } })
+								}
 								return finish(response)
 							}
 							if (progress.results.length >= transport.maximumCalls) {
@@ -382,12 +405,19 @@ export const openSteppedHarness = (
 									),
 								)
 							}
-							cursor = write({ status: "tool", progress, call: response })
+							const { thinking, ...call }: typeof ToolCallWithThinking.Type = response
+							cursor = write({
+								status: "tool",
+								progress,
+								...carriedThinking(combineThinking(previousThinking, thinking)),
+								call,
+							})
 							break
 						}
 						case "tool":
 						case "paused": {
 							const { call, progress } = cursor
+							const thinking: string | undefined = cursor.thinking
 							await alarm()
 							await storage.sync()
 							assertActive()
@@ -418,7 +448,7 @@ export const openSteppedHarness = (
 										),
 									)
 								}
-								write({ status: "paused", progress, call, action })
+								write({ status: "paused", progress, call, action, ...carriedThinking(thinking) })
 								const paused = {
 									ok: "paused" as const,
 									calls: [action],
@@ -431,7 +461,7 @@ export const openSteppedHarness = (
 									...progress.results,
 									{ wire: transport.toolResult(call, resolution.result, resolution.truncated, progress.protocol) },
 								],
-							})
+								}, thinking)
 							break
 						}
 					}

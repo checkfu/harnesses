@@ -46,6 +46,12 @@ const stepped = {
 	outputCap: { kind: "vendor" },
 } as const
 
+const native = {
+	...stepped,
+	images: { ...stepped.images, user: true },
+	reasoningText: true,
+} as const
+
 const alternate = {
 	...toolLimit,
 	subagents: false,
@@ -89,10 +95,10 @@ export const harnessCapabilities = {
 		effort: "endpoint",
 		outputCap: { kind: "endpoint", managedModelMaximumTokens: 1_024 },
 	},
-	codex: { ...stepped, images: { ...stepped.images, user: true }, effort: "engine" },
-	"claude-code": { ...stepped, images: { ...stepped.images, user: true }, effort: "engine" },
-	antigravity: { ...stepped, images: { ...stepped.images, user: true }, effort: "chat-gateway" },
-	"grok-build": { ...stepped, images: { ...stepped.images, user: true }, effort: "chat-gateway" },
+	codex: { ...native, effort: "engine" },
+	"claude-code": { ...native, effort: "engine" },
+	antigravity: { ...native, effort: "chat-gateway" },
+	"grok-build": { ...native, effort: "chat-gateway" },
 } as const satisfies Readonly<Record<AgentHarness, HarnessCapability>>
 
 /** Effort field used on the Antigravity and Grok Build Chat Completions routes. */

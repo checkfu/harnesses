@@ -59,6 +59,7 @@ const outcomeOf = (response: NativeStepResult | undefined, lease: NativeLease): 
 	if (response === undefined) {
 		throw new Error("The native step did not return a result.")
 	}
+	const thinking = lease.thinking()
 	if (response.type === "reply") {
 		const text = truncateText(response.text, MAX_MESSAGE_TEXT_LENGTH)
 		const startedAt = lease.previewOrigin(response.text)
@@ -66,7 +67,7 @@ const outcomeOf = (response: NativeStepResult | undefined, lease: NativeLease): 
 			ok: true,
 			reply: {
 				...(startedAt === undefined ? {} : { response_started_at: startedAt }),
-				thinking: null,
+				thinking: thinking ?? null,
 				text,
 				...(ending?.type === "output_limit" || text !== response.text
 					? { truncated: true as const }
@@ -76,7 +77,7 @@ const outcomeOf = (response: NativeStepResult | undefined, lease: NativeLease): 
 			},
 		}
 	}
-	return response
+	return thinking === undefined ? response : { ...response, thinking }
 }
 
 export const openNativeHarness = (options: {
