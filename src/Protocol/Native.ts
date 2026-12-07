@@ -1,4 +1,5 @@
 import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
+import { MAX_TOOL_INPUT_JSON_LENGTH } from "./Limits.ts"
 import { AgentEffort } from "./ModelEffort.ts"
 import * as Schema from "effect/Schema"
 import * as Tuple from "effect/Tuple"
@@ -65,7 +66,7 @@ const ToolCallFields = {
 	id: ToolIdentifier,
 	name: ToolIdentifier,
 	arguments: Schema.JsonObject.check(
-		Schema.makeFilter((args) => JSON.stringify(args).length <= 16_384),
+		Schema.makeFilter((args) => JSON.stringify(args).length <= MAX_TOOL_INPUT_JSON_LENGTH),
 	),
 }
 
