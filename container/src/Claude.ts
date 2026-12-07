@@ -169,8 +169,10 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 						},
 			hooks: { PreToolUse: [{ hooks: [beforeTool] }] },
 			env: {
+				HOME: configDir,
 				PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
 				CLAUDE_CONFIG_DIR: configDir,
+				CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
 				CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 				ANTHROPIC_BASE_URL: relay.origin,
 				ANTHROPIC_AUTH_TOKEN: relay.token,

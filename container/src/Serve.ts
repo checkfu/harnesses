@@ -18,9 +18,8 @@ if (controlToken === undefined || controlToken.length === 0) {
 }
 const runStep = (step: NativeStepRequest, signal: AbortSignal): Promise<NativeStepResult> => {
 	const relay = { origin: NATIVE_RELAY_ORIGIN, token: step.relayToken }
-	const cwd = process.cwd()
 	if (step.harness === "codex") {
-		return runCodexStep({ ...step, relay, cwd, signal })
+		return runCodexStep({ ...step, relay, signal })
 	}
 	if (step.harness === "antigravity") {
 		return runAntigravityStep(
@@ -47,7 +46,7 @@ const runStep = (step: NativeStepRequest, signal: AbortSignal): Promise<NativeSt
 	}
 	const tools = nativeToolAliases(step.tools)
 	const common = {
-		cwd,
+		cwd: process.cwd(),
 		model: step.model,
 		...(step.effort === undefined ? {} : { effort: step.effort }),
 		instructions: step.instructions,

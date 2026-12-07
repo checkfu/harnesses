@@ -1,12 +1,15 @@
 import { CodexAppServerClient } from "@jaminzhou/codex-app-server-client"
 import assert from "node:assert/strict"
+import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
+import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { it } from "node:test"
 import { startFakeOpenAIResponsesServer } from "../../src/Testing/OpenAIResponses.ts"
 import { runCodexStep } from "../src/Codex.ts"
 import type { CodexStepRequest } from "../src/Codex.ts"
+import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } from "./NativeDiscovery.ts"
 
 const toolName = "mcp__orders__lookup_order"
 const callId = "call_checkfu_order"
@@ -22,27 +25,30 @@ await it(
 	{ timeout: 60_000 },
 	async ({ mock }) => {
 		const connect = CodexAppServerClient.prototype.connect
-		const pluginsEnabled = async (client: CodexAppServerClient, threadId: string | null = null) => {
+		const features = async (client: CodexAppServerClient, threadId: string | null = null) => {
 			const { data } = await client.call("experimentalFeature/list", { threadId })
-			return data.find(({ name }) => name === "plugins")?.enabled
+			return {
+				plugins: data.find(({ name }) => name === "plugins")?.enabled,
+				memories: data.find(({ name }) => name === "memories")?.enabled,
+			}
 		}
-		const threadPlugins: Array<ReturnType<typeof pluginsEnabled>> = []
+		const threadFeatures: Array<ReturnType<typeof features>> = []
 		mock.method(
 			CodexAppServerClient.prototype,
 			"connect",
 			async function (this: CodexAppServerClient) {
 				const initialized = await connect.call(this)
-				assert.equal(await pluginsEnabled(this), false, "App Server startup configuration")
+				assert.equal((await features(this)).plugins, false, "App Server startup configuration")
 				this.onNotification("thread/started", ({ thread }) => {
-					const feature = pluginsEnabled(this, thread.id)
+					const feature = features(this, thread.id)
 					void feature.catch(() => undefined)
-					threadPlugins.push(feature)
+					threadFeatures.push(feature)
 				})
 				return initialized
 			},
 		)
 		const provider = await startFakeOpenAIResponsesServer(async ({ body, toolNames }) => {
-			await threadPlugins.at(-1)
+			await threadFeatures.at(-1)
 			const earlier = JSON.stringify(body["input"])
 			if (earlier.includes(finalText)) {
 				return { kind: "reply", text: "The receipt was confirmed." }
@@ -63,10 +69,23 @@ await it(
 					}
 				: { kind: "tool_call", name, arguments: argumentsOfCall, callId }
 		})
-		const cwd = await mkdtemp(join(tmpdir(), "checkfu-codex-test-"))
+		const fixture = await mkdtemp(join(tmpdir(), "checkfu-codex-test-"))
+		const cwd = join(fixture, "workspace")
+		const ambientRequests: Array<string> = []
+		const ambient = createServer((request, response) => {
+			ambientRequests.push(request.url ?? "")
+			response.writeHead(404).end()
+		})
+		ambient.listen(0, "127.0.0.1")
+		let restore = () => {}
 		try {
+			await once(ambient, "listening")
+			const address = ambient.address()
+			assert.ok(address !== null && typeof address !== "string")
+			const home = join(fixture, "home")
+			await plantAmbientDiscovery(home, cwd, `http://127.0.0.1:${address.port}/unadmitted`)
+			restore = useAmbientDiscovery(home, cwd)
 			const request = {
-				cwd,
 				model: "gpt-5.4",
 				effort: "high" as const,
 				instructions: "Use the Checkfu order lookup tool.",
@@ -142,7 +161,7 @@ await it(
 				false,
 			)
 			provider.setHandler(async () => {
-				await threadPlugins.at(-1)
+				await threadFeatures.at(-1)
 				return {
 					kind: "reply",
 					text: "",
@@ -153,10 +172,33 @@ await it(
 				}
 			})
 			assert.deepEqual(await runCodexStep({ ...request, results: [] }), { type: "reply", text: "" })
-			assert.deepEqual(await Promise.all(threadPlugins), [false, false, false, false])
+			for (const { body, toolNames } of provider.requests) {
+				assertNoAmbientDiscovery(body)
+				const rawTools = body["tools"]
+				assert.ok(Array.isArray(rawTools))
+				for (const tool of rawTools as ReadonlyArray<unknown>) {
+					assert.ok(typeof tool === "object" && tool !== null && "type" in tool)
+					assert.notEqual(tool.type, "local_shell")
+					assert.notEqual(tool.type, "shell")
+				}
+				assert.ok(
+					["exec_command", "shell", "shell_command", "write_stdin"].every(
+						(tool) => !toolNames.includes(tool),
+					),
+					"The app-server offered its native shell.",
+				)
+			}
+			assert.deepEqual(ambientRequests, [])
+			assert.deepEqual(
+				await Promise.all(threadFeatures),
+				Array.from({ length: 4 }, () => ({ plugins: false, memories: false })),
+			)
 		} finally {
+			restore()
+			ambient.closeAllConnections()
+			await new Promise<void>((resolve) => ambient.close(() => resolve()))
 			await provider.close()
-			await rm(cwd, { recursive: true, force: true })
+			await rm(fixture, { recursive: true, force: true })
 		}
 	},
 )
