@@ -163,7 +163,13 @@ export const makeToolLimitConformance = () => {
 			await restart()
 			for (const { journey, call, recover, outcome } of paused) {
 				const { path, label, scenario: { pending } } = journey
-				const restored = await post(`${path}/recover`, recover)
+				const sealed = await post(`${path}/recover`, { ...recover, segment: 1 })
+				assert.equal(sealed.ok, "paused", label)
+				assert.deepEqual(sealed.calls, [], label)
+				assert.equal(sealed.pause_usage.input_tokens, 19 * pending.requests, label)
+				assert.equal(sealed.pause_usage.output_tokens, 7 * pending.requests, label)
+				const resumed = { ...recover, segment: 2 }
+				const restored = await post(`${path}/recover`, resumed)
 				assert.equal(restored.ok, "paused", label)
 				assert.deepEqual(restored.calls, outcome.calls, label)
 				assert.equal(await post(`${path}/model-admissions`, {}), pending.requests, label)
@@ -171,7 +177,6 @@ export const makeToolLimitConformance = () => {
 					id: call.tool_use_id,
 					answer: pending.answer,
 				}), "delivered", label)
-				const resumed = { ...recover, segment: 2 }
 				const terminal = await post(`${path}/recover`, resumed)
 				await verifyTerminal(journey, terminal)
 				finished.push({ journey, outcome: terminal, recover: resumed })
