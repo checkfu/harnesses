@@ -226,6 +226,7 @@ export const makeNativeRelay = (options: {
 				pricing: lease.pricing,
 				history: lease.step.history,
 				toolContent: lease.toolContent,
+				latestToolResultId: lease.step.results.at(-1)?.id,
 				...(lease.inputImageCount === undefined ? {} : {
 					inputImages: {
 						count: lease.inputImageCount,
