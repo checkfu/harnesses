@@ -10,6 +10,7 @@ import { expect, it, vi } from "vitest"
 import { APPROVAL_AUTHORIZATION_CHANGED } from "../src/Protocol/ToolAuthorization.ts"
 import { makeManagedToolHost } from "../src/Harness/ManagedToolHost.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
+import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome } from "../src/Pi/PiMcpTypes.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 
@@ -984,3 +985,103 @@ it.each([
 	}
 	expect(execute).not.toHaveBeenCalled()
 })
+
+it.each([
+	{ tool: "lookup", annotations: { readOnlyHint: true }, paused: false },
+	{ tool: "deploy", annotations: { readOnlyHint: false }, paused: true },
+	{ tool: "publish", annotations: undefined, paused: true },
+])(
+	"runs $tool under allow_read_only only when it is marked read-only",
+	async ({ tool, annotations, paused }) => {
+		const { open } = fixture()
+		const kept = new Map<string, string>()
+		const executed: Array<string> = []
+		const agentTools = [
+			{
+				type: "mcp_toolset" as const,
+				mcp_server_name: "docs",
+				default_config: { permission_policy: { type: "allow_read_only" as const } },
+			},
+		]
+		const mcp = makeSessionMcp({
+			kv: { get: (key) => kept.get(key), put: (key, value) => kept.set(key, value) },
+			now: () => 0,
+			admittedTurn: () => 1,
+			agentTools: () => agentTools,
+			vaults: {
+				authorization: async () => "fixture-authorization",
+				api: async () => ({ ok: false, message: "unexpected API call" }),
+				list: async () => ({
+					ok: true,
+					tools: [
+						{
+							name: tool,
+							description: "Test tool",
+							inputSchema: { type: "object" },
+							...(annotations === undefined ? {} : { annotations }),
+						},
+					],
+				}),
+				call: async (_vault, _credential, _url, called) => {
+					executed.push(called.name)
+					return { ok: true, content: [{ type: "text", text: called.name }], isError: false }
+				},
+			},
+		})
+		const actions = open()
+		const host = makeManagedToolHost({
+			workspace: [],
+			executeWorkspace: async () => {
+				throw new Error("Expected a managed tool.")
+			},
+			actions,
+			saveFiles: async () => true,
+			createMcp: () => mcp,
+		})
+		const turn: HarnessTurnRequest = {
+			...request,
+			tools: JSON.stringify(agentTools),
+			mcp: {
+				networking: null,
+				servers: [
+					{
+						name: "docs",
+						url: "https://example.test/mcp",
+						vault_id: "vlt_1",
+						credential_id: "cred_1",
+					},
+				],
+			},
+		}
+		const outcome = await host.call(
+			turn,
+			{ id: "provider-call", name: `mcp__docs__${tool}`, arguments: {} },
+			signal(),
+		)
+		if (paused) {
+			expect(outcome).toMatchObject({
+				kind: "paused",
+				action: {
+					awaits: "confirmation",
+					name: tool,
+					mcp_server_name: "docs",
+					permission_source: "annotation",
+				},
+			})
+			expect(executed).toEqual([])
+			return
+		}
+		expect(outcome).toMatchObject({ kind: "result", result: { isError: false } })
+		expect(executed).toEqual([tool])
+		expect(actions.events(turn)).toMatchObject([
+			{
+				type: "tool_use",
+				name: tool,
+				tool_annotations: { read_only: true },
+				permission_source: "annotation",
+				evaluated_permission: "allow",
+			},
+			{ type: "tool_result", is_error: false },
+		])
+	},
+)

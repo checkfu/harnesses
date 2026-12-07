@@ -4,6 +4,7 @@ import type { ToolDisplay, TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import {
 	MAX_ACTION_INPUT_JSON_LENGTH,
 	MAX_TOOL_CALLS_PER_TURN,
+	PermissionSource,
 	ResourceId,
 	ToolAnnotations,
 	ToolTitle,
@@ -71,6 +72,7 @@ export const ActionMemo = Schema.Struct({
 	mcp_server_name: Schema.String,
 	tool_title: Schema.optionalKey(ToolTitle),
 	tool_annotations: Schema.optionalKey(ToolAnnotations),
+	permission_source: Schema.optionalKey(PermissionSource),
 	authorization: Schema.optionalKey(ToolAuthorization),
 	input: Schema.JsonObject,
 })
@@ -81,18 +83,23 @@ export const actionAuthorization = (value: unknown) =>
 
 export type Permission = "allow" | "ask"
 
+export interface PermissionDecision {
+	readonly permission: Permission
+	readonly source: PermissionSource
+}
+
 export const mcpPermission = (
 	tools: ReadonlyArray<AgentTool>,
 	server: string,
-	tool: { readonly name: string },
-): Permission | null => {
+	tool: { readonly name: string; readonly annotations?: { readonly readOnlyHint?: boolean } },
+): PermissionDecision | null => {
 	const toolset = tools.find(
 		(declared) =>
 			(declared.type === "mcp_toolset" && declared.mcp_server_name === server) ||
 			(declared.type === "openapi_toolset" && declared.name === server),
 	)
 	if (toolset?.type !== "mcp_toolset" && toolset?.type !== "openapi_toolset") {
-		return "ask"
+		return { permission: "ask", source: "default" }
 	}
 	const named = toolset.configs?.find((config) => config.name === tool.name)
 	const defaults = toolset.default_config
@@ -100,7 +107,23 @@ export const mcpPermission = (
 		return null
 	}
 	const policy = named?.permission_policy?.type ?? defaults?.permission_policy?.type
-	return policy === "always_allow" ? "allow" : "ask"
+	if (policy === "allow_read_only") {
+		if (toolset.type === "openapi_toolset") {
+			const method = toolset.operations.find((operation) => operation.name === tool.name)?.method
+			return {
+				permission: method === "get" || method === "head" ? "allow" : "ask",
+				source: "method",
+			}
+		}
+		return {
+			permission: tool.annotations?.readOnlyHint === true ? "allow" : "ask",
+			source: "annotation",
+		}
+	}
+	return {
+		permission: policy === "always_allow" ? "allow" : "ask",
+		source: named?.permission_policy === undefined ? "default" : "configured",
+	}
 }
 
 const publishable = Schema.is(ResourceId)
@@ -155,6 +178,7 @@ export const gateDecision = (
 		tool: mcp.tool,
 		...(mcp.title === undefined ? {} : { title: mcp.title }),
 		...(mcp.annotations === undefined ? {} : { annotations: mcp.annotations }),
+		...(mcp.permissionSource === undefined ? {} : { permissionSource: mcp.permissionSource }),
 		...(mcp.authorization === undefined ? {} : { authorization: mcp.authorization }),
 	}
 }

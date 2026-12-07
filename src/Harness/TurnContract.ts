@@ -14,6 +14,7 @@ import { ModelStopReason, TurnInterrupted } from "../Protocol/TurnStops.ts"
 import {
 	ModelReplyBlockLengths,
 	ModelUsage,
+	PermissionSource,
 	ResourceId,
 	ToolAnnotations,
 	ToolEvent,
@@ -135,6 +136,7 @@ export type HarnessParkedCall = typeof HarnessParkedCall.Type
 export const HarnessPausedTurn = Schema.Struct({
 	ok: Schema.Literal("paused"),
 	calls: Schema.Array(HarnessParkedCall),
+	permission_source: Schema.optionalKey(PermissionSource),
 	pause_usage: Schema.optionalKey(ModelUsage),
 	tool_events: Schema.optionalKey(Schema.Array(ToolEvent)),
 	mcp_errors: Schema.optionalKey(McpServerErrors),

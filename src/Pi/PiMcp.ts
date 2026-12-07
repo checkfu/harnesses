@@ -25,6 +25,7 @@ import { MCP_AUTHENTICATION_FAILED, MCP_CONNECTION_FAILED } from "../Harness/Tur
 import type { McpServerErrorType } from "../Harness/TurnContract.ts"
 import { ACTION_MEMO, actionAuthorization, mcpPermission } from "./PiActions.ts"
 import type { Permission } from "./PiActions.ts"
+import type { PermissionSource } from "../Protocol/SessionFields.ts"
 import { assignToolNames } from "./PiToolNames.ts"
 import type { ToolNames } from "./PiToolNames.ts"
 import { scriptOutputSchema } from "./PiToolSchema.ts"
@@ -154,7 +155,7 @@ export const withinCatalog = (
 		}
 		const name = server.binding.name
 		const scripted = server.tools.tools.filter(
-			(tool) => mcpPermission(agentTools, name, tool) === "allow",
+			(tool) => mcpPermission(agentTools, name, tool)?.permission === "allow",
 		)
 		const bytes = catalogBytes(name, scripted, server.kind)
 		if (total + bytes > MAX_TOOL_CATALOG_BYTES) {
@@ -172,6 +173,7 @@ export const withinCatalog = (
 }
 
 export interface McpRegistered {
+	readonly permissionSource: PermissionSource
 	readonly binding: McpServerBinding
 	readonly tool: McpToolDescriptor
 	readonly names: ToolNames
@@ -190,8 +192,19 @@ export const mcpRegistry = (
 		}
 		const prefix = mcpToolPrefix(binding.name)
 		return tools.tools.flatMap((tool) => {
-			const permission = mcpPermission(agentTools, binding.name, tool)
-			return permission === null ? [] : [{ binding, tool, prefix, permission, authorization }]
+			const decision = mcpPermission(agentTools, binding.name, tool)
+			return decision === null
+				? []
+				: [
+						{
+							binding,
+							tool,
+							prefix,
+							permission: decision.permission,
+							permissionSource: decision.source,
+							authorization,
+						},
+					]
 		})
 	})
 	const offeredAs = new Map<string, Map<string, (typeof offered)[number]>>()
@@ -215,6 +228,7 @@ export const mcpRegistry = (
 		const entry = offeredAs.get(names.prefix)?.get(names.name)
 		if (entry !== undefined) {
 			byName.set(names.model, {
+				permissionSource: entry.permissionSource,
 				binding: entry.binding,
 				tool: entry.tool,
 				names,
@@ -228,6 +242,7 @@ export const mcpRegistry = (
 		return registered === undefined
 			? undefined
 			: {
+					permissionSource: registered.permissionSource,
 					server: registered.binding.name,
 					tool: registered.names.public,
 					permission: registered.permission,

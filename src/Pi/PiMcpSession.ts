@@ -794,13 +794,14 @@ export const makeSessionMcp = (options: {
 		)
 		const tools = Array.from(
 			registry.byName,
-			([name, { binding, tool, names, permission, authorization }]) => ({
+			([name, { binding, tool, names, permission, permissionSource, authorization }]) => ({
 				name,
 				server: binding.name,
 				publicName: names.public,
 				permission,
 				...(authorization === undefined ? {} : { authorization }),
 				...mcpToolDeclaration(tool),
+				permissionSource,
 				...toolDisplay(tool),
 				...(scriptSources.has(binding.name) ? {} : { scriptDiscoverable: false as const }),
 				...(httpServers.has(binding.name) ? { structuredOutputOptional: true as const } : {}),

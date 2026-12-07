@@ -62,6 +62,9 @@ export const ToolAnnotations = Schema.Struct({
 })
 export type ToolAnnotations = typeof ToolAnnotations.Type
 
+export const PermissionSource = Schema.Literals(["configured", "default", "annotation", "method"])
+export type PermissionSource = typeof PermissionSource.Type
+
 export const ToolUse = Schema.Struct({
 	type: Schema.Literal("tool_use"),
 	tool_use_id: ResourceId,
@@ -71,6 +74,7 @@ export const ToolUse = Schema.Struct({
 	mcp_server_name: Schema.optionalKey(McpServerName),
 	tool_title: Schema.optionalKey(ToolTitle),
 	tool_annotations: Schema.optionalKey(ToolAnnotations),
+	permission_source: Schema.optionalKey(PermissionSource),
 	evaluated_permission: Schema.optionalKey(Schema.Literal("allow")),
 	subagent_id: Schema.optionalKey(ResourceId),
 })

@@ -4,6 +4,7 @@ import {
 	MAX_ACTION_INPUT_JSON_LENGTH,
 	MAX_TOOL_RESULT_TEXT_LENGTH,
 	MAX_TOOL_INPUT_JSON_LENGTH,
+	PermissionSource,
 	ResourceId,
 	ToolAnnotations,
 	ToolTitle,
@@ -78,6 +79,7 @@ const Action = {
 		visibility: Schema.optionalKey(Schema.Literal("private")),
 		title: Schema.optionalKey(ToolTitle),
 		annotations: Schema.optionalKey(ToolAnnotations),
+		permissionSource: Schema.optionalKey(PermissionSource),
 	}),
 	input: Schema.JsonObject,
 	inputHash: Schema.optionalKey(Schema.String),
@@ -372,6 +374,9 @@ export const makeHarnessToolActions = (
 						...(visibility === undefined ? {} : { visibility }),
 						...(tool.title === undefined ? {} : { title: tool.title }),
 						...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
+						...(tool.permissionSource === undefined
+							? {}
+							: { permissionSource: tool.permissionSource }),
 					},
 					input: inputHash === undefined ? input : {},
 					...(inputHash === undefined ? {} : { inputHash }),
@@ -507,6 +512,9 @@ export const makeHarnessToolActions = (
 							permission: row.tool.awaits === "confirmation" ? "ask" : "allow",
 							...(row.tool.title === undefined ? {} : { title: row.tool.title }),
 							...(row.tool.annotations === undefined ? {} : { annotations: row.tool.annotations }),
+							...(row.tool.permissionSource === undefined
+								? {}
+								: { permissionSource: row.tool.permissionSource }),
 						}
 			},
 			calls,
