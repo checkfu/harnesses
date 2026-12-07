@@ -47,7 +47,7 @@ it("preserves the host's Alchemy build options while adding harness plugins", as
 		}
 		const { code, hash, sourceHash } = await Effect.runPromise(
 			Effect.gen(function* () {
-				const source = yield* harnessWorkerSource(entry).make({})
+				const source = yield* harnessWorkerSource(entry).make({}, { rootDir: directory })
 				const output = yield* source.build(context)
 				const sourceHash = yield* source.hash(context, undefined)
 				return { code: output.bundle?.files[0].content, hash: output.bundle?.hash, sourceHash }
