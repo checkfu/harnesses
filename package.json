@@ -71,6 +71,10 @@
 			"types": "./dist/Host/Pi.d.ts",
 			"import": "./dist/Host/Pi.js"
 		},
+		"./cloudflare-container": {
+			"types": "./dist/Harness/Native/CloudflareNativeContainer.d.ts",
+			"import": "./dist/Harness/Native/CloudflareNativeContainer.js"
+		},
 		"./native-container": {
 			"types": "./dist/Harness/Native/NativeContainer.d.ts",
 			"import": "./dist/Harness/Native/NativeContainer.js"

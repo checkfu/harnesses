@@ -1,4 +1,5 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare"
+import type { ContainerStartupOptions } from "@cloudflare/workers-types"
 import { RuntimeContext } from "alchemy/RuntimeContext"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
@@ -8,6 +9,7 @@ import { once } from "node:events"
 import { createServer, type Server } from "node:http"
 import { afterEach, expect, it, vi } from "vitest"
 import { createNativeStepServer } from "../container/src/StepServer.ts"
+import { makeCloudflareNativeContainer } from "../src/Harness/Native/CloudflareNativeContainer.ts"
 import { makeNativeContainer } from "../src/Harness/Native/NativeContainer.ts"
 import {
 	MAX_NATIVE_CAPABILITIES_BYTES,
@@ -118,6 +120,78 @@ const makeWorker = async (origin: string, tcpFetch: typeof fetch = fetch) => {
 	} as unknown as Cloudflare.ContainerClient
 	return { native: await run(makeNativeContainer(state, machine)), probe, submit, storage }
 }
+
+it("starts raw Containers with egress and never retries an uncertain step", async () => {
+	const storage = new Map<string, string>()
+	const egress = {}
+	let running = false
+	let token = ""
+	let configured = false
+	const start = vi.fn((options?: ContainerStartupOptions) => {
+		if (options?.env?.CHECKFU_NATIVE_CONTROL_TOKEN === undefined) throw new Error("Missing control token.")
+		token = options.env.CHECKFU_NATIVE_CONTROL_TOKEN
+		running = true
+	})
+	const interceptAllOutboundHttp = vi.fn(async () => { configured = true })
+	const setInactivityTimeout = vi.fn(async () => {})
+	const requests: Array<{ readonly method?: string; readonly url: string }> = []
+	let unavailable = true
+	const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+		requests.push({ ...(init?.method === undefined ? {} : { method: init.method }), url })
+		expect(configured).toBe(true)
+		expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`)
+		if (url.endsWith("/capabilities")) {
+			if (unavailable) {
+				unavailable = false
+				throw new Error("The port has not started.")
+			}
+			return Response.json({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] })
+		}
+		expect(storage.get("native-machine-token")).toBe(token)
+		expect(new Headers(init?.headers).get(NATIVE_STEP_RECEIPT_HEADER)).toBe(receiptToken)
+		throw new Error("The step response was lost after delivery.")
+	})
+	const container = {
+		get running() { return running },
+		start,
+		interceptAllOutboundHttp,
+		setInactivityTimeout,
+		destroy: async () => { running = false },
+		getTcpPort: (port: number) => {
+			expect(port).toBe(NATIVE_HARNESS_PORT)
+			return { fetch }
+		},
+	}
+	const adapter = makeCloudflareNativeContainer({
+		storage: {
+			kv: {
+				get: (key: string) => storage.get(key),
+				put: (key: string, value: string) => storage.set(key, value),
+				delete: (key: string) => storage.delete(key),
+			},
+		},
+		container,
+		egress,
+		image: "native-test-image",
+		instance: "standard-1",
+	} as unknown as Parameters<typeof makeCloudflareNativeContainer>[0])
+	await expect(adapter.step({
+		...request, [nativeStepReceiptToken]: receiptToken,
+	})).rejects.toMatchObject({ reason: "step_refused" })
+	expect(start).toHaveBeenCalledExactlyOnceWith({
+		enableInternet: false,
+		env: { CHECKFU_NATIVE_CONTROL_TOKEN: token },
+		image: "native-test-image",
+		instance: "standard-1",
+	})
+	expect(interceptAllOutboundHttp).toHaveBeenCalledExactlyOnceWith(egress)
+	expect(setInactivityTimeout.mock.calls).toEqual([[30_000], [180_000], [30_000]])
+	expect(requests).toEqual([
+		{ url: "http://engine/capabilities" },
+		{ url: "http://engine/capabilities" },
+		{ method: "POST", url: "http://engine/step" },
+	])
+})
 
 it("lets the strict legacy Worker run a tool and reply on the new container", async () => {
 	const steps = vi.fn(async (step: NativeStepRequest) => step.results.length === 0 ? call : reply)
