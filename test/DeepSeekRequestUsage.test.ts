@@ -1,10 +1,8 @@
-import type { StreamChunk } from "@checkfu/deepseek-durable-objects"
-import { fetch as providerFetch } from "@checkfu/deepseek-durable-objects/transport"
 import { SessionId } from "@checkfu/sdk/Schemas"
 import { expect, it, vi } from "vitest"
 import {
 	makeDeepSeekReceipts,
-	recordRequestsForTurn,
+	modelRequestsForTurn,
 } from "../src/Harness/DeepSeek/RequestUsage.ts"
 import type { ModelUsageRecorder, SettleUsageInput } from "../src/Pi/ModelUsageCalls.ts"
 import { emptyTokenCounts } from "../src/Protocol/Usage.ts"
@@ -70,31 +68,23 @@ it("does not contact the provider when an interrupted turn finishes accounting a
 	const settle = vi.fn(async () => {})
 	const receipts = receiptsFor({ begin, settle })
 	const controller = new AbortController()
-	async function* source(): AsyncGenerator<StreamChunk> {
-		const response = await providerFetch("https://provider.test/v1/messages", {
-			method: "POST",
-			body: JSON.stringify({ model: "deepseek-flash" }),
-			signal: controller.signal,
-		})
-		yield { type: "text-delta", index: 0, text: await response.text() }
-	}
-	const stream = recordRequestsForTurn({
+	const observer = modelRequestsForTurn({
 		session: "sess_00000000000000000000000000000001",
 		turn: 1,
 		provider: "deepseek",
 		model: "deepseek-flash",
 		active: () => true,
-		modelFetch,
 		receipts,
-	})(source())
+	})()
 	try {
-		const next = stream.next()
+		const next = observer.dispatch(modelFetch, controller.signal)
 		await started.promise
 		await receipts.recover()
 		expect(settle).not.toHaveBeenCalled()
 		controller.abort()
 		admitted.resolve()
 		await expect(next).rejects.toMatchObject({ name: "AbortError" })
+		await observer.close()
 		expect(modelFetch).not.toHaveBeenCalled()
 		expect(begin).toHaveBeenCalledOnce()
 		expect(settle).toHaveBeenCalledExactlyOnceWith(
@@ -164,36 +154,25 @@ it.each([
 		.flatMap((frame) => (frame === undefined ? [] : [`data: ${JSON.stringify(frame)}\n\n`]))
 		.join("")
 	const response = new Response(body, { headers: { "content-type": "text/event-stream" } })
-	const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(response)
 	const settle = vi.fn(async () => {})
-	async function* source(): AsyncGenerator<StreamChunk> {
-		const decorated = await providerFetch("https://provider.test/v1/messages", { method: "POST" })
-		expect(await decorated.text()).toBe(body)
-		yield { type: "usage", usage: input.reported }
-	}
-	try {
-		const stream = recordRequestsForTurn({
-			session: "sess_00000000000000000000000000000001",
-			turn: 1,
-			provider: "deepseek",
-			model: "deepseek-flash",
-			active: () => true,
-			receipts: receiptsFor({ begin: async () => {}, settle }),
-		})(source())
-		expect(await stream.next()).toEqual({
-			done: false,
-			value: { type: "usage", usage: input.reported },
-		})
-		expect(await stream.next()).toEqual({ done: true, value: undefined })
-		expect(settle).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({
-				usage_known: input.known,
-				input_tokens: 0,
-				output_tokens: 0,
-				cost: { type: "unknown", micro_usd: null },
-			}),
-		)
-	} finally {
-		fetch.mockRestore()
-	}
+	const observer = modelRequestsForTurn({
+		session: "sess_00000000000000000000000000000001",
+		turn: 1,
+		provider: "deepseek",
+		model: "deepseek-flash",
+		active: () => true,
+		receipts: receiptsFor({ begin: async () => {}, settle }),
+	})()
+	const decorated = await observer.dispatch(async () => response)
+	expect(await decorated.text()).toBe(body)
+	await observer.onChunk({ type: "usage", usage: input.reported })
+	await observer.close()
+	expect(settle).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			usage_known: input.known,
+			input_tokens: 0,
+			output_tokens: 0,
+			cost: { type: "unknown", micro_usd: null },
+		}),
+	)
 })

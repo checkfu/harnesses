@@ -2,9 +2,7 @@ import { emptyTokenCounts } from "../../Protocol/Usage.ts"
 import { MAX_NATIVE_REQUEST_BYTES } from "../../Protocol/Native.ts"
 import { MAX_QUERY_INTEGER } from "../../Protocol/Limits.ts"
 import type { ModelPricingSnapshot } from "../../Protocol/Pricing.ts"
-import type { StreamChunk } from "@checkfu/deepseek-durable-objects"
-import { withDeepSeekDispatch } from "@checkfu/deepseek-durable-objects/transport"
-import type { DeepSeekDispatch } from "@checkfu/deepseek-durable-objects/transport"
+import type { DeepSeekRequestObserver, StreamChunk } from "@checkfu/deepseek-durable-objects/engine"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Sse from "effect/encoding/Sse"
@@ -132,14 +130,13 @@ const pricing_json = JSON.stringify({
 export const makeDeepSeekReceipts = (storage: ModelReceiptStorage, record: ModelUsageRecorder) =>
 	makeProviderUsageReceipts(storage, "dsh-pending-model-receipt", record)
 
-export const recordRequestsForTurn = (options: {
+export const modelRequestsForTurn = (options: {
 	readonly session: string
 	readonly turn: number
 	readonly provider: string
 	readonly model: string
 	readonly active: () => boolean
 	readonly toolLimitReached?: () => boolean
-	readonly modelFetch?: typeof fetch
 	readonly receipts: ReturnType<typeof makeDeepSeekReceipts>
 }) => {
 	const { session: session_id, turn, provider, model, active, receipts } = options
@@ -172,7 +169,7 @@ export const recordRequestsForTurn = (options: {
 		throw error
 	}
 
-	return async function* (source: AsyncIterable<StreamChunk>): AsyncGenerator<StreamChunk> {
+	return (): DeepSeekRequestObserver => {
 		let open = true
 		let attempt: Attempt | undefined
 		const settle = async (reported?: Usage) => {
@@ -204,7 +201,7 @@ export const recordRequestsForTurn = (options: {
 				throw new Error("The provider request could not be admitted for this turn.")
 			}
 		}
-		const dispatch: DeepSeekDispatch = async (send, signal) => {
+		const dispatch: DeepSeekRequestObserver["dispatch"] = async (send, signal) => {
 			check(signal)
 			// An adapter retry is a distinct HTTP attempt. Close the earlier receipt first.
 			await settle()
@@ -235,30 +232,17 @@ export const recordRequestsForTurn = (options: {
 			request.reportedCost = usage.reportedCost
 			return new Response(usage.stream, response)
 		}
-		const iterator = source[Symbol.asyncIterator]()
-		try {
-			for (;;) {
-				const next = await withDeepSeekDispatch(
-					provider,
-					dispatch,
-					() => iterator.next(),
-					options.modelFetch,
-				)
-				if (next.done === true) {
-					return
+		return {
+			dispatch,
+			onChunk: async (chunk) => {
+				if (chunk.type === "usage") {
+					await settle(chunk.usage)
 				}
-				if (next.value.type === "usage") {
-					await settle(next.value.usage)
-				}
-				yield next.value
-			}
-		} finally {
-			open = false
-			try {
+			},
+			close: async () => {
+				open = false
 				await settle()
-			} finally {
-				await iterator.return?.()
-			}
+			},
 		}
 	}
 }

@@ -1,15 +1,20 @@
 import type { PublishedTurn } from "../../Protocol/PublishedTurn.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
-import { openDeepSeekSession } from "@checkfu/deepseek-durable-objects"
-import type { DeepSeekStorage } from "@checkfu/deepseek-durable-objects"
+import { openDeepSeekSession } from "@checkfu/deepseek-durable-objects/engine"
+import type { DeepSeekStorage } from "@checkfu/deepseek-durable-objects/engine"
 import { modelToolText } from "../HarnessTools.ts"
 import type { HarnessToolHost } from "../HarnessTools.ts"
-import { failedHarnessTurn, interruptedTurn } from "../HarnessTurn.ts"
+import {
+	failedDriver,
+	failedHarnessTurn,
+	interruptedTurn,
+	rejectedModelCredential,
+} from "../HarnessTurn.ts"
 import type { HarnessTurnDriver } from "../HarnessTurn.ts"
 import type { HarnessTurnRequest } from "../TurnContract.ts"
 import type { StartRuntimePreview } from "../TurnPreviews.ts"
-import { recordRequestsForTurn } from "./RequestUsage.ts"
+import { modelRequestsForTurn } from "./RequestUsage.ts"
 import type { makeDeepSeekReceipts } from "./RequestUsage.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import { toolLimitFailure } from "../ToolLimit.ts"
@@ -50,6 +55,10 @@ export const openDeepSeek = async (options: {
 			: fetchConfiguredMessages(options.transport)
 	const gatewayBase = options.transport?.endpoint.href.replace(/\/v1\/messages$/u, "")
 	await usage.receipts.recover()
+	const baseUrl = gatewayBase ?? options.baseUrl
+	if (baseUrl === null && provider !== "deepseek" && provider !== "openrouter") {
+		return failedDriver("missing_credentials", "Configure the Messages gateway for this DeepSeek model.")
+	}
 	const session = await openDeepSeekSession({
 		storage: options.ctx.storage,
 		sessionId: "checkfu",
@@ -70,16 +79,16 @@ export const openDeepSeek = async (options: {
 			},
 		},
 		apiKey: options.apiKey,
-		baseUrl: gatewayBase ?? options.baseUrl,
-		recordRequests: (request, active) =>
-			recordRequestsForTurn({
+		baseUrl,
+		...(modelFetch === undefined ? {} : { fetchUpstream: modelFetch }),
+		modelRequests: (request, active) =>
+			modelRequestsForTurn({
 				...usage,
 				turn: request.turn,
 				provider,
 				model: request.modelId,
 				active,
 				toolLimitReached: () => options.toolLimitReached(request.operationId),
-				...(modelFetch === undefined ? {} : { modelFetch }),
 			}),
 	})
 	return {
@@ -104,10 +113,14 @@ export const openDeepSeek = async (options: {
 					)
 				case "interrupted":
 					return interruptedTurn
-				case "failed":
-					return options.toolLimitReached(request.operationId)
-						? toolLimitFailure(result.usage)
-						: failedHarnessTurn("deepseek_turn_failed", "DeepSeek could not complete the turn.", false, result.usage)
+				case "failed": {
+					if (options.toolLimitReached(request.operationId)) return toolLimitFailure(result.usage)
+					if (result.error.code === "AUTH") return rejectedModelCredential(result.usage)
+					const message = result.error.code === "MODEL_ERROR"
+						? "DeepSeek could not complete the turn."
+						: result.error.message
+					return failedHarnessTurn("deepseek_turn_failed", message, false, result.usage)
+				}
 				case "paused":
 					return { ok: "paused", calls: result.calls, model_usage: result.usage }
 				case "refused":

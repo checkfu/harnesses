@@ -19,7 +19,7 @@ import {
 } from "../HarnessTools.ts"
 import type { WorkspaceToolResult } from "../../Workspace/Tools.ts"
 import type { HarnessToolHost } from "../HarnessTools.ts"
-import { failedHarnessTurn, interruptedTurn } from "../HarnessTurn.ts"
+import { failedHarnessTurn, interruptedTurn, rejectedModelCredential } from "../HarnessTurn.ts"
 import type { HarnessTurnDriver } from "../HarnessTurn.ts"
 import type { makeHarnessToolActions } from "../ToolActions.ts"
 import type { ModelPricingSnapshot } from "../../Protocol/Pricing.ts"
@@ -35,10 +35,7 @@ const zeroUsage = { input_tokens: 0, output_tokens: 0 }
 
 const outcomeOf = (response: NativeStepResult | undefined, lease: NativeLease): NativeStepReceipt => {
 	if (lease.credentialRejected()) {
-		return failedHarnessTurn(
-			"model_credential_rejected",
-			"The model provider rejected the credential. Choose an active credential on the Agent and start a new Session, or update the deployment’s provider key.",
-		)
+		return rejectedModelCredential()
 	}
 	if (lease.imagesRejected()) {
 		return failedHarnessTurn(

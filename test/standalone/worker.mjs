@@ -368,11 +368,14 @@ const sessionOptions = (state, relay) => {
 				},
 			}
 		case "deepseek":
+		case "deepseek-rejected-direct":
+		case "deepseek-rejected-routed":
 			return {
 				...common,
 				harness: "deepseek",
 				providerConfig,
 				deepSeek: { key: "fixture-model-key", baseUrl: "https://provider.invalid" },
+				openRouter: { key: "fixture-model-key", baseUrl: "https://provider.invalid" },
 			}
 		case "opencode":
 			return { ...common, harness: "opencode", providerConfig }
@@ -462,6 +465,8 @@ const durableHarnesses = new Set([
 	"custom-v2-rollback",
 	"pi",
 	"deepseek",
+	"deepseek-rejected-direct",
+	"deepseek-rejected-routed",
 	"deepseek-host",
 	"deepseek-custody",
 	"opencode",

@@ -101,6 +101,8 @@ const script = join(directory, "worker.mjs")
 const previousScript = join(directory, "previous-worker.mjs")
 
 const hostWorkspacePrompt = "The host collects deliverables in /customer/exports."
+const credentialPrompt = "Exercise the provider credential refusal."
+const privateProviderError = "Private provider fixture diagnostic."
 let deepSeekRequests = 0
 let custodiedDeepSeekRequests = 0
 const openCodeEfforts = []
@@ -144,8 +146,15 @@ const startWorker = (path = script) =>
 				const route = conformanceModelRoute(origin)
 				if (route !== undefined) return conformance[route.suite].fetch(route.harness, request)
 				if (origin === "https://provider.invalid") {
-					assert.ok(JSON.stringify(await request.clone().json()).includes(hostWorkspacePrompt))
+					const body = JSON.stringify(await request.clone().json())
+					assert.ok(body.includes(hostWorkspacePrompt))
 					deepSeekRequests++
+					if (body.includes(credentialPrompt)) {
+						return Response.json({
+							type: "error",
+							error: { type: "authentication_error", message: privateProviderError },
+						}, { status: 401 })
+					}
 					if (request.headers.get("x-key-issuer") === "standalone-host") {
 						custodiedDeepSeekRequests++
 					}
@@ -460,6 +469,24 @@ try {
 		text: "Continue the installed DeepSeek session.",
 		systemContext: hostWorkspacePrompt,
 		unpublishedOperationIds: [],
+	}
+	for (const { path, provider, modelId } of [
+		{ path: "/deepseek-rejected-direct", provider: "deepseek", modelId: "deepseek-v4.1-flash" },
+		{ path: "/deepseek-rejected-routed", provider: "openrouter", modelId: "openrouter/deepseek/deepseek-v4-flash" },
+	]) {
+		const request = { ...deepSeekTurn, provider, modelId, text: credentialPrompt }
+		const before = deepSeekRequests
+		const rejected = await post(worker, path, request)
+		assert.equal(rejected.ok, false, JSON.stringify(rejected))
+		assert.equal(rejected.error?.error_type, "model_credential_rejected")
+		assert.match(rejected.error?.message, /Choose an active credential/u)
+		assert.ok(!JSON.stringify(rejected).includes(privateProviderError))
+		assert.equal(await post(worker, path + "/model-admissions", {}), 1)
+		const { admission, settlement } = await post(worker, path + "/receipt", {})
+		assert.equal(settlement.request_id, admission.request_id)
+		assert.equal(settlement.usage_known, false)
+		assert.deepEqual(await post(worker, path + "/recover", { operationId: request.operationId }), rejected)
+		assert.equal(deepSeekRequests, before + 1)
 	}
 	assert.equal(custodiedDeepSeekRequests, 1)
 	assert.deepEqual(await post(worker, "/deepseek-custody/revoke", {}), { ok: true })
