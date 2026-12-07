@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema"
 import { chatGatewayEffortFormat } from "../Capabilities.ts"
 import { meteredModelStream } from "../ProviderModelUsage.ts"
 import { readNativeBody } from "./NativeBody.ts"
+import { rejectMissingNativeImages } from "./NativeImages.ts"
 import { makeNativeDispatch } from "./NativeModel.ts"
 import type { NativeModelScope } from "./NativeModel.ts"
 
@@ -120,54 +121,20 @@ const chatReasoning = (binding: NativeChatBinding, effort: AgentEffort | undefin
 	return {}
 }
 
-const hasAdmittedImages = (
-	messages: ReadonlyArray<Schema.JsonObject>,
-	prompt: string,
-	count: number,
-) => {
-	let attached = false
-	for (const message of messages) {
-		const content = message["content"]
-		if (!isArray(content)) continue
-		const parts = content.filter(isObject)
-		const images = parts.filter((part) => part["type"] === "image_url")
-		if (images.length === 0) continue
-		if (attached || message["role"] !== "user" || images.length !== count) return false
-		if (!parts.some((part) => part["type"] === "text" &&
-			typeof part["text"] === "string" && part["text"].split("\n").includes(prompt))) return false
-		if (images.some((image) => {
-			const value = image["image_url"]
-			return !isObject(value) || typeof value["url"] !== "string" || !value["url"].startsWith("data:image/")
-		})) return false
-		// The runner may normalize admitted images before forwarding them.
-		attached = true
-	}
-	return attached
-}
-
 export const makeNativeChat = (
 	binding: NativeChatBinding,
 	scope: NativeModelScope,
 	grokBuild: boolean,
 	effort?: AgentEffort,
-	images?: {
-		readonly count: number
-		readonly prompt: string
-		readonly rejected: () => boolean
-		readonly reject: () => void
-	},
 ) => {
-	const dispatch = makeNativeDispatch(binding.provider, {
-		...scope,
-		active: () => scope.active() && images?.rejected() !== true,
-	})
+	const dispatch = makeNativeDispatch(binding.provider, scope)
 	return async (request: Request): Promise<Response> => {
 		const signal = AbortSignal.any([request.signal, scope.signal])
 		const raw = await readNativeBody(request, signal)
 		if (raw === null) {
 			return new Response(null, { status: 413 })
 		}
-		if (images?.rejected() === true) return new Response(null, { status: 422 })
+		if (scope.inputImages?.rejected() === true) return new Response(null, { status: 422 })
 		const { model, messages, tools, max_completion_tokens } = decode(raw)
 		if (model !== scope.model) {
 			return new Response(null, { status: 403 })
@@ -179,12 +146,8 @@ export const makeNativeChat = (
 				? sessionTitleReply(model)
 				: new Response(null, { status: 403 })
 		}
-		// A runner can reject an attachment locally and still ask the model to answer.
-		if (images !== undefined && !hasAdmittedImages(messages, images.prompt, images.count)) {
-			if (!scope.active() || signal.aborted) return new Response(null, { status: 403 })
-			images.reject()
-			return new Response(null, { status: 422 })
-		}
+		const rejectedImage = rejectMissingNativeImages(scope.inputImages, messages, "chat", scope.active, signal)
+		if (rejectedImage !== undefined) return rejectedImage
 		const allowedTools = tools?.filter((tool) => {
 			const fn = tool["function"]
 			return (

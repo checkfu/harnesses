@@ -154,9 +154,7 @@ export const openNativeHarness = (options: {
 				await options.relay.recoverUsage()
 				signal.throwIfAborted()
 				const effort = turn.effort
-				const images = options.harness !== "claude-code" && hasImages(turn.images)
-					? turn.images
-					: undefined
+				const images = hasImages(turn.images) ? turn.images : undefined
 				const common = {
 					turn: turn.turn,
 					...(effort === undefined ? {} : { effort }),
@@ -218,7 +216,9 @@ export const openNativeHarness = (options: {
 					const step: NativeStepDispatch = {
 						...common,
 						...engine,
-						...(images === undefined ? {} : { images }),
+						...(images === undefined || (engine.harness === "claude-code" && common.results.length > 0)
+							? {}
+							: { images }),
 						relayToken: lease.token,
 						...(receipt === undefined ? {} : { [nativeStepReceiptToken]: receipt.token }),
 					}

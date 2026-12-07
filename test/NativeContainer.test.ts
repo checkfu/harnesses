@@ -16,6 +16,7 @@ import {
 	NATIVE_STEP_RECEIPTS,
 	NATIVE_CODEX_USER_IMAGES,
 	NATIVE_MANAGED_USER_IMAGES,
+	NATIVE_CLAUDE_USER_IMAGES,
 	NativeStepRequest,
 	NativeStepResult,
 	nativeStepReceiptToken,
@@ -128,7 +129,7 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 	expect((await fetch(`${origin}/capabilities`)).status).toBe(401)
 	const advertised = await fetch(`${origin}/capabilities`, { headers: { authorization } })
 	expect(advertised.status).toBe(200)
-	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [NATIVE_CODEX_USER_IMAGES, NATIVE_MANAGED_USER_IMAGES, NATIVE_STEP_RECEIPTS] })
+	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [NATIVE_CODEX_USER_IMAGES, NATIVE_MANAGED_USER_IMAGES, NATIVE_CLAUDE_USER_IMAGES, NATIVE_STEP_RECEIPTS] })
 	expect((await post(origin, request, 2)).status).toBe(500)
 	expect(steps).not.toHaveBeenCalled()
 
@@ -293,12 +294,16 @@ it("rejects missing protocol in a negotiated reply without resubmitting", async 
 })
 
 
-it.each(["codex", "antigravity", "grok-build"] as const)(
-	"sends %s images only to containers that advertise the image feature",
-	async (harness) => {
+it.each([
+	request,
+	{ ...request, harness: "claude-code", nativeSession: "00112233-4455-4677-8899-aabbccddeeff" },
+	{ ...request, harness: "antigravity" },
+	{ ...request, harness: "grok-build" },
+] satisfies ReadonlyArray<NativeStepRequest>)(
+	"sends images for $harness only to containers that advertise the image feature",
+	async (base) => {
 		const imageRequest = {
-			...request,
-			harness,
+			...base,
 			images: [{ media_type: "image/png", data: "aW1hZ2U=" }],
 		} satisfies NativeStepRequest
 		const engine = vi.fn(async () => reply)
@@ -329,6 +334,6 @@ it.each(["codex", "antigravity", "grok-build"] as const)(
 		})
 		expect(previousWorker.submit).not.toHaveBeenCalled()
 		expect(await run(previousWorker.native.step({ ...imageRequest, images: [] }))).toEqual(reply)
-		expect(bodies).toEqual([{ ...request, harness, protocol: 1 }])
+		expect(bodies).toEqual([{ ...base, protocol: 1 }])
 	},
 )

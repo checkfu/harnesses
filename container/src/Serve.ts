@@ -62,7 +62,11 @@ const runStep = (step: NativeStepRequest, signal: AbortSignal): Promise<NativeSt
 		return runClaudeStep({
 			...common,
 			resume: false,
-			input: { type: "prompt", text: step.input },
+			input: {
+				type: "prompt",
+				text: step.input,
+				...(step.images === undefined ? {} : { images: step.images }),
+			},
 		})
 	}
 	const alias = tools.find(({ name }) => name === result.name)?.alias

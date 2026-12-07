@@ -89,7 +89,7 @@ export const harnessCapabilities = {
 		outputCap: { kind: "endpoint", managedModelMaximumTokens: 1_024 },
 	},
 	codex: { ...stepped, images: { ...stepped.images, user: true }, effort: "engine" },
-	"claude-code": { ...stepped, effort: "engine" },
+	"claude-code": { ...stepped, images: { ...stepped.images, user: true }, effort: "engine" },
 	antigravity: { ...stepped, images: { ...stepped.images, user: true }, effort: "chat-gateway" },
 	"grok-build": { ...stepped, images: { ...stepped.images, user: true }, effort: "chat-gateway" },
 } as const satisfies Readonly<Record<AgentHarness, HarnessCapability>>

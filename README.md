@@ -22,7 +22,7 @@ Enable `nodejs_compat`. Run `makeHarnessSession` inside a SQLite Durable Object 
 
 Use `/alchemy` with Alchemy or `/workerd` with Rolldown. Import turn schemas from `/session-protocol` and model selection helpers from `/providers`.
 
-Pi and OpenCode can send turn images to models that support images. Pi also accepts images in custom tool results.
+Pi, OpenCode, Claude Code, Codex, Antigravity, and Grok Build can send turn images to models that support them. Container harnesses require an image build that advertises this feature. Pi also accepts images in custom tool results.
 
 For container harnesses, build `container/Dockerfile` from the installed package. Import `makeNativeContainer` from `/native-container` to wire the private relay.
 With a matching image, a Durable Object can recover a completed step whose receipt reached storage before the restart. An uncertain step is interrupted without another model request.

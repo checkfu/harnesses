@@ -13,6 +13,8 @@ import type {
 	ProviderTokenCounts,
 } from "../ProviderModelUsage.ts"
 import { readNativeBody } from "./NativeBody.ts"
+import { rejectMissingNativeImages } from "./NativeImages.ts"
+import type { NativeInputImageGuard } from "./NativeImages.ts"
 import * as Schema from "effect/Schema"
 import { isModelSpendRefused } from "../../Pi/ModelUsageCalls.ts"
 import type { ModelUsageRecorder, SettleUsageInput } from "../../Pi/ModelUsageCalls.ts"
@@ -37,6 +39,7 @@ export interface NativeModelScope {
 	readonly history: NativeStepRequest["history"]
 	readonly toolContent?: ReadonlyMap<string, WorkspaceToolResult> | undefined
 	readonly names: ReadonlySet<string>
+	readonly inputImages?: NativeInputImageGuard
 	readonly active: () => boolean
 	readonly signal: AbortSignal
 	readonly record: ModelUsageRecorder
@@ -362,8 +365,9 @@ export const makeNativeDispatch = (
 	let meteringFailure: "budget" | "accounting" | undefined
 	let inFlight = false
 	let credentialRejected = false
+	const active = () => scope.active() && scope.inputImages?.rejected() !== true
 	return async ({ signal, fetchUpstream, stream }: NativeDispatch): Promise<Response> => {
-		if (!scope.active()) {
+		if (!active()) {
 			return new Response(null, { status: 403 })
 		}
 		if (meteringFailure === "budget") {
@@ -390,7 +394,7 @@ export const makeNativeDispatch = (
 		try {
 			// Keep the request ID if the runtime loses the admission reply.
 			await scope.checkpoint(cancelled)
-			if (!scope.active() || signal.aborted) {
+			if (!active() || signal.aborted) {
 				await record.settle(cancelled)
 				inFlight = false
 				return new Response(null, { status: 403 })
@@ -442,13 +446,13 @@ export const makeNativeDispatch = (
 				.finally(() => {
 					inFlight = false
 				}))
-		if (!scope.active() || signal.aborted) {
+		if (!active() || signal.aborted) {
 			await settle()
 			return new Response(null, { status: 403 })
 		}
 		try {
 			await scope.checkpoint(dispatchedReceipt())
-			if (!scope.active() || signal.aborted) {
+			if (!active() || signal.aborted) {
 				await settle()
 				return new Response(null, { status: 403 })
 			}
@@ -490,10 +494,19 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 		if (raw === null) {
 			return new Response(null, { status: 413 })
 		}
-		const body = providerBody(decodeObject(raw), scope, dialect)
+		const wire = decodeObject(raw)
+		const body = providerBody(wire, scope, dialect)
 		if (body === undefined) {
 			return new Response(null, { status: 403 })
 		}
+		const rejectedImage = rejectMissingNativeImages(
+			scope.inputImages,
+			wire[dialect === "anthropic" ? "messages" : "input"],
+			dialect,
+			scope.active,
+			signal,
+		)
+		if (rejectedImage !== undefined) return rejectedImage
 		const headers = new Headers(binding.headers)
 		headers.set("content-type", "application/json")
 		headers.set("accept", "text/event-stream")

@@ -223,6 +223,14 @@ export const makeNativeRelay = (options: {
 				pricing: lease.pricing,
 				history: lease.step.history,
 				toolContent: lease.toolContent,
+				...(lease.inputImageCount === undefined ? {} : {
+					inputImages: {
+						count: lease.inputImageCount,
+						prompt: lease.binding.format === "chat-completions" ? managedStepPrompt(lease.step) : lease.step.input,
+						rejected: () => imagesRejected,
+						reject: () => { imagesRejected = true },
+					},
+				}),
 				names,
 				active: () => admitted?.token === token && !lease.signal.aborted,
 				signal: lease.signal,
@@ -265,12 +273,6 @@ export const makeNativeRelay = (options: {
 							scope,
 							lease.step.harness === "grok-build",
 							lease.step.effort,
-							lease.inputImageCount === undefined ? undefined : {
-								count: lease.inputImageCount,
-								prompt: managedStepPrompt(lease.step),
-								rejected: () => imagesRejected,
-								reject: () => { imagesRejected = true },
-							},
 						)
 					: makeNativeModel(lease.binding, scope)
 			const current = {

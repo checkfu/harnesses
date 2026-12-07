@@ -16,6 +16,13 @@ export const NATIVE_STEP_RECEIPT_HEADER = "x-checkfu-native-step-receipt"
 export const NATIVE_STEP_RECEIPTS = "step-receipts"
 export const NATIVE_CODEX_USER_IMAGES = "codex-user-images"
 export const NATIVE_MANAGED_USER_IMAGES = "managed-user-images"
+export const NATIVE_CLAUDE_USER_IMAGES = "claude-user-images"
+export const NATIVE_USER_IMAGE_FEATURE = {
+	codex: NATIVE_CODEX_USER_IMAGES,
+	"claude-code": NATIVE_CLAUDE_USER_IMAGES,
+	antigravity: NATIVE_MANAGED_USER_IMAGES,
+	"grok-build": NATIVE_MANAGED_USER_IMAGES,
+} as const
 export const nativeStepReceiptToken = Symbol("native-step-receipt")
 export const isNativeStepReceiptToken = Schema.is(Schema.String.check(Schema.isUUID()))
 
@@ -93,6 +100,7 @@ const NativeStepFields = {
 	effort: Schema.optionalKey(AgentEffort),
 	instructions: Schema.String,
 	input: Schema.String,
+	images: Schema.optionalKey(HarnessImages),
 	relayToken: NonEmpty,
 	history: Schema.Array(
 		Schema.Struct({ role: Schema.Literals(["user", "assistant"]), text: Schema.String }),
@@ -107,7 +115,6 @@ export type VendorHarness = typeof VendorHarness.Type
 export const VendorStepRequest = Schema.Struct({
 	...NativeStepFields,
 	harness: VendorHarness,
-	images: Schema.optionalKey(HarnessImages),
 })
 export type VendorStepRequest = typeof VendorStepRequest.Type
 
@@ -116,7 +123,6 @@ export const NativeStepRequest = Schema.Union([
 	Schema.Struct({
 		...NativeStepFields,
 		harness: Schema.Literal("codex"),
-		images: Schema.optionalKey(HarnessImages),
 	}),
 	Schema.Struct({
 		...NativeStepFields,

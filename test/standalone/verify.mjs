@@ -48,6 +48,7 @@ assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "user_messa
 	"pi",
 	"opencode",
 	"codex",
+	"claude-code",
 	"antigravity",
 	"grok-build",
 ])

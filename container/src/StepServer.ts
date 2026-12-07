@@ -10,6 +10,7 @@ import {
 	NATIVE_FAILURE_HEADER,
 	NATIVE_CODEX_USER_IMAGES,
 	NATIVE_MANAGED_USER_IMAGES,
+	NATIVE_CLAUDE_USER_IMAGES,
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_STEP_RECEIPTS,
@@ -48,6 +49,7 @@ export const createNativeStepServer = (
 		features: [
 			NATIVE_CODEX_USER_IMAGES,
 			NATIVE_MANAGED_USER_IMAGES,
+			NATIVE_CLAUDE_USER_IMAGES,
 			...(complete === undefined ? [] : [NATIVE_STEP_RECEIPTS]),
 		],
 	} satisfies NativeCapabilities)
@@ -88,7 +90,7 @@ export const createNativeStepServer = (
 		const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(120_000)])
 		void (async () => {
 			const { protocol, ...step } = await readRequest(request)
-			const hasImages = "images" in step && (step.images?.length ?? 0) > 0
+			const hasImages = (step.images?.length ?? 0) > 0
 			if (protocol === undefined && (receipt !== undefined || hasImages)) {
 				response.writeHead(400).end()
 				return
