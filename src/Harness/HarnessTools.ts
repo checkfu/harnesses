@@ -4,6 +4,9 @@ import type * as Schema from "effect/Schema"
 import type { LegacyConnectorDiscovery, SavedConnectorDiscovery } from "./LegacyConnectorDiscovery.ts"
 import type { HarnessImage, HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import type { WorkspaceTool, WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
+import { TOOL_IMAGE_METADATA_CHARS } from "../Protocol/ImageInput.ts"
+
+export { MAX_HARNESS_TOOL_IMAGE_CHARS } from "../Protocol/ImageInput.ts"
 
 export type HarnessToolDeclaration = WorkspaceTool & {
 	readonly outputSchema?: Schema.JsonObject
@@ -28,18 +31,15 @@ export type HarnessToolOutcome =
 
 export type HarnessToolImage = Extract<WorkspaceToolResult["content"][number], { type: "image" }>
 
-// Keep aggregate tool images within the private relay request budget.
-export const MAX_HARNESS_TOOL_IMAGE_CHARS = 128 * 1024
-
 export const harnessToolImages = (images: ReadonlyArray<HarnessImage> = []): Array<HarnessToolImage> =>
 	images.map(({ data, media_type }) => ({ type: "image", data, mimeType: media_type }))
 
 export const boundedToolImages = (content: WorkspaceToolResult["content"], room: number) => {
 	const retained: Array<HarnessToolImage> = []
 	for (const part of content) {
-		if (part.type === "image" && part.data.length + 128 <= room) {
+		if (part.type === "image" && part.data.length + TOOL_IMAGE_METADATA_CHARS <= room) {
 			retained.push(part)
-			room -= part.data.length + 128
+			room -= part.data.length + TOOL_IMAGE_METADATA_CHARS
 		}
 	}
 	return { retained, room }

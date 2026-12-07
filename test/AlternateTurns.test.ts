@@ -27,6 +27,7 @@ const fixture = (
 		ready: () => false,
 		events: () => [],
 		answerCall: () => "gone",
+		awaitsResult: () => false,
 	},
 	stop: Omit<Parameters<typeof makeAlternateTurns>[5], "supportsImageInput" | "mcpErrors"> & {
 		readonly mcpErrors?: Parameters<typeof makeAlternateTurns>[5]["mcpErrors"]
@@ -297,6 +298,7 @@ it.each([
 		const answers = new Set<string>()
 		const actions: Parameters<typeof makeAlternateTurns>[4] = {
 			ready: (id) => answers.has(id),
+			awaitsResult: (id) => id === pendingCall.tool_use_id && !answers.has(id),
 			events: () => toolEvents,
 			confirmLegacyEvents: async () => new Set(),
 			answerCall: (id) => {
@@ -336,6 +338,8 @@ it.each([
 			reset: async () => {},
 			keepAlive: () => {},
 			mcpErrors: () => [mcpError],
+			toolResultImageSupport: (admitted: HarnessTurnRequest) =>
+				admitted.harness === "deepseek" ? { maxImages: 8 } : undefined,
 		}
 		const initial = fixture(open, data, actions, stop).turns
 		const first = await initial.run(deepSeek)
@@ -343,6 +347,11 @@ it.each([
 		const { tool_events: _fixtureEvents, ...reported } = first as Paused
 		expect(Schema.decodeUnknownSync(HarnessTurnOutcome)(reported)).toEqual(reported)
 		const restarted = fixture(open, data, actions, stop).turns
+		const beforeProbe = [...data]
+		expect(restarted.pendingToolResultImages(pendingCall.tool_use_id)).toEqual({ maxImages: 8 })
+		expect(restarted.pendingToolResultImages(secondCall.tool_use_id)).toBeNull()
+		expect(restarted.pendingToolResultImages("tu_1_99")).toBeNull()
+		expect([...data]).toEqual(beforeProbe)
 		expect(await restarted.recover(request.operationId)).toMatchObject({
 			...paused,
 			mcp_errors: [mcpError],
@@ -366,6 +375,7 @@ it.each([
 				is_error: false,
 			}),
 		).toBe("delivered")
+		expect(restarted.pendingToolResultImages(pendingCall.tool_use_id)).toBeNull()
 		if (separateSegment) {
 			expect(restarted.pauseUsage(request.operationId, secondCall.tool_use_id, 1)).toEqual(usage)
 			expect(await restarted.recover(request.operationId, 1)).toEqual({
@@ -657,7 +667,9 @@ it("refuses images it cannot pass to the model, before opening the runtime or wo
 	const saveAnswer = vi.fn(() => "delivered" as const)
 	const answerCall: Parameters<typeof makeAlternateTurns>[4]["answerCall"] =
 		(_id, _answer, validate) => validate?.() ?? saveAnswer()
-	const { enter, turns } = fixture(open, values, { ready: () => false, events: () => [], answerCall })
+	const { enter, turns } = fixture(open, values, {
+		ready: () => false, events: () => [], answerCall, awaitsResult: () => false,
+	})
 	const image = { media_type: "image/png", data: "iVBORw0KGgo=" } as const
 	await expect(turns.run({ ...request, images: [image] })).resolves.toMatchObject({
 		ok: false,

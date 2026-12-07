@@ -493,6 +493,12 @@ export class Session extends DurableObject {
 				onFailure: ({ error_type }) => Response.json({ error_type }, { status: 422 }),
 			})))
 		}
+		if (pathname.endsWith("/pending-result-images")) {
+			const id = new URL(request.url).searchParams.get("id")
+			if (id === null || !("pendingToolResultImages" in session) ||
+				typeof session.pendingToolResultImages !== "function") return new Response(null, { status: 404 })
+			return Response.json(await Effect.runPromise(session.pendingToolResultImages(id)))
+		}
 		if (pathname.endsWith("/recover")) {
 			const { operationId, segment } = decodeRecovery(await request.json())
 			return Response.json(await Effect.runPromise(session.recoverTurn(operationId, segment)))

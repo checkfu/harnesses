@@ -10,3 +10,10 @@ export const HarnessImage = Schema.Struct({
 export type HarnessImage = typeof HarnessImage.Type
 
 export const HarnessImages = Schema.Array(HarnessImage)
+
+// Keep the host's aggregate tool images within the upstream request budget.
+export const MAX_HARNESS_TOOL_IMAGE_CHARS = 128 * 1024
+export const TOOL_IMAGE_METADATA_CHARS = 128
+
+export const toolImageWireSize = (bytes: number) =>
+	4 * Math.ceil(bytes / 3) + TOOL_IMAGE_METADATA_CHARS

@@ -11,9 +11,6 @@ import type { StartRuntimePreview } from "../TurnPreviews.ts"
 import { openSteppedHarness } from "../SteppedHarness.ts"
 import type { NativeStepReceipt, StepToolResult, SteppedHarnessContext } from "../SteppedHarness.ts"
 import {
-	boundedToolImages,
-	interleaveToolImages,
-	MAX_HARNESS_TOOL_IMAGE_CHARS,
 	modelToolContent,
 	modelToolText,
 } from "../HarnessTools.ts"
@@ -93,7 +90,7 @@ export const openNativeHarness = (options: {
 	readonly history: SteppedHarnessContext["history"]
 	readonly toolLimitReached?: SteppedHarnessContext["toolLimitReached"]
 	readonly restoreWorkspace: ReturnType<typeof makeHarnessToolActions>["restoreWorkspace"]
-	readonly toolResultContent?: ReturnType<typeof makeHarnessToolActions>["resultContent"]
+	readonly stepToolImages?: ReturnType<typeof makeHarnessToolActions>["stepToolImages"]
 }): HarnessTurnDriver => {
 	const { storage } = options.ctx
 	const retainedSession = (operation: string) => storage.kv.get<string>(sessionKey(operation))
@@ -101,22 +98,16 @@ export const openNativeHarness = (options: {
 		storage.kv.get<ModelUsage>(usageKey(operation, segment)) ?? zeroUsage
 	const { pricing } = options
 	const toolContent = (turn: HarnessTurnRequest, results: ReadonlyArray<StepToolResult>) => {
-		const read = options.toolResultContent
+		const images = options.stepToolImages?.(turn, results.map(({ id }) => id))
 		const content = new Map<string, WorkspaceToolResult>()
-		if (read === undefined) {
-			return content
-		}
-		let room = MAX_HARNESS_TOOL_IMAGE_CHARS
-		for (const result of results.toReversed()) {
-			const parts = read(turn, result.id)
-			const next = boundedToolImages(parts, room)
-			if (next.retained.length === 0) {
-				continue
-			}
-			const ordered = interleaveToolImages(parts, next.retained)
-			const output = { content: ordered, isError: result.is_error }
-			content.set(result.id, { ...output, content: modelToolContent(output, result.truncated) })
-			room = next.room
+		for (const result of results) {
+			const projected = images?.get(result.id)
+			if (projected === undefined) continue
+			const output = { content: projected.content, isError: result.is_error }
+			content.set(result.id, {
+				...output,
+				content: modelToolContent(output, projected.truncated || result.truncated === true ? true : undefined),
+			})
 		}
 		return content
 	}

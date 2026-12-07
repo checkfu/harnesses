@@ -10,6 +10,7 @@ import {
 	ToolTitle,
 } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
+import { TOOL_IMAGE_METADATA_CHARS } from "../Protocol/ImageInput.ts"
 import { APPROVAL_AUTHORIZATION_CHANGED, ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import {
 	boundToolEvents,
@@ -302,16 +303,19 @@ export const makeHarnessToolActions = (
 			)
 		})
 
+	const answerTarget = (id: string, type: typeof HarnessActionAnswer.Type["type"]) => {
+		const row = action(id)
+		return row?.tool.awaits === type && !isCancelled(row.operation) ? row : undefined
+	}
+
 	// The turn coordinator records delivery and the previous event receipt together.
 	const answerCall = (
 		id: string,
 		answer: typeof HarnessActionAnswer.Type,
 		validate?: () => HarnessAnswerRefused | undefined,
 	): "delivered" | "gone" | HarnessAnswerRefused => {
-		const row = action(id)
-		if (row === undefined || row.tool.awaits !== answer.type || isCancelled(row.operation)) {
-			return "gone"
-		}
+		const row = answerTarget(id, answer.type)
+		if (row === undefined) return "gone"
 		if (row.answer !== undefined) {
 			return JSON.stringify(row.answer) === JSON.stringify(answer) ? "delivered" : "gone"
 		}
@@ -324,6 +328,20 @@ export const makeHarnessToolActions = (
 		return "delivered"
 	}
 
+	const awaitsResult = (id: string): boolean => {
+		const row = answerTarget(id, "result")
+		return row?.state === "pending" && row.answer === undefined
+	}
+
+	const ownerToolImageRoom = (request: HarnessTurnRequest): number => {
+		let room = MAX_HARNESS_TOOL_IMAGE_CHARS
+		for (const task of callsFor(request.turn).admitted()) {
+			const row = action(toolUseId(request.turn, task))
+			if (row?.operation !== request.operationId || row.answer?.type !== "result") continue
+			for (const image of row.answer.images ?? []) room -= image.data.length + TOOL_IMAGE_METADATA_CHARS
+		}
+		return Math.max(0, room)
+	}
 	const ready = (id: string): boolean => action(id)?.answer !== undefined
 
 	const invoke = async (
@@ -461,11 +479,10 @@ export const makeHarnessToolActions = (
 				],
 				isError: row.answer.is_error,
 			}
-			// The coordinator already bounded the full DeepSeek answer. This
-			// also admits images for a durable call written by an older runtime.
-			const imageRoom = request.harness === "deepseek" && row.answer.images !== undefined
+			// Admission checked the answer. The parked row can predate image support.
+			const imageRoom = request.harness === "deepseek"
 				? Number.POSITIVE_INFINITY
-				: undefined
+				: MAX_HARNESS_TOOL_IMAGE_CHARS
 			const { result, truncated } = finish(id, row, output, undefined, imageRoom)
 			return toolResult(result, truncated)
 		}
@@ -657,12 +674,37 @@ export const makeHarnessToolActions = (
 		for (const refusal of refusals) bounds.result(refusal)
 		return bounds.events()
 	}
-	const resultContent = (request: HarnessTurnRequest, call: string) => {
+	const finishedAction = (request: HarnessTurnRequest, call: string) => {
 		const slot = readTaskSlot(kv, reservationKey(request.operationId, call))
 		const row = slot === undefined ? undefined : action(toolUseId(request.turn, slot))
 		return row?.state === "finished" && row.operation === request.operationId
-			? row.result.content
-			: []
+			? row
+			: undefined
+	}
+	const stepToolImages = (request: HarnessTurnRequest, calls: ReadonlyArray<string>) => {
+		type Captured = { readonly id: string; readonly parts: WorkspaceToolResult["content"] }
+		const owner: Captured[] = []
+		const other: Captured[] = []
+		for (const id of calls.toReversed()) {
+			const row = finishedAction(request, id)
+			if (row === undefined) continue
+			const group = row.answer?.type === "result" ? owner : other
+			group.push({ id, parts: row.result.content })
+		}
+		// The turn reserves image space for accepted owner answers before automatic results.
+		const projected = new Map<string, { content: WorkspaceToolResult["content"]; truncated: boolean }>()
+		let room = MAX_HARNESS_TOOL_IMAGE_CHARS
+		for (const { id, parts } of [...owner, ...other]) {
+			const count = parts.filter(({ type }) => type === "image").length
+			if (count === 0) continue
+			const selected = boundedToolImages(parts, room)
+			room = selected.room
+			projected.set(id, {
+				content: interleaveToolImages(parts, selected.retained),
+				truncated: selected.retained.length !== count,
+			})
+		}
+		return projected
 	}
 	const ownsResumableCall = (request: HarnessTurnRequest, taskId: number): boolean => {
 		const row = action(toolUseId(request.turn, taskId))
@@ -674,7 +716,8 @@ export const makeHarnessToolActions = (
 		)
 	}
 	return {
-		invoke, restoreWorkspace, answerCall, ready, events, resultContent, ownsResumableCall,
+		invoke, restoreWorkspace, answerCall, awaitsResult, ownerToolImageRoom, ready, events,
+		stepToolImages, ownsResumableCall,
 		isOrdinaryDiscoveryResult, confirmLegacyEvents,
 	}
 }
