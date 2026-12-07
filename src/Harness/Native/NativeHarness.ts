@@ -1,13 +1,14 @@
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../../Protocol/Limits.ts"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
-import type { NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
+import { nativeStepReceiptToken } from "../../Protocol/Native.ts"
+import type { NativeStepDispatch, NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
 import { addModelUsage } from "@checkfu/sdk/Schemas"
 import type { ModelUsage } from "@checkfu/sdk/Schemas"
 import type { HarnessTurnRequest } from "../TurnContract.ts"
 import type { StartRuntimePreview } from "../TurnPreviews.ts"
 import { openSteppedHarness } from "../SteppedHarness.ts"
-import type { StepToolResult, SteppedHarnessContext } from "../SteppedHarness.ts"
+import type { NativeStepReceipt, StepToolResult, SteppedHarnessContext } from "../SteppedHarness.ts"
 import {
 	boundedToolImages,
 	interleaveToolImages,
@@ -26,15 +27,59 @@ import type { NativeChatBinding } from "./NativeChat.ts"
 import type { makeNativeRelay } from "./NativeRelay.ts"
 
 type RawObject = WorkerObjectState
+type NativeLease = ReturnType<ReturnType<typeof makeNativeRelay>["open"]>
 const sessionKey = (operation: string) => `native-session:${operation}`
 const usageKey = (operation: string, segment: number) => `native-usage:${operation}:${segment}`
 const zeroUsage = { input_tokens: 0, output_tokens: 0 }
+
+const outcomeOf = (response: NativeStepResult | undefined, lease: NativeLease): NativeStepReceipt => {
+	if (lease.credentialRejected()) {
+		return failedHarnessTurn(
+			"model_credential_rejected",
+			"The model provider rejected the credential. Choose an active credential on the Agent and start a new Session, or update the deployment’s provider key.",
+		)
+	}
+	const ending = lease.ending()
+	if (ending?.type === "refusal") {
+		return {
+			ok: true,
+			reply: {
+				thinking: null,
+				text: ending.text,
+				...(ending.truncated === undefined ? {} : { truncated: ending.truncated }),
+				...zeroUsage,
+				stop_reason: { type: "refusal" },
+			},
+		}
+	}
+	if (response === undefined) {
+		throw new Error("The native step did not return a result.")
+	}
+	if (response.type === "reply") {
+		const text = truncateText(response.text, MAX_MESSAGE_TEXT_LENGTH)
+		const startedAt = lease.previewOrigin(response.text)
+		return {
+			ok: true,
+			reply: {
+				...(startedAt === undefined ? {} : { response_started_at: startedAt }),
+				thinking: null,
+				text,
+				...(ending?.type === "output_limit" || text !== response.text
+					? { truncated: true as const }
+					: {}),
+				...zeroUsage,
+				stop_reason: { type: "end_turn" },
+			},
+		}
+	}
+	return response
+}
 
 export const openNativeHarness = (options: {
 	readonly harness: NativeStepRequest["harness"]
 	readonly binding: NativeModelBinding | NativeChatBinding
 	readonly pricing: ModelPricingSnapshot
-	readonly send: (step: NativeStepRequest, signal: AbortSignal) => Promise<NativeStepResult>
+	readonly send: (step: NativeStepDispatch, signal: AbortSignal) => Promise<NativeStepResult>
 	readonly ctx: RawObject
 	readonly first: HarnessTurnRequest
 	readonly tools: HarnessToolHost
@@ -96,7 +141,7 @@ export const openNativeHarness = (options: {
 				is_error: result.isError,
 				...(truncated === undefined ? {} : { truncated }),
 			}),
-			exchange: async (prompt, turn, signal, segment) => {
+			exchange: async (prompt, turn, signal, segment, recordReceipt) => {
 				await options.relay.recoverUsage()
 				signal.throwIfAborted()
 				const effort = turn.effort
@@ -132,13 +177,23 @@ export const openNativeHarness = (options: {
 					await storage.sync()
 				}
 				signal.throwIfAborted()
-				const lease = options.relay.open({
+				let completion: NativeStepReceipt | undefined
+				const receipt = recordReceipt === undefined ? undefined : {
+					token: crypto.randomUUID(),
+					record: async (result: NativeStepResult) => {
+						const outcome = outcomeOf(result, lease)
+						await recordReceipt(outcome)
+						completion = outcome
+					},
+				}
+				const lease: NativeLease = options.relay.open({
 					step: { ...common, ...engine },
 					storedSession: engine.nativeSession,
 					binding: options.binding,
 					pricing,
 					toolContent: toolContent(turn, prompt.tool_results),
 					signal,
+					...(receipt === undefined ? {} : { receipt }),
 					startPreview: () => options.startPreview?.(turn.operationId),
 					observed: (count) =>
 						storage.kv.put(
@@ -147,49 +202,17 @@ export const openNativeHarness = (options: {
 						),
 				})
 				try {
-					const step: NativeStepRequest = { ...common, ...engine, relayToken: lease.token }
+					const step: NativeStepDispatch = {
+						...common,
+						...engine,
+						relayToken: lease.token,
+						...(receipt === undefined ? {} : { [nativeStepReceiptToken]: receipt.token }),
+					}
 					const response = await options.send(step, signal).catch(() => undefined)
 					signal.throwIfAborted()
-					if (lease.credentialRejected()) {
-						return failedHarnessTurn(
-							"model_credential_rejected",
-							"The model provider rejected the credential. Choose an active credential on the Agent and start a new Session, or update the deployment’s provider key.",
-						)
-					}
-					const ending = lease.ending()
-					if (ending?.type === "refusal") {
-						return {
-							ok: true,
-							reply: {
-								thinking: null,
-								text: ending.text,
-								...(ending.truncated === undefined ? {} : { truncated: ending.truncated }),
-								...zeroUsage,
-								stop_reason: { type: "refusal" },
-							},
-						}
-					}
-					if (response === undefined) {
-						throw new Error("The native step did not return a result.")
-					}
-					if (response.type === "reply") {
-						const text = truncateText(response.text, MAX_MESSAGE_TEXT_LENGTH)
-						const startedAt = lease.previewOrigin(response.text)
-						return {
-							ok: true,
-							reply: {
-								...(startedAt === undefined ? {} : { response_started_at: startedAt }),
-								thinking: null,
-								text,
-								...(ending?.type === "output_limit" || text !== response.text
-									? { truncated: true as const }
-									: {}),
-								...zeroUsage,
-								stop_reason: { type: "end_turn" },
-							},
-						}
-					}
-					return response
+					return response === undefined && completion !== undefined
+						? completion
+						: outcomeOf(response, lease)
 				} catch {
 					return signal.aborted
 						? interruptedTurn

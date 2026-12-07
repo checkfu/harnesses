@@ -6,6 +6,7 @@ import {
 	ReportedTools,
 } from "../Harness/AlternateTurns.ts"
 import { HarnessActionRow } from "../Harness/ToolActions.ts"
+import { NativeStepCheckpoint } from "../Harness/SteppedHarness.ts"
 import { ToolLimitMarker } from "../Harness/ToolLimit.ts"
 import { HarnessSettledTurn, HarnessTurnRequest } from "../Harness/TurnContract.ts"
 import { PiAdmittedExecution } from "../Pi/Admission.ts"
@@ -29,6 +30,7 @@ const harnessRecords = {
 	"mcp-errors": McpTurnErrors,
 	"mcp-turn": McpTurnAdmission,
 	"model-binding": ModelBinding,
+	"native-step-receipt": NativeStepCheckpoint,
 	"pi-action-memo": ActionMemo,
 	"pi-admitted-execution": PiAdmittedExecution,
 	outcome: HarnessSettledTurn,

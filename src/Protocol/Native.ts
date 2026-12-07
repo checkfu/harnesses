@@ -11,6 +11,10 @@ export const MAX_NATIVE_CAPABILITIES_BYTES = 4 * 1024
 export const NATIVE_STEP_PROTOCOL = 1
 
 export const NATIVE_FAILURE_HEADER = "x-checkfu-native-failure"
+export const NATIVE_STEP_RECEIPT_HEADER = "x-checkfu-native-step-receipt"
+export const NATIVE_STEP_RECEIPTS = "step-receipts"
+export const nativeStepReceiptToken = Symbol("native-step-receipt")
+export const isNativeStepReceiptToken = Schema.is(Schema.String.check(Schema.isUUID()))
 
 export const NativeFailureReason = Schema.Literals([
 	"invalid_step",
@@ -112,10 +116,14 @@ export const NativeStepRequest = Schema.Union([
 	}),
 ])
 export type NativeStepRequest = typeof NativeStepRequest.Type
+export type NativeStepDispatch = NativeStepRequest & {
+	readonly [nativeStepReceiptToken]?: string
+}
 
+export const NativeToolCall = Schema.Struct({ type: Schema.Literal("tool_call"), ...ToolCallFields })
 export const NativeStepResult = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("reply"), text: Schema.String }),
-	Schema.Struct({ type: Schema.Literal("tool_call"), ...ToolCallFields }),
+	NativeToolCall,
 ])
 export type NativeStepResult = typeof NativeStepResult.Type
 

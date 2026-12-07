@@ -6,6 +6,7 @@ import {
 	NATIVE_HARNESS_PORT,
 	NativeEngineFailure,
 	NATIVE_RELAY_ORIGIN,
+	NATIVE_STEP_RECEIPT_HEADER,
 	nativeToolAliases,
 } from "../../src/Protocol/Native.ts"
 import type { NativeStepRequest, NativeStepResult } from "../../src/Protocol/Native.ts"
@@ -80,4 +81,19 @@ const runStep = (step: NativeStepRequest, signal: AbortSignal): Promise<NativeSt
 	})
 }
 
-createNativeStepServer(controlToken, runStep).listen(NATIVE_HARNESS_PORT, "0.0.0.0")
+createNativeStepServer(controlToken, runStep, async (step, body, token, signal) => {
+	const receipt = await fetch(new URL("/step-receipt", NATIVE_RELAY_ORIGIN), {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${step.relayToken}`,
+			"content-type": "application/json",
+			[NATIVE_STEP_RECEIPT_HEADER]: token,
+		},
+		body,
+		redirect: "error",
+		signal,
+	})
+	if (receipt.status !== 204) {
+		throw new NativeEngineFailure({ reason: "engine_failure" })
+	}
+}).listen(NATIVE_HARNESS_PORT, "0.0.0.0")

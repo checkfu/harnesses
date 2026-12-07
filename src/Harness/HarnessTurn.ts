@@ -35,7 +35,7 @@ export const failedHarnessTurn = (
 	message: string,
 	terminal = false,
 	model_usage?: ModelUsage,
-): HarnessTurnOutcome => ({
+): Extract<HarnessTurnOutcome, { readonly ok: false }> => ({
 	ok: false,
 	error: {
 		_tag: "TurnFailed",

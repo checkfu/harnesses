@@ -10,7 +10,7 @@ import type { ProviderCredentials } from "../Providers/Credentials.ts"
 import { createProviderModels, resolveProviderDispatch } from "../Providers/Runtime.ts"
 import type { AgentTool } from "../Protocol/Connectors.ts"
 import { isAgentHarness } from "../Protocol/HarnessIds.ts"
-import type { NativeStepRequest, NativeStepResult } from "../Protocol/Native.ts"
+import type { NativeStepDispatch, NativeStepResult } from "../Protocol/Native.ts"
 import type { PublishedTurn } from "../Protocol/PublishedTurn.ts"
 import type { HarnessWorkspace } from "../Workspace/Host.ts"
 import type { ModelUsageRecorder } from "../Pi/ModelUsageCalls.ts"
@@ -67,7 +67,7 @@ export interface AlternateSessionOptions {
 		readonly token: string
 		readonly fetch?: typeof fetch
 	}
-	readonly nativeStep?: (step: NativeStepRequest, signal: AbortSignal) => Promise<NativeStepResult>
+	readonly nativeStep?: (step: NativeStepDispatch, signal: AbortSignal) => Promise<NativeStepResult>
 	readonly createMcp?: (
 		session: string,
 		turn: () => number,

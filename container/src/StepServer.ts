@@ -5,18 +5,18 @@ import type { IncomingMessage } from "node:http"
 import {
 	encodeNativeStepResult,
 	isNativeEngineFailure,
+	isNativeStepReceiptToken,
 	MAX_NATIVE_REQUEST_BYTES,
 	NATIVE_FAILURE_HEADER,
+	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_PROTOCOL,
+	NATIVE_STEP_RECEIPTS,
 	NativeEngineFailure,
 	NativeStepWireRequest,
 } from "../../src/Protocol/Native.ts"
 import type { NativeCapabilities, NativeStepRequest, NativeStepResult } from "../../src/Protocol/Native.ts"
 
-const capabilities = JSON.stringify({
-	protocol: [NATIVE_STEP_PROTOCOL, NATIVE_STEP_PROTOCOL],
-	features: [],
-} satisfies NativeCapabilities)
+const RECEIPT_TIMEOUT_MS = 3_000
 
 const parseRequest = Schema.decodeUnknownSync(Schema.fromJsonString(NativeStepWireRequest), {
 	onExcessProperty: "error",
@@ -39,7 +39,12 @@ const readRequest = async (request: IncomingMessage) => {
 export const createNativeStepServer = (
 	controlToken: string,
 	runStep: (step: NativeStepRequest, signal: AbortSignal) => Promise<NativeStepResult>,
+	complete?: (step: NativeStepRequest, body: string, token: string, signal: AbortSignal) => Promise<void>,
 ) => {
+	const capabilities = JSON.stringify({
+		protocol: [NATIVE_STEP_PROTOCOL, NATIVE_STEP_PROTOCOL],
+		features: complete === undefined ? [] : [NATIVE_STEP_RECEIPTS],
+	} satisfies NativeCapabilities)
 	const expected = Buffer.from(`Bearer ${controlToken}`)
 	const authorised = (request: IncomingMessage) => {
 		const supplied = Buffer.from(request.headers.authorization ?? "")
@@ -66,12 +71,21 @@ export const createNativeStepServer = (
 			response.writeHead(409).end()
 			return
 		}
+		const receipt = request.headers[NATIVE_STEP_RECEIPT_HEADER]
+		if (receipt !== undefined && (!isNativeStepReceiptToken(receipt) || complete === undefined)) {
+			response.writeHead(400).end()
+			return
+		}
 		active = true
 		const connection = new AbortController()
 		response.once("close", () => connection.abort())
 		const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(120_000)])
 		void (async () => {
 			const { protocol, ...step } = await readRequest(request)
+			if (receipt !== undefined && protocol === undefined) {
+				response.writeHead(400).end()
+				return
+			}
 			if (step.turn < lastTurn || (step.turn === lastTurn && step.results.length <= lastStep)) {
 				response.writeHead(409).end()
 				return
@@ -84,6 +98,14 @@ export const createNativeStepServer = (
 			if (encoding._tag === "Failure") {
 				throw new NativeEngineFailure({ reason: "invalid_result" })
 			}
+			if (receipt !== undefined && complete !== undefined) {
+				// The receipt helps recovery. A failed callback must not replace a live result.
+				const receiptSignal = AbortSignal.any([signal, AbortSignal.timeout(RECEIPT_TIMEOUT_MS)])
+				await complete(step, encoding.value, receipt, receiptSignal).catch(() => {
+					console.warn("The native step completion receipt was not acknowledged.")
+				})
+			}
+			signal.throwIfAborted()
 			response.writeHead(200, { "content-type": "application/json" }).end(encoding.value)
 		})()
 			.catch((error: unknown) => {

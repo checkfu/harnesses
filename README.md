@@ -25,6 +25,7 @@ Use `/alchemy` with Alchemy or `/workerd` with Rolldown. Import turn schemas fro
 Pi and OpenCode can send turn images to models that support images. Pi also accepts images in custom tool results.
 
 For container harnesses, build `container/Dockerfile` from the installed package. Import `makeNativeContainer` from `/native-container` to wire the private relay.
+With a matching image, a Durable Object can recover a completed step whose receipt reached storage before the restart. An uncertain step is interrupted without another model request.
 
 The Claude Agent SDK, Codex app-server, Antigravity SDK, and Grok Build ACP pass tool requests to the host for approval and execution.
 Codex, Antigravity, and Grok Build run in private working directories and access the workspace through host tools.

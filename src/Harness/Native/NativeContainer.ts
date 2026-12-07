@@ -7,14 +7,17 @@ import {
 	MAX_NATIVE_REQUEST_BYTES,
 	NATIVE_HARNESS_PORT,
 	NATIVE_FAILURE_HEADER,
+	NATIVE_STEP_RECEIPT_HEADER,
+	NATIVE_STEP_RECEIPTS,
 	NATIVE_STEP_PROTOCOL,
 	NativeCapabilities,
 	NativeFailureReason,
 	NativeStepRequest,
 	NativeStepWireRequest,
 	NativeStepWireResult,
+	nativeStepReceiptToken,
 } from "../../Protocol/Native.ts"
-import type { NativeStepResult } from "../../Protocol/Native.ts"
+import type { NativeStepDispatch, NativeStepResult } from "../../Protocol/Native.ts"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -56,7 +59,7 @@ type NativeStepError =
 
 interface NativeContainer {
 	readonly step: (
-		request: NativeStepRequest,
+		request: NativeStepDispatch,
 	) => Effect.Effect<NativeStepResult, NativeStepError, RuntimeContext>
 }
 
@@ -70,7 +73,11 @@ export const makeNativeContainer = (
 		const random = yield* SecureRandom.SecureRandom
 		const session = state.raw.id.name
 		const storage = state.raw.storage
-		let negotiated: { token: string; protocol: typeof NATIVE_STEP_PROTOCOL | undefined } | undefined
+		let negotiated: {
+			token: string
+			protocol: typeof NATIVE_STEP_PROTOCOL | undefined
+			stepReceipts: boolean
+		} | undefined
 
 		const controlToken = Effect.gen(function* () {
 			const retained = storage.kv.get<string>(machineTokenKey)
@@ -116,7 +123,7 @@ export const makeNativeContainer = (
 				),
 			)
 			if (response.status === 404) {
-				negotiated = { token, protocol: undefined }
+				negotiated = { token, protocol: undefined, stepReceipts: false }
 				return negotiated
 			}
 			if (response.status !== 200) return yield* protocolUnavailable()
@@ -133,7 +140,11 @@ export const makeNativeContainer = (
 			if (NATIVE_STEP_PROTOCOL < minimum || NATIVE_STEP_PROTOCOL > maximum) {
 				return yield* protocolUnavailable()
 			}
-			negotiated = { token, protocol: NATIVE_STEP_PROTOCOL }
+			negotiated = {
+				token,
+				protocol: NATIVE_STEP_PROTOCOL,
+				stepReceipts: capabilities.features.includes(NATIVE_STEP_RECEIPTS),
+			}
 			return negotiated
 		}).pipe(Semaphore.withPermits(startup, 1))
 
@@ -143,13 +154,14 @@ export const makeNativeContainer = (
 		)
 
 		return {
-			step: (request: NativeStepRequest) =>
+			step: (request: NativeStepDispatch) =>
 				Effect.gen(function* () {
 					const legacyBody = encodeStep(request)
 					if (limit.encode(legacyBody).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}
-					const { token, protocol } = yield* ready
+					const { token, protocol, stepReceipts } = yield* ready
+					const receiptToken = stepReceipts ? request[nativeStepReceiptToken] : undefined
 					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...request, protocol })
 					if (protocol !== undefined && limit.encode(body).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
@@ -164,7 +176,11 @@ export const makeNativeContainer = (
 						try: async (signal) =>
 							(await container.getTcpPort(NATIVE_HARNESS_PORT).fetch("http://engine/step", {
 								method: "POST",
-								headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+								headers: {
+									authorization: `Bearer ${token}`,
+									"content-type": "application/json",
+									...(receiptToken === undefined ? {} : { [NATIVE_STEP_RECEIPT_HEADER]: receiptToken }),
+								},
 								body,
 								redirect: "manual",
 								signal: signal as unknown as WorkerdAbortSignal,

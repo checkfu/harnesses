@@ -12,12 +12,16 @@ import { makeNativeContainer } from "../src/Harness/Native/NativeContainer.ts"
 import {
 	MAX_NATIVE_CAPABILITIES_BYTES,
 	NATIVE_HARNESS_PORT,
+	NATIVE_STEP_RECEIPT_HEADER,
+	NATIVE_STEP_RECEIPTS,
 	NativeStepRequest,
 	NativeStepResult,
+	nativeStepReceiptToken,
 } from "../src/Protocol/Native.ts"
 
 const controlToken = "native-protocol-fixture"
 const authorization = `Bearer ${controlToken}`
+const receiptToken = crypto.randomUUID()
 const request = {
 	harness: "codex",
 	turn: 1,
@@ -117,11 +121,12 @@ const makeWorker = async (origin: string, tcpFetch: typeof fetch = fetch) => {
 
 it("lets the strict legacy Worker run a tool and reply on the new container", async () => {
 	const steps = vi.fn(async (step: NativeStepRequest) => step.results.length === 0 ? call : reply)
-	const origin = await listen(createNativeStepServer(controlToken, steps))
+	const complete = vi.fn(async () => {})
+	const origin = await listen(createNativeStepServer(controlToken, steps, complete))
 	expect((await fetch(`${origin}/capabilities`)).status).toBe(401)
 	const advertised = await fetch(`${origin}/capabilities`, { headers: { authorization } })
 	expect(advertised.status).toBe(200)
-	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [] })
+	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] })
 	expect((await post(origin, request, 2)).status).toBe(500)
 	expect(steps).not.toHaveBeenCalled()
 
@@ -133,6 +138,7 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 	expect(second.status).toBe(200)
 	expect(legacyResult(await second.text())).toEqual(reply)
 	expect(steps.mock.calls.map(([step]) => step)).toEqual([request, resume])
+	expect(complete).not.toHaveBeenCalled()
 })
 
 it("uses the exact legacy body when the old container returns 404 to the probe", async () => {
@@ -148,11 +154,12 @@ it("uses the exact legacy body when the old container returns 404 to the probe",
 		return outgoing.end(JSON.stringify(step.results.length === 0 ? call : reply))
 	}))
 	const { native, probe, submit, storage } = await makeWorker(origin)
-	expect(await run(native.step(request))).toEqual(call)
+	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(call)
 	expect(await run(native.step(resume))).toEqual(reply)
 	expect(requests).toEqual([legacyEncode(request), legacyEncode(resume)])
 	expect(probe).toHaveBeenCalledTimes(1)
 	expect(submit).toHaveBeenCalledTimes(2)
+	expect(new Headers(submit.mock.calls[0]?.[1]?.headers).has(NATIVE_STEP_RECEIPT_HEADER)).toBe(false)
 	expect([...storage]).toEqual([["native-machine-token", controlToken]])
 })
 
@@ -160,14 +167,66 @@ it("negotiates once and sends versioned tool steps to the new container", async 
 	const steps = vi.fn(async (step: NativeStepRequest) => step.results.length === 0 ? call : reply)
 	const origin = await listen(createNativeStepServer(controlToken, steps))
 	const { native, probe, submit } = await makeWorker(origin)
-	expect(await run(native.step(request))).toEqual(call)
+	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(call)
 	expect(await run(native.step(resume))).toEqual(reply)
 	expect(probe).toHaveBeenCalledTimes(1)
+	expect(new Headers(submit.mock.calls[0]?.[1]?.headers).has(NATIVE_STEP_RECEIPT_HEADER)).toBe(false)
 	expect(submit.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
 		{ ...request, protocol: 1 },
 		{ ...resume, protocol: 1 },
 	])
 	expect(steps.mock.calls.map(([step]) => step)).toEqual([request, resume])
+})
+
+it("waits for the private receipt acknowledgement before returning the same native result", async () => {
+	const arrived = Promise.withResolvers<void>()
+	const acknowledge = Promise.withResolvers<void>()
+	const engine = vi.fn(async () => reply)
+	const complete = vi.fn(async () => {
+		arrived.resolve()
+		await acknowledge.promise
+	})
+	const origin = await listen(createNativeStepServer(controlToken, engine, complete))
+	const { native, submit } = await makeWorker(origin)
+	let returned = false
+	const result = run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken })).then((value) => {
+		returned = true
+		return value
+	})
+	try {
+		await Promise.race([
+			arrived.promise,
+			result.then(() => {
+				throw new Error("The step returned before recording its receipt.")
+			}),
+		])
+		expect(returned).toBe(false)
+		expect(engine).toHaveBeenCalledExactlyOnceWith(request, expect.any(AbortSignal))
+		expect(complete).toHaveBeenCalledExactlyOnceWith(
+			request,
+			JSON.stringify({ ...reply, protocol: 1 }),
+			receiptToken,
+			expect.any(AbortSignal),
+		)
+		const step = submit.mock.calls[0]?.[1]
+		expect(new Headers(step?.headers).get(NATIVE_STEP_RECEIPT_HEADER)).toBe(receiptToken)
+		expect(String(step?.body)).not.toContain(receiptToken)
+	} finally {
+		acknowledge.resolve()
+	}
+	expect(await result).toEqual(reply)
+	expect(submit).toHaveBeenCalledOnce()
+})
+
+it("returns a completed native result if the receipt callback is unavailable", async () => {
+	const engine = vi.fn(async () => reply)
+	const origin = await listen(createNativeStepServer(controlToken, engine, async () => {
+		throw new Error("The fixture dropped the receipt callback.")
+	}))
+	const { native, submit } = await makeWorker(origin)
+	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(reply)
+	expect(engine).toHaveBeenCalledOnce()
+	expect(submit).toHaveBeenCalledOnce()
 })
 
 it("probes again when the stored control token changes", async () => {

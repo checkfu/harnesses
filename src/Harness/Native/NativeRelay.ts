@@ -4,11 +4,14 @@ import {
 	antigravityFunctionPrefix,
 	antigravityToolAliases,
 	NATIVE_RELAY_ORIGIN,
+	NATIVE_STEP_PROTOCOL,
+	NATIVE_STEP_RECEIPT_HEADER,
+	NativeStepWireResult,
 	NativeTranscriptAppend,
 	NativeTranscriptKey,
 	nativeToolAliases,
 } from "../../Protocol/Native.ts"
-import type { NativeStepRequest } from "../../Protocol/Native.ts"
+import type { NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
 import {
 	ProtocolError,
 	ProtocolErrorCode,
@@ -37,6 +40,7 @@ type RelayStorage = ModelReceiptStorage &
 	}
 
 const pendingModelReceipt = "native-pending-model-receipt"
+const MAX_STEP_RECEIPT_BYTES = 128 * 1024
 
 interface Lease {
 	readonly token: string
@@ -49,10 +53,17 @@ interface Lease {
 	readonly pricing: NativeModelScope["pricing"]
 	readonly toolContent?: NativeModelScope["toolContent"]
 	readonly startPreview?: () => RuntimeResponsePreview | undefined
+	readonly receipt?: {
+		readonly token: string
+		readonly record: (result: NativeStepResult) => Promise<void>
+	}
 	readonly tools: ReturnType<typeof nativeToolAliases>
 }
 
 const decodeAppend = Schema.decodeUnknownSync(Schema.fromJsonString(NativeTranscriptAppend))
+const decodeStepReceipt = Schema.decodeUnknownSync(Schema.fromJsonString(NativeStepWireResult), {
+	onExcessProperty: "error",
+})
 const decodeKey = Schema.decodeUnknownSync(Schema.fromJsonString(NativeTranscriptKey))
 const decodeMcpRequest = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
 const decodeEntry = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
@@ -93,9 +104,9 @@ const transcriptResponse = (entries: Array<string>) => {
 	)
 }
 
-const leaseBody = async (request: Request, lease: Lease): Promise<string> => {
+const leaseBody = async (request: Request, lease: Lease, maxBytes?: number): Promise<string> => {
 	const signal = AbortSignal.any([request.signal, lease.signal])
-	const text = await readNativeBody(request, signal)
+	const text = await readNativeBody(request, signal, maxBytes)
 	if (text === null) {
 		throw new Error("The native request exceeded the configured size.")
 	}
@@ -298,6 +309,18 @@ export const makeNativeRelay = (options: {
 				}
 				if (request.method !== "POST") {
 					return empty(405)
+				}
+				if (url.pathname === "/step-receipt") {
+					const receipt = lease.receipt
+					if (receipt === undefined || request.headers.get(NATIVE_STEP_RECEIPT_HEADER) !== receipt.token) {
+						return empty(404)
+					}
+					const { protocol, ...result } = decodeStepReceipt(await leaseBody(request, lease, MAX_STEP_RECEIPT_BYTES))
+					if (protocol !== NATIVE_STEP_PROTOCOL || admitted !== lease || lease.signal.aborted) {
+						return empty(404)
+					}
+					await receipt.record(result)
+					return empty(204)
 				}
 				if (lease.binding.format === "chat-completions") {
 					return privateAntigravityPath || url.pathname === "/v1/chat/completions"
