@@ -128,6 +128,7 @@ export const HarnessParkedCall = Schema.Struct({
 	mcp_server_name: Schema.String,
 	tool_title: Schema.optionalKey(ToolTitle),
 	tool_annotations: Schema.optionalKey(ToolAnnotations),
+	permission_source: Schema.optionalKey(PermissionSource),
 	input: Schema.JsonObject,
 	subagent_id: Schema.optionalKey(ResourceId),
 })
@@ -136,7 +137,6 @@ export type HarnessParkedCall = typeof HarnessParkedCall.Type
 export const HarnessPausedTurn = Schema.Struct({
 	ok: Schema.Literal("paused"),
 	calls: Schema.Array(HarnessParkedCall),
-	permission_source: Schema.optionalKey(PermissionSource),
 	pause_usage: Schema.optionalKey(ModelUsage),
 	tool_events: Schema.optionalKey(Schema.Array(ToolEvent)),
 	mcp_errors: Schema.optionalKey(McpServerErrors),
