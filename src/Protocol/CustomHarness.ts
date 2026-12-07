@@ -1,9 +1,10 @@
 import * as Schema from "effect/Schema"
-import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "./Limits.ts"
+import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
 import { AgentEffort } from "./ModelEffort.ts"
 
 export const CUSTOM_HARNESS_VERSION = 1
-export const MAX_CUSTOM_HARNESS_TOOL_CALLS = MAX_TOOL_CALLS_PER_TURN
+// Version 1 endpoints and hosts both use this wire limit.
+export const MAX_CUSTOM_HARNESS_TOOL_CALLS = 64
 export const MAX_CUSTOM_HARNESS_TOOL_ARGUMENT_LENGTH = 16_384
 export const MAX_CUSTOM_HARNESS_TOOL_RESULT_LENGTH = 8192
 export const MAX_CUSTOM_HARNESS_HISTORY_EXCHANGES = 16
