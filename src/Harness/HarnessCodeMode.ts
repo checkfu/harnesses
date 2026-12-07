@@ -80,21 +80,32 @@ const describeTool = (tool: HarnessToolDeclaration) =>
 				? { outputSchema: scriptOutputSchema(tool.outputSchema, true) }
 				: {}),
 		},
-		{ inputMaxChars: 2000 },
+		{ inputMaxChars: Number.POSITIVE_INFINITY },
 	)
 
+const NEEDS_APPROVAL = "Needs approval: call it directly, not from a script."
+
+const unavailableSentence = (catalog: ConnectorCatalog) => {
+	const unavailable = catalog.connections.filter(({ status }) => status === "unavailable")
+	return unavailable.length === 0
+		? ""
+		: ` Unavailable connections: ${unavailable
+				.map(({ name, reason }) => (reason === undefined ? name : `${name} (${reason})`))
+				.join(", ")}.`
+}
+
 const codeModule = (source: string) => `
-import { invoke } from "codemode:checkfu";
+import { describe, invoke } from "codemode:checkfu";
 export default async (input) => {
 	const tools = Object.fromEntries(input.tools.map(({ name }) => [name, (args = {}) => invoke(name, args)]));
 	const ALL_TOOLS = input.tools.map(({ name, description }) => ({ name, description }));
-	const describeTool = (name) => input.tools.find((tool) => tool.name === name)?.signature;
+	const describeTool = (name) => describe(String(name));
 	const searchTools = (query) => {
 		const words = String(query).trim().toLowerCase().split(/\\s+/u);
 		return ALL_TOOLS.filter(({ name, description }) => {
 			const haystack = name.toLowerCase() + " " + description.toLowerCase();
 			return words.every((word) => haystack.includes(word));
-		}).slice(0, 8);
+		}).slice(0, 20);
 	};
 	const { load, store, storeWrites } = (() => {
 		const original = new Map(Object.entries(input.store).map(([key, value]) => [key, JSON.stringify(value)]));
@@ -168,6 +179,18 @@ const codeMode = (options: Config) => {
 					maxCapabilityRequestBytes: SCRIPT_LIMITS.callArgumentBytes,
 					modules: {
 						"codemode:checkfu": {
+							describe: async ([name], { execution, signal }) => {
+								const operation = execution.metadata["operation"]
+								const admitted =
+									operation === undefined ? undefined : options.readRequest(operation)
+								if (!admitted || typeof name !== "string") {
+									throw new Error("This invocation cannot describe a Session tool.")
+								}
+								const tool = (await host.list(admitted, signal)).find(
+									(listed) => listed.name === name,
+								)
+								return tool === undefined ? null : describeTool(tool)
+							},
 							invoke: async ([name, args], { callId, execution, signal }) => {
 								const operation = execution.metadata["operation"]
 								const taskId = Number(execution.metadata["taskId"])
@@ -230,13 +253,18 @@ const codeMode = (options: Config) => {
 			if (!isWorkspaceError(error) || error.code !== "ENOENT") {
 				throw error
 			}
-			const offered = await host.listAutomaticallyAllowed(request, signal)
+			const [offered, allowed] = await Promise.all([
+				host.list(request, signal),
+				host.listAutomaticallyAllowed(request, signal),
+			])
 			signal.throwIfAborted()
+			const free = new Set(allowed.map(({ name }) => name))
 			const value: WorkspaceRuntimeValue = {
 				tools: offered.map((tool) => ({
 					name: tool.name,
-					description: tool.description,
-					signature: describeTool(tool),
+					description: free.has(tool.name)
+						? tool.description
+						: `${NEEDS_APPROVAL} ${tool.description}`,
 				})),
 				store: storage.kv.get<Record<string, WorkspaceRuntimeValue>>(scriptStoreKey) ?? {},
 			}
@@ -332,9 +360,17 @@ export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
 	return {
 		list: async (request, signal) => {
 			const available = await host.list(request, signal)
+			const catalog = await host.connectorCatalog(request, signal)
+			const { connections, tools, canDescribe } = catalog
 			const scripts =
-				builtinPermission(request.builtins, declaration.name) === null ? [] : [declaration]
-			const { connections, tools, canDescribe } = await host.connectorCatalog(request, signal)
+				builtinPermission(request.builtins, declaration.name) === null
+					? []
+					: [
+							{
+								...declaration,
+								description: declaration.description + unavailableSentence(catalog),
+							},
+						]
 			const names = new Set(tools.map(({ name }) => name))
 			if (
 				canDescribe === true &&
@@ -416,7 +452,7 @@ export const withHarnessCodeMode = (options: Config): HarnessToolHost => {
 								execute: (arguments_, signal, id) => execute(request, arguments_, signal, id),
 							},
 							active,
-								visibility,
+							visibility,
 						),
 					),
 				),
