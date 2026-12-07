@@ -258,9 +258,9 @@ describe("Bounding what a tool result keeps", () => {
 			isError: true,
 			diagnostics: [{ severity: "error", code: "tool_error", message }],
 		}
-		expect(serializedBytes(rowOf(thrown))).toBeGreaterThan(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(thrown)).toBeGreaterThan(STORAGE_ROW_BYTES)
 		const bounded = boundResult(thrown)
-		expect(serializedBytes(rowOf(bounded))).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(bounded)).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
 		expect(serializedBytes(bounded.diagnostics)).toBeLessThanOrEqual(DIAGNOSTIC_BUDGET_BYTES)
 		const [first, note] = bounded.diagnostics ?? []
 		expect([first?.severity, first?.code, first?.message.slice(0, 20)]).toEqual([
@@ -316,7 +316,7 @@ describe("Bounding what a tool result keeps", () => {
 		const bounded = boundResult<Bounded>({ output })
 		expect(bounded.output).toEqual([{ type: "text", text: "" }])
 		expect(bounded.isError).not.toBe(true)
-		expect(serializedBytes(rowOf(bounded))).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(bounded)).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
 	})
 
 	it("keeps a read's text, which its tool lets past Pi's default, with images and details under one row", () => {
@@ -327,17 +327,17 @@ describe("Bounding what a tool result keeps", () => {
 			],
 			details: { log: "x".repeat(300 * 1024) },
 		}
-		expect(serializedBytes(rowOf(result, READ_LIMITS))).toBeGreaterThan(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(result, READ_LIMITS)).toBeGreaterThan(STORAGE_ROW_BYTES)
 		const bounded = boundResult<Bounded>(result, READ_LIMITS)
-		expect(serializedBytes(rowOf(bounded, READ_LIMITS))).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(bounded, READ_LIMITS)).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
 		expect(bounded.isError).not.toBe(true)
 	})
 
 	it("cuts the text itself, and says so, when the tool's own limit lets more than one row through", () => {
 		const result: Bounded = { output: [{ type: "text", text: "漢".repeat(1_200_000) }] }
-		expect(serializedBytes(rowOf(result, WIDE_LIMITS))).toBeGreaterThan(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(result, WIDE_LIMITS)).toBeGreaterThan(STORAGE_ROW_BYTES)
 		const bounded = boundResult<Bounded>(result, WIDE_LIMITS)
-		expect(serializedBytes(rowOf(bounded, WIDE_LIMITS))).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(bounded, WIDE_LIMITS)).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
 		expect(bounded.isError).not.toBe(true)
 		const [kept] = bounded.output ?? []
 		expect(kept?.type === "text" ? kept.text.length : 0).toBeGreaterThan(500_000)
@@ -356,7 +356,7 @@ describe("Bounding what a tool result keeps", () => {
 			output: [{ type: "text", text: `${"漢".repeat(1_200_000)}\n${last}` }],
 		}
 		const bounded = boundResult<Bounded>(result, limits)
-		expect(serializedBytes(rowOf(bounded, limits))).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(bounded, limits)).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
 		const [kept] = bounded.output ?? []
 		expect(kept?.type === "text" ? kept.text.endsWith(last) : false).toBe(true)
 		expect(bounded.diagnostics?.[0]?.message).toContain("to its end")
@@ -368,7 +368,7 @@ describe("Bounding what a tool result keeps", () => {
 		const bounded = boundResult<Bounded>(result)
 		const texts = (bounded.output ?? []).filter((each) => each.type === "text")
 		expect(new Set(texts).size).toBe(texts.length)
-		expect(serializedBytes(rowOf(bounded))).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(bounded)).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
 		const few: Bounded = { output: [shared, shared] }
 		expect(boundResult(few)).toBe(few)
 	})
@@ -402,7 +402,7 @@ describe("Bounding what a tool result keeps", () => {
 		expect(
 			bounded.output?.some((item) => item.type === "text" && item.text.includes("image of")),
 		).toBe(true)
-		expect(serializedBytes(rowOf(bounded, READ_LIMITS))).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
+		expect(rowBytesOf(bounded, READ_LIMITS)).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
 		expect(boundResult(bounded, READ_LIMITS)).toBe(bounded)
 	})
 
@@ -410,7 +410,7 @@ describe("Bounding what a tool result keeps", () => {
 		fc.assert(
 			fc.property(anyResult, limitSets, (result, limits) => {
 				const bounded = boundResult(result, limits)
-				expect(serializedBytes(rowOf(bounded, limits))).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
+				expect(rowBytesOf(bounded, limits)).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
 				expect(boundResult(bounded, limits)).toBe(bounded)
 				const output = result.output ?? []
 				const text = output.flatMap((each) => (each.type === "text" ? [each.text] : [])).join("")
@@ -452,14 +452,10 @@ const limitSets = fc.constantFrom<ReadonlyArray<OutputLimits>>(
 	WIDE_LIMITS,
 )
 
-const rowOf = (result: Bounded, limits: ReadonlyArray<OutputLimits> = [PI_DEFAULT_LIMITS]) =>
-	limits.reduce(
-		(largest, each) => {
-			const row = piRowOf(result, each)
-			return serializedBytes(row) > serializedBytes(largest) ? row : largest
-		},
-		piRowOf(result, limits[0] ?? PI_DEFAULT_LIMITS),
-	)
+const rowBytesOf = (result: Bounded, limits: ReadonlyArray<OutputLimits> = [PI_DEFAULT_LIMITS]) => {
+	const applicable = limits.length === 0 ? [PI_DEFAULT_LIMITS] : limits
+	return Math.max(...applicable.map((each) => serializedBytes(piRowOf(result, each))))
+}
 
 const piRowOf = (result: Bounded, limits: OutputLimits) => {
 	const output = result.output ?? []
