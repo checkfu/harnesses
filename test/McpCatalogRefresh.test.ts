@@ -102,7 +102,7 @@ it("refreshes tool descriptors on the first eligible new turn, including an empt
 	}
 	const offered = () => mcp.extensions().flatMap((extension) => extension.tools ?? [])
 	await admit(1)
-	expect(offered().map((tool) => tool.name)).toEqual(["mcp__docs__echo", "tool_search"])
+	expect(offered().map((tool) => tool.name)).toEqual(["mcp__docs__echo"])
 	outcome = {
 		ok: true,
 		tools: [
@@ -121,7 +121,7 @@ it("refreshes tool descriptors on the first eligible new turn, including an empt
 	expect([attempts, offered()[0]?.name]).toEqual([1, "mcp__docs__echo"])
 	await admit(3)
 	const tools = offered()
-	expect(tools.map((tool) => tool.name)).toEqual(["mcp__docs__changed", "tool_search"])
+	expect(tools.map((tool) => tool.name)).toEqual(["mcp__docs__changed"])
 	expect(tools[0]?.parameters).toMatchObject({ properties: { count: { type: "number" } } })
 	await tools[0]!.execute({ count: 1 }, {} as never, {} as never)
 	expect(called).toEqual(["changed"])
@@ -129,19 +129,19 @@ it("refreshes tool descriptors on the first eligible new turn, including an empt
 	outcome = { ok: true, tools: [] }
 	clock += 300_000
 	await admit(4)
-	expect(offered().map((tool) => tool.name)).toEqual(["tool_search"])
+	expect(offered().map((tool) => tool.name)).toEqual([])
 	outcome = { ok: true, tools: [echo] }
 	clock += 300_000
 	await admit(5)
 	expect(offered()[0]?.name).toBe("mcp__docs__echo")
 	outcome = { ok: false, kind: "authentication", message: MCP_CREDENTIAL_ENDED }
 	await admit(6, "cred_rotated")
-	expect(offered().map((tool) => tool.name)).toEqual(["tool_search"])
+	expect(offered().map((tool) => tool.name)).toEqual([])
 	expect(mcp.extensions()[0]?.namespace?.description).toContain(MCP_CREDENTIAL_ENDED)
 	outcome = { ok: false, kind: "connection", tooLarge: true, message: "oversized" }
 	await admit(7, "cred_rotated")
 	expect(mcp.extensions()[0]?.namespace?.description).toContain("more than")
-	expect(offered().map((tool) => tool.name)).toEqual(["tool_search"])
+	expect(offered().map((tool) => tool.name)).toEqual([])
 	outcome = { ok: true, tools: [echo] }
 	const attemptsAfterRefusal = attempts
 	clock += 299_999
@@ -149,7 +149,7 @@ it("refreshes tool descriptors on the first eligible new turn, including an empt
 	clock++
 	await admit(8, "cred_rotated")
 	expect(attempts).toBe(attemptsAfterRefusal)
-	expect(offered().map((tool) => tool.name)).toEqual(["tool_search"])
+	expect(offered().map((tool) => tool.name)).toEqual([])
 	await admit(9, "cred_rotated")
 	expect(attempts).toBe(attemptsAfterRefusal + 1)
 	expect(offered()[0]?.name).toBe("mcp__docs__echo")
@@ -306,14 +306,7 @@ it("shows why a connection is unavailable and reports each attempted listing onc
 			error_type: MCP_CONNECTION_FAILED,
 		},
 	])
-	const search = mcp
-		.extensions()
-		.flatMap((extension) => extension.tools ?? [])
-		.find((tool) => tool.name === "tool_search")
-	const result = await search?.execute({ query: "docs" }, {
-		agent: async () => ({ deferred: [] }),
-	} as never, {} as never)
-	expect(JSON.stringify(result)).toContain("its tools could not be listed")
+	expect(mcp.extensions()[0]?.namespace?.description).toContain("could not be reached")
 	expect(mcp.mcpErrors(1)).toEqual([
 		{
 			mcp_server_name: "docs",

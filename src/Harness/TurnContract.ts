@@ -142,12 +142,14 @@ export const HarnessSettledTurn = Schema.Union([
 		reply: HarnessTurnReply,
 		tool_events: Schema.optionalKey(Schema.Array(ToolEvent)),
 		mcp_errors: Schema.optionalKey(McpServerErrors),
+		mcp_tool_bytes: Schema.optionalKey(Schema.Int),
 	}),
 	Schema.Struct({
 		ok: Schema.Literal(false),
 		error: Schema.Union([HarnessTurnFailed, TurnInterrupted]),
 		tool_events: Schema.optionalKey(Schema.Array(ToolEvent)),
 		mcp_errors: Schema.optionalKey(McpServerErrors),
+		mcp_tool_bytes: Schema.optionalKey(Schema.Int),
 	}),
 ])
 export const HarnessTurnOutcome = Schema.Union([...HarnessSettledTurn.members, HarnessPausedTurn])

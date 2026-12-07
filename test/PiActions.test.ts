@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite"
 import { getCurrentTools } from "@earendil-works/pi-ai"
+import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { HarnessTurnOutcome, MCP_AUTHENTICATION_FAILED } from "../src/Harness/TurnContract.ts"
@@ -477,6 +478,7 @@ describe("an operation that waits on a custom tool", () => {
 				}
 			}
 			install()
+			registry.install(createToolSearchExtension())
 			registry.install(actionsExtension((name) => mcp.toolOf(name)))
 			const scripted = makeScriptedPiModels(async (model, context) => {
 				const last = context.messages.at(-1)

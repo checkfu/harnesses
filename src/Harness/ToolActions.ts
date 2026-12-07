@@ -129,7 +129,7 @@ const reservationKey = (operation: string, providerCallId: string, visibility?: 
 			? [operation, providerCallId, visibility]
 			: [operation, providerCallId],
 	)}`
-// Checkfu's own tools, such as tool_search, have no MCP server and keep their names in events.
+// Checkfu's own tools, such as codemode, have no MCP server and keep their names in events.
 const isMcpTool = (tool: { readonly server: string; readonly workspace?: true }) =>
 	tool.workspace !== true && tool.server !== ""
 const validActionName = Schema.is(ResourceId)

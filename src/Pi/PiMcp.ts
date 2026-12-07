@@ -5,19 +5,6 @@ import { isJsonValue } from "@earendil-works/chord/json"
 import { renderToolSample } from "@earendil-works/pi-codemode/declarations"
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable"
 import * as Schema from "effect/Schema"
-import * as Option from "effect/Option"
-import {
-	CONNECTOR_DEFINITION_UNAVAILABLE,
-	connectorDefinitionText,
-	connectorDefinitionTool,
-	connectorSearchExtensionName,
-	connectorSearchTool,
-	connectorSearchWithSchema,
-	decodeConnectorTool,
-	parseConnectorSearch,
-	searchConnectors,
-} from "../Harness/ConnectorSearch.ts"
-import type { ConnectorCatalog, ConnectorDefinition } from "../Harness/ConnectorSearch.ts"
 import { prepareMcpToolResult, publishedMcpResult } from "../Harness/McpToolResult.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import {
@@ -272,66 +259,6 @@ export interface McpResultWorkspace {
 		taskId: number,
 		signal: AbortSignal | undefined,
 	) => Promise<boolean>
-}
-
-export const mcpSearchExtension = (
-	catalog: ConnectorCatalog,
-	describe?: (name: string, signal?: AbortSignal) => Promise<ConnectorDefinition | undefined>,
-): Extension => {
-	const tools: Array<ToolRegistration> = [
-		{
-			...(describe === undefined ? connectorSearchTool : connectorSearchWithSchema),
-			callers: ["model"],
-			replay: "safe",
-			execute: async (args, api, context) => {
-				const input = parseConnectorSearch(args)
-				if (input === undefined) {
-					throw new Error("Provide a nonempty tool search query and valid page options.")
-				}
-				const result = searchConnectors(catalog, input)
-				if (describe !== undefined) {
-					return { output: [{ type: "text", text: result.text }], details: { loaded: [] } }
-				}
-				const agent = await api.agent(context)
-				const deferred = new Set(agent.deferred.map(({ name }) => name))
-				const loaded = result.names.filter((name) => deferred.has(name))
-				return {
-					output: [{ type: "text", text: result.text }],
-					details: { loaded },
-					...(loaded.length === 0 ? {} : { control: { addTools: loaded } }),
-				}
-			},
-		},
-	]
-	if (describe !== undefined) {
-		tools.push({
-			...connectorDefinitionTool,
-			callers: ["model"],
-			replay: "safe",
-			execute: async (args, api, context) => {
-				const exact = decodeConnectorTool(args)
-				const definition = Option.isNone(exact)
-					? undefined
-					: await describe(exact.value.name, context.abortSignal)
-				const text = definition === undefined ? undefined : connectorDefinitionText(definition)
-				if (definition === undefined || text === undefined) {
-					return {
-						output: [{ type: "text", text: CONNECTOR_DEFINITION_UNAVAILABLE }],
-						isError: true,
-					}
-				}
-				const name = definition.name
-				const agent = await api.agent(context)
-				const loaded = agent.deferred.some((tool) => tool.name === name) ? [name] : []
-				return {
-					output: [{ type: "text", text }],
-					details: { loaded },
-					...(loaded.length === 0 ? {} : { control: { addTools: loaded } }),
-				}
-			},
-		})
-	}
-	return { name: connectorSearchExtensionName, tools }
 }
 
 export const mcpExtension = (

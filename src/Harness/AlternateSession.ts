@@ -118,6 +118,9 @@ export const makeAlternateSession = (
 			hasInlineToolImages,
 		)
 		let managedHost: ReturnType<typeof makeManagedToolHost> | undefined
+		let codeModeHost:
+			| ReturnType<typeof import("./HarnessCodeMode.ts").withHarnessCodeMode>
+			| undefined
 		const alternate = makeAlternateTurns(
 			storage,
 			fence,
@@ -137,17 +140,17 @@ export const makeAlternateSession = (
 				})
 				managedHost = managedTools
 				const { withHarnessCodeMode } = await import("./HarnessCodeMode.ts")
-				const tools = withRepliesOnly(
+				codeModeHost =
 					options.codeModeLoader === undefined
-						? managedTools
+						? undefined
 						: withHarnessCodeMode({
 								host: managedTools,
 								actions,
 								readRequest: (id) => alternate.request(id),
 								storage,
 								loader: options.codeModeLoader,
-							}),
-				)
+							})
+				const tools = withRepliesOnly(codeModeHost ?? managedTools)
 				const seedKey = "harness-published-seed"
 				const publishedSeed =
 					storage.kv.get<ReadonlyArray<PublishedTurn>>(seedKey) ?? first.published
@@ -371,6 +374,7 @@ export const makeAlternateSession = (
 				},
 				keepAlive: (work) => raw.waitUntil(work),
 				mcpErrors: (turn) => managedHost?.mcpErrors(turn) ?? [],
+				declaredBytes: (turn) => codeModeHost?.declaredBytes(turn),
 			},
 			previews,
 		)
