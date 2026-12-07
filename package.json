@@ -75,6 +75,10 @@
 			"types": "./dist/Harness/Native/NativeContainer.d.ts",
 			"import": "./dist/Harness/Native/NativeContainer.js"
 		},
+		"./testing/openai-responses": {
+			"types": "./dist/Testing/OpenAIResponses.d.ts",
+			"import": "./dist/Testing/OpenAIResponses.js"
+		},
 		"./testing/pi": {
 			"types": "./dist/Testing/Pi.d.ts",
 			"import": "./dist/Testing/Pi.js"

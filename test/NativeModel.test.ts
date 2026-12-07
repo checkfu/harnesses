@@ -14,7 +14,7 @@ import { makeNativeDispatch, makeNativeModel } from "../src/Harness/Native/Nativ
 import { makeNativeChat } from "../src/Harness/Native/NativeChat.ts"
 import type { NativeModelScope } from "../src/Harness/Native/NativeModel.ts"
 import { ModelSpendRefused } from "../src/Pi/ModelUsageCalls.ts"
-import { startFakeOpenAIResponsesServer } from "../container/test/fixtures/FakeOpenAIResponsesServer.ts"
+import { startFakeOpenAIResponsesServer } from "../src/Testing/OpenAIResponses.ts"
 
 const tool = "cf0_lookup"
 const model = "gpt-5.4"

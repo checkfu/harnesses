@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { it } from "node:test"
-import { startFakeOpenAIResponsesServer } from "./fixtures/FakeOpenAIResponsesServer.ts"
+import { startFakeOpenAIResponsesServer } from "../../src/Testing/OpenAIResponses.ts"
 import { runCodexStep } from "../src/Codex.ts"
 import type { CodexStepRequest } from "../src/Codex.ts"
 
