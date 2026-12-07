@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema"
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { toolParameters } from "../Workspace/Tools.ts"
-import type { WorkspaceTool } from "../Workspace/Tools.ts"
 import type { ConnectorCatalog } from "./ConnectorCall.ts"
 
 const DescriptionInput = Schema.Struct({
@@ -30,19 +29,50 @@ const searchDescription =
 	"Find an enabled MCP tool or OpenAPI operation by name or purpose. Results are ranked best first, and a server name lists that server's tools. Read connector catalog status, where an unavailable connection says why, and pass nextOffset as offset for more matches."
 
 export type LegacyConnectorDiscovery = "search" | "describe"
+export type SavedConnectorDiscovery = LegacyConnectorDiscovery | "ambiguous"
 
-export const legacyConnectorDiscoveryOf = ({
-	name,
-	description,
-}: Pick<WorkspaceTool, "name" | "description">): LegacyConnectorDiscovery | undefined => {
-	if (name === legacyDescribeTool.name && description === legacyDescribeTool.description) {
-		return "describe"
+export const legacyConnectorName = (name: string): LegacyConnectorDiscovery | undefined => {
+	switch (name) {
+		case "tool_search":
+			return "search"
+		case legacyDescribeTool.name:
+			return "describe"
 	}
-	return name === "tool_search" &&
-		(description === searchDescription ||
-			description === `${searchDescription} Pass an exact name to mcp__describe_tool for its schema.`)
-		? "search"
-		: undefined
+}
+
+export const LEGACY_DISCLOSURE_UNAVAILABLE =
+	"The connector catalog changed before this result could be shared."
+
+const searchParameters = toolParameters(Search)
+const equalJson = Schema.toEquivalence(Schema.JsonObject)
+const isJsonObject = Schema.is(Schema.JsonObject)
+const sameParameters = (a: unknown, b: unknown) =>
+	isJsonObject(a) && isJsonObject(b) && equalJson(a, b)
+
+export const legacyConnectorDeclarations = (
+	tools: ReadonlyArray<{
+		readonly name: string
+		readonly description: string
+		readonly parameters: unknown
+	}>,
+): ReadonlyMap<string, SavedConnectorDiscovery> => {
+	const declarations = new Map<string, SavedConnectorDiscovery>()
+	for (const name of ["tool_search", legacyDescribeTool.name]) {
+		const matches = tools.filter((tool) => tool.name === name)
+		const describe = name === legacyDescribeTool.name
+		const canonical = matches.some(({ description, parameters }) =>
+			describe
+				? description === legacyDescribeTool.description &&
+					sameParameters(parameters, legacyDescribeTool.parameters)
+				: (description === searchDescription ||
+						description === `${searchDescription} Pass an exact name to mcp__describe_tool for its schema.`) &&
+					sameParameters(parameters, searchParameters),
+		)
+		if (canonical) {
+			declarations.set(name, matches.length > 1 ? "ambiguous" : describe ? "describe" : "search")
+		}
+	}
+	return declarations
 }
 
 const encoder = new TextEncoder()

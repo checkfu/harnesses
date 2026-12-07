@@ -14,9 +14,15 @@ import type { WorkspaceTool } from "../Workspace/Tools.ts"
 import type { HarnessWorkspace } from "../Workspace/Host.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import type { ConnectorCatalog, ConnectorDiscovery } from "./ConnectorCall.ts"
-import type { HarnessToolDeclaration, HarnessToolHost, HarnessToolOutcome } from "./HarnessTools.ts"
+import type {
+	HarnessToolDeclaration,
+	HarnessToolHost,
+	HarnessToolOutcome,
+	ProjectLegacyDiscovery,
+} from "./HarnessTools.ts"
 import {
 	LEGACY_DESCRIPTION_UNAVAILABLE,
+	LEGACY_DISCLOSURE_UNAVAILABLE,
 	legacyDescriptionName,
 	legacyDescriptionText,
 	legacySearchText,
@@ -309,6 +315,27 @@ export const makeManagedToolHost = (options: {
 			? toolError("Provide a nonempty tool search query and valid page options.")
 			: { content: [{ type: "text", text }], isError: false }
 	}
+	const projectLegacyDiscovery: ProjectLegacyDiscovery = async (request, call, legacy, signal) => {
+		signal.throwIfAborted()
+		if (request.repliesOnly) {
+			return toolError(LEGACY_DISCLOSURE_UNAVAILABLE)
+		}
+		try {
+			const registered = await catalog(request, signal)
+			if (legacy === "ambiguous" || names.has(call.name) || registered.tools.has(call.name)) {
+				return options.actions.isOrdinaryDiscoveryResult(request, call)
+					? undefined
+					: toolError(LEGACY_DISCLOSURE_UNAVAILABLE)
+			}
+			const session = mcp
+			if (session?.legacyDiscovery?.(request.turn)) {
+				return await legacyResult(session, registered, request.turn, legacy, call.arguments, signal)
+			}
+		} catch {
+			signal.throwIfAborted()
+		}
+		return toolError(LEGACY_DISCLOSURE_UNAVAILABLE)
+	}
 	const call: HarnessToolHost["call"] = async (request, call, signal, visibility) => {
 		signal.throwIfAborted()
 		if (names.has(call.name)) {
@@ -357,5 +384,5 @@ export const makeManagedToolHost = (options: {
 		return options.actions.invoke(request, call, target.policy, signal, visibility)
 	}
 	const mcpErrors = (turn: number): ReadonlyArray<McpServerError> => mcp?.mcpErrors(turn) ?? []
-	return { call, list, listAutomaticallyAllowed, connectorCatalog, mcpErrors }
+	return { call, list, listAutomaticallyAllowed, connectorCatalog, mcpErrors, projectLegacyDiscovery }
 }

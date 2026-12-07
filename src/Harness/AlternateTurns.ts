@@ -14,6 +14,7 @@ import {
 import type { HarnessActionAnswer, HarnessTurnOutcome, McpServerError } from "./TurnContract.ts"
 import type { makeTurnPreviews } from "./TurnPreviews.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
+import type { ProjectLegacyDiscovery } from "./HarnessTools.ts"
 import type { SqliteTurnFence } from "../Pi/TurnFence.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
 import { failedHarnessTurn, interruptedTurn, unavailableModelCredential } from "./HarnessTurn.ts"
@@ -85,6 +86,7 @@ interface RuntimeControls {
 	readonly reset: () => Promise<void>
 	readonly keepAlive: (work: Promise<unknown>) => void
 	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
+	readonly projectLegacyDiscovery?: ProjectLegacyDiscovery
 	readonly declaredBytes?: (turn: number) => number | undefined
 }
 
@@ -102,7 +104,10 @@ export const makeAlternateTurns = (
 	fence: Pick<SqliteTurnFence, "isCancelled" | "markCancelled">,
 	enterWorkspace: (turn: number) => Promise<boolean>,
 	open: (request: AlternateTurnRequest) => Promise<HarnessTurnDriver>,
-	actions: Pick<ReturnType<typeof makeHarnessToolActions>, "ready" | "events" | "answerCall">,
+	actions: Pick<
+		ReturnType<typeof makeHarnessToolActions>,
+		"ready" | "events" | "answerCall" | "confirmLegacyEvents"
+	>,
 	runtime: RuntimeControls,
 	previews?: Pick<ReturnType<typeof makeTurnPreviews>, "start">,
 ) => {
@@ -492,7 +497,14 @@ export const makeAlternateTurns = (
 				const settled =
 					outcome ??
 					failedHarnessTurn("missing_operation", "The harness lost the submitted operation.")
-				const events = [...(settled.tool_events ?? []), ...actions.events(pending, already)].filter(
+				const confirmedLegacy = await actions.confirmLegacyEvents(
+					pending, already, runtime.projectLegacyDiscovery, signal,
+				)
+				signal.throwIfAborted()
+				const events = [
+					...(settled.tool_events ?? []),
+					...actions.events(pending, already, confirmedLegacy),
+				].filter(
 					(event) => !already.has(event.tool_use_id),
 				)
 				const mcpErrors = runtime
