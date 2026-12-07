@@ -154,6 +154,7 @@ export const makeHarnessToolActions = (
 	isCancelled: (operation: string) => boolean,
 	callsFor: (turn: number) => TurnCalls,
 	inlineImages: (request: HarnessTurnRequest) => boolean = () => false,
+	onToolLimit?: (request: HarnessTurnRequest) => void,
 ) => {
 	const { kv } = storage
 	const action = (id: string) => {
@@ -239,6 +240,7 @@ export const makeHarnessToolActions = (
 			throw new Error("The durable harness tool counter tried to reuse a task slot.")
 		}
 		if (!calls.admit(taskId)) {
+			onToolLimit?.(request)
 			return undefined
 		}
 		kv.put(nextKey, taskId)

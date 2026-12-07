@@ -145,13 +145,14 @@ const reportWorkspace = (storage) => ({
 			parameters: { type: "object" },
 		})),
 	call: async (_turn, call) => {
-		if (call.name !== "read") {
+		if (call.name !== "read" && call.name !== "write") {
 			throw new Error("Unexpected workspace dispatch.")
 		}
 		decodeReport(call.arguments)
 		const count = Number(storage.kv.get("workspace-count") ?? 0)
 		storage.kv.put("workspace-count", count + 1)
-		return { content: [{ type: "text", text: "Report read." }], isError: false }
+		const text = call.name === "read" ? "Report read." : "Report written."
+		return { content: [{ type: "text", text }], isError: false }
 	},
 })
 
@@ -164,6 +165,8 @@ const sessionOptions = (state) => {
 		begin: async (input) => {
 			const [admission] = decodeUsageAdmission([input])
 			state.storage.kv.put("admission", admission)
+			const count = Number(state.storage.kv.get("model-admissions") ?? 0)
+			state.storage.kv.put("model-admissions", count + 1)
 			return { ok: true }
 		},
 		settle: async (input) => {
@@ -188,7 +191,7 @@ const sessionOptions = (state) => {
 		const host = {
 			...common,
 			workspace: () =>
-				conformance.suite === "approvals"
+				conformance.suite !== "tools"
 					? reportWorkspace(state.storage)
 					: conformanceWorkspace(state.storage, workspace()),
 		}
@@ -336,6 +339,9 @@ export class Session extends DurableObject {
 		const pathname = new URL(request.url).pathname
 		if (pathname.endsWith("/workspace-count")) {
 			return Response.json(this.ctx.storage.kv.get("workspace-count") ?? 0)
+		}
+		if (pathname.endsWith("/model-admissions")) {
+			return Response.json(this.ctx.storage.kv.get("model-admissions") ?? 0)
 		}
 		if (pathname.endsWith("/conformance-tool-events")) {
 			return Response.json(readToolEvents(this.ctx.storage))

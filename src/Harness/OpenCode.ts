@@ -20,6 +20,7 @@ import { modelToolText } from "./HarnessTools.ts"
 import type { HarnessToolHost } from "./HarnessTools.ts"
 import { failedHarnessTurn, interruptedTurn, nativeOperationId } from "./HarnessTurn.ts"
 import type { HarnessTurnDriver } from "./HarnessTurn.ts"
+import { TOOL_LIMIT_MESSAGE, toolLimitFailure } from "./ToolLimit.ts"
 import {
 	openCodeOperationOf,
 	openCodeToolContent,
@@ -61,6 +62,7 @@ export const openOpenCode = async (options: {
 	readonly first: HarnessTurnRequest
 	readonly publishedSeed?: ReadonlyArray<PublishedTurn>
 	readonly tools: HarnessToolHost
+	readonly toolLimitReached: (operationId: string) => boolean
 	readonly startPreview?: StartRuntimePreview
 	readonly apiKey: string | null
 	readonly baseUrl: string | null
@@ -96,15 +98,21 @@ export const openOpenCode = async (options: {
 		...(options.dispatch === undefined ? {} : { dispatch: options.dispatch }),
 		readRequest: options.readRequest,
 		ownsRequest: pauses.ownsRequest,
+		toolLimitReached: options.toolLimitReached,
 		scheduleRecovery: () => receiptRecovery.schedule(),
 	})
-	const foregroundContext = (request: SessionRequest) => {
+	const foregroundContext = async (request: SessionRequest) => {
 		if (request.sessionID !== ROOT_SESSION) {
 			return
 		}
 		const boundary = pauses.requestMessageId(request)
-		usage.mark(request, boundary)
 		const operation = openCodeOperationOf(boundary)
+		// Protect pending tool markers before deciding whether the model may continue.
+		await pauses.protect(request)
+		if (operation !== undefined && options.toolLimitReached(operation)) {
+			throw new Error(TOOL_LIMIT_MESSAGE)
+		}
+		usage.mark(request, boundary)
 		const admitted = operation === undefined ? undefined : options.readRequest(operation)
 		if (admitted?.effort !== undefined) {
 			request.options.effort = admitted.effort
@@ -117,7 +125,6 @@ export const openOpenCode = async (options: {
 		) {
 			request.system.push({ type: "text", text: system })
 		}
-		const restored = pauses.protect(request)
 		if (options.publishedSeed !== undefined && operation !== undefined) {
 			request.messages.unshift(
 				...options.publishedSeed.flatMap<SessionRequest["messages"][number]>(
@@ -128,7 +135,6 @@ export const openOpenCode = async (options: {
 				),
 			)
 		}
-		return restored
 	}
 	let tools: Awaited<ReturnType<HarnessToolHost["list"]>> = []
 	let catalogOperation: string | undefined
@@ -542,6 +548,11 @@ export const openOpenCode = async (options: {
 				})
 				const message = `msg_${id}`
 				const ending = usage.endingOf(message)
+				if (outcome.kind === "settled" && options.toolLimitReached(request.operationId)) {
+					const receipt = await receiptOf(message, signal)
+					signal.throwIfAborted()
+					return toolLimitFailure(receipt.usage)
+				}
 				if (outcome.kind === "settled" && ending?.type === "refusal") {
 					const { usage: modelUsage } = await receiptOf(message, signal)
 					signal.throwIfAborted()

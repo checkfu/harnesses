@@ -12,6 +12,7 @@ import type { ModelUsageRecorder, SettleUsageInput } from "../../Pi/ModelUsageCa
 import { providerReportedCost } from "../../Pi/PiRequestPricing.ts"
 import type { ModelReceiptStorage } from "../ModelReceiptCheckpoint.ts"
 import { cancelledRequest, makeProviderUsageReceipts } from "../ProviderUsageReceipts.ts"
+import { TOOL_LIMIT_MESSAGE } from "../ToolLimit.ts"
 
 type Usage = Extract<StreamChunk, { type: "usage" }>["usage"]
 
@@ -137,6 +138,7 @@ export const recordRequestsForTurn = (options: {
 	readonly provider: string
 	readonly model: string
 	readonly active: () => boolean
+	readonly toolLimitReached?: () => boolean
 	readonly modelFetch?: typeof fetch
 	readonly receipts: ReturnType<typeof makeDeepSeekReceipts>
 }) => {
@@ -207,6 +209,9 @@ export const recordRequestsForTurn = (options: {
 			// An adapter retry is a distinct HTTP attempt. Close the earlier receipt first.
 			await settle()
 			check(signal)
+			if (options.toolLimitReached?.() === true) {
+				throw new Error(TOOL_LIMIT_MESSAGE)
+			}
 			const request_id = crypto.randomUUID()
 			const request: Attempt = {
 				id: request_id,

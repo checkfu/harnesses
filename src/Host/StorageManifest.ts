@@ -6,6 +6,7 @@ import {
 	ReportedTools,
 } from "../Harness/AlternateTurns.ts"
 import { HarnessActionRow } from "../Harness/ToolActions.ts"
+import { ToolLimitMarker } from "../Harness/ToolLimit.ts"
 import { HarnessSettledTurn, HarnessTurnRequest } from "../Harness/TurnContract.ts"
 import { PiAdmittedExecution } from "../Pi/Admission.ts"
 import { ActionMemo } from "../Pi/PiActions.ts"
@@ -34,6 +35,7 @@ const harnessRecords = {
 	"pause-usage": ModelUsage,
 	"reported-mcp-errors": ReportedMcpErrors,
 	"reported-tools": ReportedTools,
+	"tool-limit": ToolLimitMarker,
 	"tool-slot": PositiveInt,
 	"turn-request": HarnessTurnRequest,
 } as const

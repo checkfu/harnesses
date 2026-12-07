@@ -44,6 +44,7 @@ import {
 	subagentToolOf,
 } from "./Subagent.ts"
 import type { HarnessImage } from "../Harness/TurnContract.ts"
+import { TOOL_LIMIT_MESSAGE } from "../Harness/ToolLimit.ts"
 import { contentWithImages, hasImages } from "./PiImages.ts"
 
 export const ToolConfirmationSignal = defineSignal({
@@ -207,6 +208,7 @@ export const actionsExtension = (
 	calls: Pick<TurnCalls, "admit"> = turnCalls(),
 	waitsForAResult: (name: string) => boolean = () => false,
 	unattended: () => Unattended | undefined = () => undefined,
+	markToolLimit?: () => void,
 ): Extension =>
 	defineExtension({
 		name: "checkfu.actions",
@@ -217,16 +219,23 @@ export const actionsExtension = (
 					const placed = () =>
 						(call.parent === undefined || calls.admit(call.parent.taskId)) &&
 						calls.admit(api.taskId)
+					const exhausted = () => {
+						markToolLimit?.()
+						return blockAtGate(api, markToolLimit === undefined ? TURN_FULL : TOOL_LIMIT_MESSAGE, context)
+					}
 					const attendance = unattended()
 					const decision = gateDecision(call, toolOf, attendance)
 					if (decision.kind === "run") {
 						if (!waitsForAResult(call.name)) {
-							return undefined
+							return markToolLimit === undefined || placed() ? undefined : exhausted()
 						}
 						if (attendance?.custom_tools === "refuse") {
 							return blockAtGate(api, NOBODY_ANSWERS, context)
 						}
-						return placed() ? undefined : blockAtGate(api, TURN_FULL, context)
+						if (!fitsAnAction(jsonObjectOf(call.arguments) ?? {})) {
+							return blockAtGate(api, tooLarge(call.name), context)
+						}
+						return placed() ? undefined : exhausted()
 					}
 					if (decision.kind === "refuse") {
 						return blockAtGate(api, decision.message, context)
@@ -236,7 +245,7 @@ export const actionsExtension = (
 						return blockAtGate(api, tooLarge(decision.tool), context)
 					}
 					if (!placed()) {
-						return blockAtGate(api, TURN_FULL, context)
+						return exhausted()
 					}
 					if ((await api.memo(ACTION_MEMO, context)) === undefined) {
 						await api.memo(

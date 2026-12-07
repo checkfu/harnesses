@@ -12,6 +12,7 @@ import type { StartRuntimePreview } from "../TurnPreviews.ts"
 import { recordRequestsForTurn } from "./RequestUsage.ts"
 import type { makeDeepSeekReceipts } from "./RequestUsage.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
+import { toolLimitFailure } from "../ToolLimit.ts"
 
 const fetchConfiguredMessages =
 	(transport: ProviderTransport): typeof fetch =>
@@ -30,6 +31,7 @@ export const openDeepSeek = async (options: {
 	readonly first: HarnessTurnRequest
 	readonly publishedSeed?: ReadonlyArray<PublishedTurn>
 	readonly tools: HarnessToolHost
+	readonly toolLimitReached: (operationId: string) => boolean
 	readonly startPreview?: StartRuntimePreview
 	readonly apiKey: string | null
 	readonly baseUrl: string | null
@@ -76,6 +78,7 @@ export const openDeepSeek = async (options: {
 				provider,
 				model: request.modelId,
 				active,
+				toolLimitReached: () => options.toolLimitReached(request.operationId),
 				...(modelFetch === undefined ? {} : { modelFetch }),
 			}),
 	})
@@ -102,12 +105,9 @@ export const openDeepSeek = async (options: {
 				case "interrupted":
 					return interruptedTurn
 				case "failed":
-					return failedHarnessTurn(
-						"deepseek_turn_failed",
-						"DeepSeek could not complete the turn.",
-						false,
-						result.usage,
-					)
+					return options.toolLimitReached(request.operationId)
+						? toolLimitFailure(result.usage)
+						: failedHarnessTurn("deepseek_turn_failed", "DeepSeek could not complete the turn.", false, result.usage)
 				case "paused":
 					return { ok: "paused", calls: result.calls, model_usage: result.usage }
 				case "refused":

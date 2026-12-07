@@ -2,9 +2,9 @@ const sessionPrefix = "conformance-"
 
 // Miniflare intercepts these fixture endpoints through its outbound service.
 const endpoints = {
-	pi: { tools: "http://127.0.0.1:38001", approvals: "http://127.0.0.1:38004" },
-	deepseek: { tools: "http://127.0.0.1:38002", approvals: "http://127.0.0.1:38005" },
-	opencode: { tools: "http://127.0.0.1:38003", approvals: "http://127.0.0.1:38006" },
+	pi: { tools: "http://127.0.0.1:38001", approvals: "http://127.0.0.1:38004", limits: "http://127.0.0.1:38007" },
+	deepseek: { tools: "http://127.0.0.1:38002", approvals: "http://127.0.0.1:38005", limits: "http://127.0.0.1:38008" },
+	opencode: { tools: "http://127.0.0.1:38003", approvals: "http://127.0.0.1:38006", limits: "http://127.0.0.1:38009" },
 }
 
 export const durableHarnesses = Object.keys(endpoints)
@@ -15,7 +15,9 @@ export const conformanceSessionOf = (name) => {
 	return name.startsWith(sessionPrefix) && harness !== undefined && durableHarnesses.includes(harness)
 		? {
 				harness: /** @type {keyof typeof endpoints} */ (harness),
-				suite: /** @type {"tools" | "approvals"} */ (scenario === undefined ? "tools" : "approvals"),
+				suite: /** @type {"tools" | "approvals" | "limits"} */ (
+					scenario === undefined ? "tools" : scenario.startsWith("limit-") ? "limits" : "approvals"
+				),
 			}
 		: undefined
 }
@@ -32,6 +34,7 @@ export const conformanceModelRoute = (origin) => {
 	for (const [harness, suites] of Object.entries(endpoints)) {
 		if (suites.tools === origin) return { harness, suite: "tools" }
 		if (suites.approvals === origin) return { harness, suite: "approvals" }
+		if (suites.limits === origin) return { harness, suite: "limits" }
 	}
 	return undefined
 }

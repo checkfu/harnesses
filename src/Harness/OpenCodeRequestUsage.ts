@@ -20,6 +20,7 @@ import type { MeteredReplyEnding, ProviderTokenCounts } from "./ProviderModelUsa
 import { cancelledRequest } from "./ProviderUsageReceipts.ts"
 import type { makeProviderUsageReceipts } from "./ProviderUsageReceipts.ts"
 import type { ModelReceiptStorage } from "./ModelReceiptCheckpoint.ts"
+import { TOOL_LIMIT_MESSAGE } from "./ToolLimit.ts"
 
 const decodePayload = Schema.decodeUnknownSync(
 	Schema.Struct({
@@ -40,6 +41,7 @@ export const openCodeRequestUsage = (options: {
 	readonly storage: ModelReceiptStorage
 	readonly readRequest: (operation: string) => HarnessTurnRequest | undefined
 	readonly ownsRequest: (operation: string, message: string) => boolean
+	readonly toolLimitReached?: (operation: string) => boolean
 	readonly scheduleRecovery: () => Promise<void>
 }) => {
 	const session_id = options.session
@@ -109,6 +111,9 @@ export const openCodeRequestUsage = (options: {
 				if (!active()) {
 					throw new Error("OpenCode's model request lost its turn before dispatch.")
 				}
+				if (options.toolLimitReached?.(owner.operationId) === true) {
+					throw new Error(TOOL_LIMIT_MESSAGE)
+				}
 			}
 			const previousFailure = failedSegment?.message === message ? failedSegment.kind : undefined
 			if (previousFailure === "budget") {
@@ -153,6 +158,7 @@ export const openCodeRequestUsage = (options: {
 						}
 					: { ...cancelledRequest, close_unadmitted: true as const }),
 			})
+			assertActive()
 			inFlight = true
 			try {
 				await receipts.begin(

@@ -42,6 +42,7 @@ const openTransport = (
 	storage: ReturnType<typeof receiptStorage>,
 	turns = [owner],
 	scheduleRecovery = async () => {},
+	toolLimitReached = (_operation: string) => false,
 ) =>
 	openCodeRequestUsage({
 		endpoint,
@@ -50,6 +51,7 @@ const openTransport = (
 		storage,
 		readRequest: (operation) => turns.find(({ operationId }) => operationId === operation),
 		ownsRequest: (operation, id) => id === `msg_${operation.replace(":", "-")}`,
+		toolLimitReached,
 		scheduleRecovery,
 	})
 const transport = (record: ModelUsageRecorder, storage = receiptStorage(), turns = [owner]) =>
@@ -211,6 +213,43 @@ it("does not dispatch when the turn is interrupted during durable checkpointing"
 		fetcher.mockRestore()
 	}
 })
+
+it.each(["before admission", "before dispatch"])(
+	"does not dispatch when the tool limit is reached %s",
+	async (stage) => {
+		const storage = receiptStorage()
+		let limited = stage === "before admission"
+		if (!limited) {
+			storage.sync.mockImplementationOnce(async () => {}).mockImplementationOnce(async () => {
+				limited = true
+			})
+		}
+		const begin = vi.fn<ModelUsageRecorder["begin"]>(async () => {})
+		const settle = vi.fn(async () => {})
+		const receipts = makeHarnessUsageReceipts(storage, { begin, settle })
+		const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null))
+		try {
+			const relay = openTransport(receipts.openCode, storage, [owner], undefined, () => limited)
+			await expect(relay.fetch(request())).rejects.toThrow("The harness reached its tool call limit.")
+			expect(fetcher).not.toHaveBeenCalled()
+			if (stage === "before admission") {
+				expect(begin).not.toHaveBeenCalled()
+				expect(settle).not.toHaveBeenCalled()
+			} else {
+				expect(begin).toHaveBeenCalledOnce()
+				expect(settle).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({
+						request_id: begin.mock.calls[0]?.[0].request_id,
+						cost: { type: "cancelled_before_dispatch", micro_usd: 0 },
+					}),
+				)
+			}
+			expect(storage.kv.get(receiptKey)).toBeUndefined()
+		} finally {
+			fetcher.mockRestore()
+		}
+	},
+)
 
 it("does not admit an interrupted turn while recovering a previous receipt", async () => {
 	const caller = new AbortController()
