@@ -1,6 +1,7 @@
 import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import * as Schema from "effect/Schema"
+import { chatGatewayEffortFormat } from "../Capabilities.ts"
 import { meteredModelStream } from "../ProviderModelUsage.ts"
 import { readNativeBody } from "./NativeBody.ts"
 import { makeNativeDispatch } from "./NativeModel.ts"
@@ -109,10 +110,11 @@ const withToolContent = (
 
 const chatReasoning = (binding: NativeChatBinding, effort: AgentEffort | undefined) => {
 	if (effort === undefined) return {}
-	if (binding.provider === "openrouter" || binding.endpoint.origin === "https://ai-gateway.vercel.sh") {
+	const format = chatGatewayEffortFormat(binding.provider, binding.endpoint.origin)
+	if (format === "reasoning") {
 		return { reasoning: { effort } }
 	}
-	if (binding.provider === "cloudflare-ai-gateway" || binding.provider === "cloudflare-workers-ai") {
+	if (format === "reasoning_effort") {
 		return { reasoning_effort: effort === "xhigh" || effort === "max" ? "high" : effort }
 	}
 	return {}
