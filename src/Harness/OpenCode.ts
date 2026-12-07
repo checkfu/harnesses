@@ -20,6 +20,7 @@ import { modelToolText } from "./HarnessTools.ts"
 import type { HarnessToolHost } from "./HarnessTools.ts"
 import { failedHarnessTurn, interruptedTurn, nativeOperationId } from "./HarnessTurn.ts"
 import type { HarnessTurnDriver } from "./HarnessTurn.ts"
+import { TOOL_LIMIT_MESSAGE, toolLimitFailure } from "./ToolLimit.ts"
 import {
 	openCodeOperationOf,
 	openCodeToolContent,
@@ -61,6 +62,7 @@ export const openOpenCode = async (options: {
 	readonly first: HarnessTurnRequest
 	readonly publishedSeed?: ReadonlyArray<PublishedTurn>
 	readonly tools: HarnessToolHost
+	readonly toolLimitReached: (operationId: string) => boolean
 	readonly startPreview?: StartRuntimePreview
 	readonly apiKey: string | null
 	readonly baseUrl: string | null
@@ -103,8 +105,11 @@ export const openOpenCode = async (options: {
 			return
 		}
 		const boundary = pauses.requestMessageId(request)
-		usage.mark(request, boundary)
 		const operation = openCodeOperationOf(boundary)
+		if (operation !== undefined && options.toolLimitReached(operation)) {
+			throw new Error(TOOL_LIMIT_MESSAGE)
+		}
+		usage.mark(request, boundary)
 		const admitted = operation === undefined ? undefined : options.readRequest(operation)
 		if (admitted?.effort !== undefined) {
 			request.options.effort = admitted.effort
@@ -542,6 +547,11 @@ export const openOpenCode = async (options: {
 				})
 				const message = `msg_${id}`
 				const ending = usage.endingOf(message)
+				if (outcome.kind === "settled" && options.toolLimitReached(request.operationId)) {
+					const receipt = await receiptOf(message, signal)
+					signal.throwIfAborted()
+					return toolLimitFailure(receipt.usage)
+				}
 				if (outcome.kind === "settled" && ending?.type === "refusal") {
 					const { usage: modelUsage } = await receiptOf(message, signal)
 					signal.throwIfAborted()

@@ -18,12 +18,14 @@ import { harnessStorageManifest } from "@checkfu/harnesses/storage-manifest"
 import { startFakeOpenAIResponsesServer } from "@checkfu/harnesses/testing/openai-responses"
 import { ModelPricingSnapshot } from "@checkfu/harnesses/usage"
 import { harnessWorkerdPlugins } from "@checkfu/harnesses/workerd"
+import { harnessWorkerdPlugins as previousWorkerdPlugins } from "@checkfu/harnesses-previous/workerd"
 import * as Schema from "effect/Schema"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
 import { makeApprovalConformance } from "./conformance/approvals.mjs"
 import { conformanceModelRoute } from "./conformance/fixture.mjs"
 import { makeDurableConformance } from "./conformance/in-do.mjs"
+import { makeToolLimitConformance } from "./conformance/tool-limits.mjs"
 import knownGaps from "./conformance/known-gaps.json" with { type: "json" }
 import { modelResponse, piPausePrompt } from "./messages.mjs"
 import { verifyStarter } from "./verify-starter.mjs"
@@ -86,6 +88,7 @@ const compatibilityDate = "2026-11-17"
 const compatibilityFlags = ["nodejs_compat"]
 const directory = await mkdtemp(join(tmpdir(), "cloudflare-harness-"))
 const script = join(directory, "worker.mjs")
+const previousScript = join(directory, "previous-worker.mjs")
 
 const hostWorkspacePrompt = "The host collects deliverables in /customer/exports."
 let deepSeekRequests = 0
@@ -107,14 +110,18 @@ const expectOpenCodeImage = (messages) => {
 		{ type: "image", source: { type: "base64", media_type: "image/png", data: png } },
 	])
 }
-const conformance = { tools: makeDurableConformance(), approvals: makeApprovalConformance() }
-const startWorker = () =>
+const conformance = {
+	tools: makeDurableConformance(),
+	approvals: makeApprovalConformance(),
+	limits: makeToolLimitConformance(),
+}
+const startWorker = (path = script) =>
 	new Miniflare(
 		convertV4MiniflareOptions({
 			compatibilityDate,
 			compatibilityFlags,
 			modulesRoot: directory,
-			modules: [{ type: "ESModule", path: script }],
+			modules: [{ type: "ESModule", path }],
 			durableObjects: {
 				SESSIONS: { className: "Session", useSQLite: true },
 				RECEIPTS: { className: "OpenCodeReceiptProbe", useSQLite: true },
@@ -175,17 +182,25 @@ const turn = {
 	]),
 }
 
-let worker
-try {
+const buildWorker = async (path, plugins, resolve) => {
 	const bundle = await rolldown({
 		input: "worker.mjs",
-		plugins: [...harnessWorkerdPlugins, cloudflare({ compatibilityDate, compatibilityFlags })],
+		plugins: [...plugins, cloudflare({ compatibilityDate, compatibilityFlags })],
+		resolve,
 	})
 	try {
-		await bundle.write({ file: script, format: "esm", codeSplitting: false })
+		await bundle.write({ file: path, format: "esm", codeSplitting: false })
 	} finally {
 		await bundle.close()
 	}
+}
+
+let worker
+try {
+	await buildWorker(script, harnessWorkerdPlugins)
+	await buildWorker(previousScript, previousWorkerdPlugins, {
+		alias: { "@checkfu/harnesses": "@checkfu/harnesses-previous" },
+	})
 	worker = startWorker()
 	const wrong = await post(worker, "/turn", { ...turn, harness: "pi" })
 	assert.equal(wrong.error?.error_type, "harness_mismatch")
@@ -449,9 +464,9 @@ try {
 		lastUser.content.filter(({ type }) => type === "image").map(({ source }) => source),
 		[{ type: "base64", media_type: "image/png", data: png }],
 	)
-	const restart = async () => {
+	const restart = async (version) => {
 		await worker.dispose()
-		worker = startWorker()
+		worker = startWorker(version === "previous" ? previousScript : script)
 	}
 	const send = (path, body) => post(worker, path, body)
 	const toolGaps = await conformance.tools.verify(send, restart)
@@ -461,6 +476,7 @@ try {
 		knownGaps.map(({ harness, capability }) => `${harness}.${capability}`).sort(),
 		"The executed conformance gaps changed.",
 	)
+	await conformance.limits.verify(send, restart)
 	await verifyOpenCodeReceipt(worker)
 } finally {
 	await worker?.dispose()

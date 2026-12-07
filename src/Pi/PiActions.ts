@@ -14,10 +14,13 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { isJsonValue } from "@earendil-works/chord/json"
 import {
 	ROOT_CONVERSATION_ID,
+	GenerationTask,
 	ToolTask,
 	defineExtension,
 	defineSignal,
+	defineTask,
 	hook,
+	hookTask,
 } from "@earendil-works/pi-durable"
 import type {
 	ConversationId,
@@ -44,6 +47,7 @@ import {
 	subagentToolOf,
 } from "./Subagent.ts"
 import type { HarnessImage } from "../Harness/TurnContract.ts"
+import { TOOL_LIMIT_MESSAGE } from "../Harness/ToolLimit.ts"
 import { contentWithImages, hasImages } from "./PiImages.ts"
 
 export const ToolConfirmationSignal = defineSignal({
@@ -202,31 +206,61 @@ const NOBODY_ANSWERS =
 
 const TURN_FULL = `This turn has recorded ${MAX_TOOL_CALLS_PER_TURN} tool calls, its limit, so a call that waits for an answer cannot start in it. Finish the turn; the call can be made in the next one.`
 
+export const StopAtToolLimitState = Schema.Struct({ phase: Schema.Literal("stop") })
+
+const StopAtToolLimit = defineTask({
+	name: "checkfu.stop-at-tool-limit",
+	version: 1,
+	initial: (_: null): typeof StopAtToolLimitState.Type => ({ phase: "stop" }),
+	phases: {
+		stop: async (_task, runtime, context) =>
+			runtime.commit(
+				() => ({ status: "terminal", outcome: { status: "completed", result: { terminate: true } } }),
+				context,
+			),
+	},
+	abort: async (_task, runtime, context) =>
+		runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+})
+
 export const actionsExtension = (
 	baseToolOf: Parameters<typeof gateDecision>[1],
 	calls: Pick<TurnCalls, "admit"> = turnCalls(),
 	waitsForAResult: (name: string) => boolean = () => false,
 	unattended: () => Unattended | undefined = () => undefined,
+	toolLimit?: { readonly reached: () => boolean; readonly mark: () => void },
 ): Extension =>
 	defineExtension({
 		name: "checkfu.actions",
+		tasks: [StopAtToolLimit],
 		hooks: [
+			hook(GenerationTask, {
+				afterTools: () =>
+					toolLimit?.reached() === true ? { tasks: [hookTask(StopAtToolLimit, null)] } : undefined,
+			}),
 			hook(ToolTask, {
 				beforeTool: async (call, api, context) => {
 					const toolOf = await subagentToolOf(api, baseToolOf, context)
 					const placed = () =>
 						(call.parent === undefined || calls.admit(call.parent.taskId)) &&
 						calls.admit(api.taskId)
+					const exhausted = () => {
+						toolLimit?.mark()
+						return blockAtGate(api, toolLimit === undefined ? TURN_FULL : TOOL_LIMIT_MESSAGE, context)
+					}
 					const attendance = unattended()
 					const decision = gateDecision(call, toolOf, attendance)
 					if (decision.kind === "run") {
 						if (!waitsForAResult(call.name)) {
-							return undefined
+							return toolLimit === undefined || placed() ? undefined : exhausted()
 						}
 						if (attendance?.custom_tools === "refuse") {
 							return blockAtGate(api, NOBODY_ANSWERS, context)
 						}
-						return placed() ? undefined : blockAtGate(api, TURN_FULL, context)
+						if (!fitsAnAction(jsonObjectOf(call.arguments) ?? {})) {
+							return blockAtGate(api, tooLarge(call.name), context)
+						}
+						return placed() ? undefined : exhausted()
 					}
 					if (decision.kind === "refuse") {
 						return blockAtGate(api, decision.message, context)
@@ -236,7 +270,7 @@ export const actionsExtension = (
 						return blockAtGate(api, tooLarge(decision.tool), context)
 					}
 					if (!placed()) {
-						return blockAtGate(api, TURN_FULL, context)
+						return exhausted()
 					}
 					if ((await api.memo(ACTION_MEMO, context)) === undefined) {
 						await api.memo(

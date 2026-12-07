@@ -1,4 +1,4 @@
-import { boundToolEvents } from "../Protocol/ToolEventBounds.ts"
+import { boundToolEvents, turnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { McpToolOf, TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { ModelUsage, ToolEvent } from "../Protocol/SessionFields.ts"
 import type { CredentialReference } from "../Providers/Credentials.ts"
@@ -59,6 +59,7 @@ import {
 	settleTurnUsage,
 } from "./PiTurnUsage.ts"
 import { failedHarnessTurn, unavailableModelCredential } from "../Harness/HarnessTurn.ts"
+import { toolLimitFailure } from "../Harness/ToolLimit.ts"
 import { HarnessAnswerRefused, mcpServerErrorKey } from "../Harness/TurnContract.ts"
 import type {
 	AgentEffort,
@@ -97,6 +98,7 @@ export interface PiDurableBackend {
 	) => Promise<SignalResult>
 	readonly reset: Effect.Effect<never>
 	readonly turnCalls?: (turn: number) => TurnCalls
+	readonly toolLimitReached?: (operationId: string) => boolean
 	readonly publishMcp?: (request: HarnessTurnRequest) => Promise<boolean>
 	readonly discoverMcp?: (request: HarnessTurnRequest, signal: AbortSignal) => Promise<void>
 	readonly untilCancelled?: <A>(
@@ -249,7 +251,10 @@ export const readTurnToolEvents = async (
 	let scoped = base
 	const delegations = new Set<string>()
 	const delegatedBy = new Set<TaskId>()
-	const bounds = boundToolEvents(turn, (name) => scoped(name), calls)
+	// The event reader must not reserve execution slots for old transcripts or policy refusals.
+	const projected = turnCalls()
+	for (const taskId of calls?.admitted() ?? []) projected.admit(taskId)
+	const bounds = boundToolEvents(turn, (name) => scoped(name), projected)
 	const visitAll = async (
 		entries: AsyncIterable<EntryRecord>,
 		subagent_id: string | undefined,
@@ -945,7 +950,13 @@ const observeAdmittedPiTurn = Effect.fn("PiDurableEngine.observeAdmittedTurn")(f
 			if (settled.status === "paused") {
 				return { ok: "paused" as const, calls: settled.calls, ...reports }
 			}
-			const outcome = yield* settledOutcome(pi, operationId, settled, providerForLog)
+			const outcome = yield* settledOutcome(
+				pi,
+				operationId,
+				settled,
+				providerForLog,
+				backend.toolLimitReached?.(operationId) === true,
+			)
 			return { ...outcome, ...reports }
 		}),
 	)
@@ -958,9 +969,15 @@ const settledOutcome = (
 		| { readonly status: "done" }
 		| { readonly status: "unanswered"; readonly reason?: string },
 	providerForLog: string,
+	toolLimited: boolean,
 ): Effect.Effect<HarnessTurnOutcome> =>
 	Effect.gen(function* () {
 		const restoredLimit = yield* RestoredHistoryLimit
+		if (toolLimited && (settled.status === "done" || settled.reason !== "aborted")) {
+			yield* Effect.promise(() => omitTurnEntries(pi, operationId, restoredLimit))
+			const usage = yield* Effect.promise(() => settleTurnUsage(pi, operationId))
+			return toolLimitFailure(usage)
+		}
 		if (settled.status === "unanswered") {
 			if (settled.reason === "aborted") {
 				yield* Effect.promise(() => omitTurnEntries(pi, operationId, restoredLimit))

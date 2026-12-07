@@ -6,9 +6,10 @@ import {
 	ReportedTools,
 } from "../Harness/AlternateTurns.ts"
 import { HarnessActionRow } from "../Harness/ToolActions.ts"
+import { ToolLimitMarker } from "../Harness/ToolLimit.ts"
 import { HarnessSettledTurn, HarnessTurnRequest } from "../Harness/TurnContract.ts"
 import { PiAdmittedExecution } from "../Pi/Admission.ts"
-import { ActionMemo } from "../Pi/PiActions.ts"
+import { ActionMemo, StopAtToolLimitState } from "../Pi/PiActions.ts"
 import { CHECKFU_PI_DOCS } from "../Pi/PiDocRegistry.ts"
 import { piDocPersistedSchema } from "../Pi/PiDocStorage.ts"
 import { McpCatalogEntry, McpTurnErrors } from "../Pi/PiMcpSession.ts"
@@ -29,11 +30,13 @@ const harnessRecords = {
 	"model-binding": ModelBinding,
 	"pi-action-memo": ActionMemo,
 	"pi-admitted-execution": PiAdmittedExecution,
+	"pi-stop-at-tool-limit-v1": StopAtToolLimitState,
 	outcome: HarnessSettledTurn,
 	pause: HarnessPauseRow,
 	"pause-usage": ModelUsage,
 	"reported-mcp-errors": ReportedMcpErrors,
 	"reported-tools": ReportedTools,
+	"tool-limit": ToolLimitMarker,
 	"tool-slot": PositiveInt,
 	"turn-request": HarnessTurnRequest,
 } as const

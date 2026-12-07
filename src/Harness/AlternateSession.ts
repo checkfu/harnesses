@@ -33,6 +33,7 @@ import { makeNativeRelay } from "./Native/NativeRelay.ts"
 import { cancelOpenCodeOperation } from "./OpenCodeToolPauses.ts"
 import { canonicalSessionOf } from "./RuntimeConversation.ts"
 import { makeHarnessToolActions } from "./ToolActions.ts"
+import { toolLimitLog } from "./ToolLimit.ts"
 import { harnessAcceptsImages } from "./TurnContract.ts"
 import type { HarnessActionAnswer, HarnessTurnRequest } from "./TurnContract.ts"
 import { makeTurnPreviews } from "./TurnPreviews.ts"
@@ -111,11 +112,17 @@ export const makeAlternateSession = (
 			exec: (query: string, ...args: ReadonlyArray<unknown>) => storage.sql.exec(query, ...args),
 		}
 		const fence = new SqliteTurnFence(sql)
+		const toolLimit = toolLimitLog(storage.kv)
 		const actions = makeHarnessToolActions(
 			storage,
 			(id) => fence.isCancelled(id),
 			turnCallLog(sql),
 			hasInlineToolImages,
+			(request) => {
+				if (request.harness === "deepseek" || request.harness === "opencode") {
+					toolLimit.mark(request.operationId)
+				}
+			},
 		)
 		let managedHost: ReturnType<typeof makeManagedToolHost> | undefined
 		let codeModeHost:
@@ -263,6 +270,7 @@ export const makeAlternateSession = (
 								: undefined
 						return openDeepSeek({
 							...host,
+							toolLimitReached: toolLimit.reached,
 							...managedTransport,
 							...(configured === undefined ? {} : { transport: configured }),
 							apiKey: managed || configured !== undefined ? MANAGED_API_KEY : (credential ?? null),
@@ -297,6 +305,7 @@ export const makeAlternateSession = (
 									}
 						return openOpenCode({
 							...host,
+							toolLimitReached: toolLimit.reached,
 							imageInput: supportsImageInput(first),
 							apiKey: dispatch === undefined ? null : MANAGED_API_KEY,
 							baseUrl: null,

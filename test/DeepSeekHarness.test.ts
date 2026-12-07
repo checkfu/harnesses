@@ -68,6 +68,7 @@ const fixture = async (
 			ctx: { storage },
 			first: initial,
 			tools,
+			toolLimitReached: () => false,
 			apiKey: "fixture",
 			baseUrl,
 			usage: {

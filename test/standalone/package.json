@@ -3,6 +3,7 @@
 	"type": "module",
 	"dependencies": {
 		"@alchemy.run/cloudflare-runtime": "2.0.0-beta.87",
+		"@checkfu/harnesses-previous": "npm:@checkfu/harnesses@0.0.30",
 		"@cloudflare/workers-types": "5.20261203.1",
 		"@effect/platform-node": "4.1.7",
 		"effect": "4.1.7",

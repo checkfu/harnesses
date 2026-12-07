@@ -1,0 +1,167 @@
+import assert from "node:assert/strict"
+import { MAX_TOOL_CALLS_PER_TURN as limit } from "@checkfu/harnesses/session-protocol"
+import { modelResponse } from "../messages.mjs"
+import { conformancePath, durableHarnesses } from "./fixture.mjs"
+import { conformanceTurn, messageText, modelHistory } from "./in-do.mjs"
+
+const report = "Finished reading the report."
+const nextPrompt = "Can you do a fresh report after that turn?"
+const ownerText = "The owner delivered this report."
+const read = (index) => ({ id: `toolu_limit_${index}`, name: "read", input: { path: "/report" } })
+const ask = { id: "toolu_limit_confirm", name: "write", input: { path: "/report" } }
+const custom = { id: "toolu_limit_result", name: "owner_report", input: {} }
+const reads = (size) => Array.from({ length: size }, (_, index) => read(index + 1))
+const customTools = JSON.stringify([
+	{ type: "custom", name: custom.name, description: "Read a report from the owner.", input_schema: { type: "object" } },
+])
+const scenarios = {
+	batch: { responses: [reads(limit + 1)], requests: 1, exhausted: true },
+	exact: { responses: [reads(limit)], requests: 2 },
+	approval: { responses: [reads(limit), ask], requests: 2, exhausted: true },
+	custom: { responses: [reads(limit), custom], requests: 2, exhausted: true },
+	unattended: {
+		responses: [reads(limit), [ask, custom]],
+		requests: 3,
+		unattended: { approvals: "refuse", custom_tools: "refuse" },
+	},
+	upgrade: {
+		responses: [[...reads(limit - 1), custom], read(limit + 1)],
+		requests: 2,
+		exhausted: true,
+	},
+}
+
+const prompt = (id) => `Read the tool limit report for scenario ${id}.`
+const makeTurn = (harness, id, scenario) => ({
+	...conformanceTurn(harness, 1, prompt(id)),
+	builtins: { tools: { write: { policy: "always_ask" } } },
+	tools: customTools,
+	...(scenario.unattended === undefined ? {} : { unattended: scenario.unattended }),
+})
+
+export const makeToolLimitConformance = () => {
+	const observed = new Map()
+	let nextRequests = 0
+	const requestsFor = (harness, id) => observed.get(`${harness}.${id}`) ?? []
+	return {
+		fetch: (harness, request) =>
+			modelResponse(request, (payload) => {
+				const prompts = messageText(payload.messages, "user")
+				if (prompts.includes(nextPrompt)) {
+					nextRequests++
+					return report
+				}
+				const id = Object.keys(scenarios).find((name) => prompts.includes(prompt(name)))
+				assert.ok(id, `Unknown tool limit request for ${harness}.`)
+				const wire = requestsFor(harness, id)
+				const response = scenarios[id].responses[wire.length] ?? report
+				wire.push(payload)
+				observed.set(`${harness}.${id}`, wire)
+				return response
+			}),
+		verify: async (post, restart) => {
+			const run = (harness, id) => {
+				const scenario = scenarios[id]
+				return {
+					harness,
+					id,
+					scenario,
+					path: conformancePath(harness, `limit-${id}`),
+					label: `${harness}.${id}`,
+					turn: makeTurn(harness, id, scenario),
+				}
+			}
+			const verifyTerminal = async (journey, outcome) => {
+				const { harness, id, path, label, scenario } = journey
+				const wire = requestsFor(harness, id)
+				assert.equal(wire.length, scenario.requests, label)
+				assert.equal(await post(`${path}/model-admissions`, {}), scenario.requests, label)
+				assert.equal(await post(`${path}/workspace-count`, {}), id === "upgrade" ? limit - 1 : limit, label)
+				if (scenario.exhausted === true) {
+					assert.equal(outcome.ok, false, label)
+					assert.equal(outcome.error.error_type, "tool_limit", label)
+					assert.equal(outcome.error.terminal, true, label)
+					const segmentRequests = id === "upgrade" ? scenario.requests - 1 : scenario.requests
+					assert.equal(outcome.error.model_usage.input_tokens, 19 * segmentRequests, label)
+					assert.equal(outcome.error.model_usage.output_tokens, 7 * segmentRequests, label)
+				} else {
+					assert.equal(outcome.ok, true, label)
+					assert.equal(outcome.reply.text, report, label)
+				}
+				if (id !== "upgrade") {
+					const results = outcome.tool_events.filter(({ type }) => type === "tool_result")
+					assert.equal(results.length, limit, label)
+					assert.ok(results.every(({ content }) => content.some(({ text }) => text === "Report read.")), label)
+				}
+				if (id === "unattended") {
+					const { results } = modelHistory(wire[2])
+					for (const call of [ask, custom]) {
+						const refusal = results.find(({ tool_use_id }) => tool_use_id === call.id)
+						assert.equal(refusal?.is_error, true, label)
+						assert.match(JSON.stringify(refusal.content), /unattended|automation/iu, label)
+					}
+				}
+				if (id === "upgrade") {
+					const { results } = modelHistory(wire[1])
+					const answered = results.find(({ tool_use_id }) => tool_use_id === custom.id)
+					assert.match(JSON.stringify(answered?.content), new RegExp(ownerText), label)
+				}
+			}
+			const finished = []
+			for (const harness of durableHarnesses) {
+				for (const id of ["batch", "exact", "approval", "custom", "unattended"]) {
+					const journey = run(harness, id)
+					const outcome = await post(journey.path, journey.turn)
+					await verifyTerminal(journey, outcome)
+					finished.push({ journey, outcome, recover: { operationId: journey.turn.operationId } })
+				}
+			}
+			await restart("previous")
+			const paused = []
+			for (const harness of durableHarnesses) {
+				const journey = run(harness, "upgrade")
+				const outcome = await post(journey.path, journey.turn)
+				assert.equal(outcome.ok, "paused", journey.label)
+				assert.equal(outcome.calls.length, 1, journey.label)
+				const [call] = outcome.calls
+				assert.equal(call.name, custom.name, journey.label)
+				assert.equal(call.awaits, "result", journey.label)
+				const recover = { operationId: journey.turn.operationId }
+				const savedUsage = await post(`${journey.path}/pause`, { ...recover, pause: call.tool_use_id, segment: 1 })
+				assert.equal(savedUsage.input_tokens, 19, journey.label)
+				assert.equal(savedUsage.output_tokens, 7, journey.label)
+				assert.equal(outcome.tool_events.filter(({ type }) => type === "tool_result").length, limit - 1, journey.label)
+				assert.equal(await post(`${journey.path}/workspace-count`, {}), limit - 1, journey.label)
+				assert.equal(await post(`${journey.path}/model-admissions`, {}), 1, journey.label)
+				paused.push({ journey, call, recover, outcome })
+			}
+			await restart()
+			for (const { journey, call, recover, outcome } of paused) {
+				const { path, label } = journey
+				const restored = await post(`${path}/recover`, recover)
+				assert.equal(restored.ok, "paused", label)
+				assert.deepEqual(restored.calls, outcome.calls, label)
+				assert.equal(await post(`${path}/model-admissions`, {}), 1, label)
+				assert.equal(await post(`${path}/answer`, {
+					id: call.tool_use_id,
+					answer: { type: "result", text: ownerText, is_error: false },
+				}), "delivered", label)
+				const resumed = { ...recover, segment: 2 }
+				const terminal = await post(`${path}/recover`, resumed)
+				await verifyTerminal(journey, terminal)
+				finished.push({ journey, outcome: terminal, recover: resumed })
+			}
+			await restart()
+			for (const { journey, outcome, recover } of finished) {
+				const { harness, path, label, scenario } = journey
+				assert.deepEqual(await post(`${path}/recover`, recover), outcome, label)
+				await verifyTerminal(journey, outcome)
+				const next = await post(path, conformanceTurn(harness, 2, nextPrompt))
+				assert.equal(next.reply?.text, report, label)
+				assert.equal(await post(`${path}/model-admissions`, {}), scenario.requests + 1, label)
+				process.stdout.write(`Durable tool limit conformance ${label} passed.\n`)
+			}
+			assert.equal(nextRequests, finished.length)
+		},
+	}
+}
