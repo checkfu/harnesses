@@ -1,4 +1,5 @@
 import type { OpenApiOperation } from "@checkfu/sdk/Schemas"
+import type { ToolCall, ToolResultMessage } from "@earendil-works/pi-ai"
 import { compile } from "@earendil-works/pi-schema"
 import { describe, expect, it } from "@effect/vitest"
 import * as Schema from "effect/Schema"
@@ -115,6 +116,22 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 		return JSON.parse(page.text)
 	}
 	expect(await readPage()).toMatchObject({ items: [{ name }], nextOffset: null })
+	const call: ToolCall = {
+		id: "saved-schema-lookup",
+		name: "mcp__describe_tool",
+		type: "toolCall",
+		arguments: { name },
+	}
+	const saved: ToolResultMessage = {
+		role: "toolResult",
+		toolCallId: call.id,
+		toolName: call.name,
+		content: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
+		isError: false,
+		timestamp: 22,
+	}
+	const projection = session.savedCatalogProjection(1)
+	expect(await projection(saved, call)).toBe(saved)
 	expect(await run()).toEqual({
 		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
 		details: { loaded: [name] },
@@ -125,6 +142,9 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	expect(await run()).toMatchObject({ isError: true })
 	generation = null
 	expect(await run()).toMatchObject({ isError: true })
+	const withheld = await projection(saved, call)
+	expect(withheld).toMatchObject({ toolCallId: call.id, toolName: call.name, isError: true })
+	expect(JSON.stringify(withheld.content)).not.toContain("ticket-42")
 	expect(await readPage()).toMatchObject({
 		items: [],
 		connections: [{ name: "docs", status: "unavailable" }],

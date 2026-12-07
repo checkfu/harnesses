@@ -23,7 +23,12 @@ import {
 import type { ApiRequest } from "../OpenApi/OpenApiCall.ts"
 import { buildRequest } from "../OpenApi/OpenApiRequest.ts"
 import type { ConnectorDiscovery } from "../Harness/ConnectorCall.ts"
-import { legacySearchPage, savedSearchCatalog } from "../Harness/LegacyConnectorDiscovery.ts"
+import {
+	legacyDescriptionName,
+	legacyDescriptionText,
+	legacySearchPage,
+	savedSearchCatalog,
+} from "../Harness/LegacyConnectorDiscovery.ts"
 import {
 	MAX_TOOL_LIST_BYTES,
 	cacheableTools,
@@ -43,6 +48,8 @@ import type {
 import { mcpPermission } from "./PiActions.ts"
 import type { McpCaller, McpPeer } from "./PiMcpCaller.ts"
 import { schemaFault } from "./PiSchemaFault.ts"
+import { projectSavedConnectorResult } from "./SavedConnectorResults.ts"
+import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
 import {
 	MAX_MCP_RESPONSE_BYTES,
 	MCP_CALL_TIMEOUT_MS,
@@ -893,6 +900,34 @@ export const makeSessionMcp = (options: {
 		)
 		return new Set(allowed.filter((name) => name !== undefined))
 	}
+	const searchLegacyTool = async (turn: number, args: unknown, signal?: AbortSignal) => {
+		const { tools, connections } = managedCatalog()
+		const allowed = await legacySearchableServers(turn, signal)
+		const page = await legacySearchPage(savedSearchCatalog(tools, connections, allowed), args)
+		signal?.throwIfAborted()
+		return legacyDiscovery(turn) ? page : undefined
+	}
+	const savedCatalogProjection = (turn: number): SavedConnectorResultProjection =>
+		(message, call, signal) =>
+			projectSavedConnectorResult(message, call, async (submitted, discovery) => {
+				signal?.throwIfAborted()
+				if (!legacyDiscovery(turn)) return undefined
+				try {
+					if (discovery === "search") {
+						return (await searchLegacyTool(turn, submitted.arguments, signal))?.text
+					}
+					const name = legacyDescriptionName(submitted.arguments)
+					const tool = name === undefined ? undefined : registry.byName.get(name)
+					const definition =
+						name === undefined || tool === undefined
+							? undefined
+							: await describeLegacyTool(turn, name, tool, signal)
+					return definition === undefined ? undefined : legacyDescriptionText(definition)
+				} catch {
+					signal?.throwIfAborted()
+					return undefined
+				}
+			})
 
 	return {
 		managedTools: () => managedCatalog().tools,
@@ -900,6 +935,7 @@ export const makeSessionMcp = (options: {
 		mcpErrors: turnErrors,
 		legacyDiscovery,
 		legacySearchableServers,
+		savedCatalogProjection,
 		legacyDescribe: (turn: number, name: string, signal: AbortSignal) => {
 			const registered = registry.byName.get(name)
 			return registered === undefined
@@ -924,14 +960,9 @@ export const makeSessionMcp = (options: {
 				extensions.push(
 					legacyMcpDiscovery(
 						registry.byName,
-						async (args, signal) => {
-							const { tools, connections } = managedCatalog()
-							const allowed = await legacySearchableServers(turn, signal)
-							const page = await legacySearchPage(savedSearchCatalog(tools, connections, allowed), args)
-							signal?.throwIfAborted()
-							return legacyDiscovery(turn) ? page : undefined
-						},
+						(args, signal) => searchLegacyTool(turn, args, signal),
 						(name, tool, signal) => describeLegacyTool(turn, name, tool, signal),
+						savedCatalogProjection(turn),
 					),
 				)
 			}

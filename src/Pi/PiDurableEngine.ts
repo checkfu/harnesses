@@ -5,7 +5,7 @@ import type { CredentialReference } from "../Providers/Credentials.ts"
 import { providerFailureStatus } from "../Providers/ProviderFailures.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { clampThinkingLevel } from "@earendil-works/pi-ai"
-import type { Api, AssistantMessage, Message, Model, ModelThinkingLevel } from "@earendil-works/pi-ai"
+import type { Api, AssistantMessage, Message, Model, ModelThinkingLevel, ToolCall } from "@earendil-works/pi-ai"
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate"
 import {
 	AssistantEntry,
@@ -70,6 +70,7 @@ import type {
 import { hasImages, imageRefusal, userInput } from "./PiImages.ts"
 import { SUBAGENT_TOOL_NAME, subagentCredentialConflict } from "../Protocol/Subagents.ts"
 import { subagentChildren, subagentRequestId } from "./Subagent.ts"
+import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
 
 export interface PiDurableBackend {
 	readonly withLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
@@ -99,6 +100,7 @@ export interface PiDurableBackend {
 	readonly reset: Effect.Effect<never>
 	readonly turnCalls?: (turn: number) => TurnCalls
 	readonly toolLimitReached?: (operationId: string) => boolean
+	readonly savedCatalogProjection?: (operationId: string, turn: number) => SavedConnectorResultProjection | undefined
 	readonly publishMcp?: (request: HarnessTurnRequest) => Promise<boolean>
 	readonly discoverMcp?: (request: HarnessTurnRequest, signal: AbortSignal) => Promise<void>
 	readonly untilCancelled?: <A>(
@@ -234,6 +236,8 @@ export const readTurnToolEvents = async (
 	turn: number,
 	mcpToolOf?: McpToolOf,
 	calls?: TurnCalls,
+	projectSavedCatalog?: SavedConnectorResultProjection,
+	signal?: AbortSignal,
 ): Promise<Array<ToolEvent>> => {
 	const record = await submissionOf(pi, operationId)
 	if (record?.type !== "input" || record.entry === undefined) {
@@ -259,8 +263,8 @@ export const readTurnToolEvents = async (
 		entries: AsyncIterable<EntryRecord>,
 		subagent_id: string | undefined,
 	): Promise<boolean> => {
-		const askedBy = new Map<string, TaskId | undefined>()
-		const visit = (entry: EntryRecord) => {
+		const askedBy = new Map<string, { task: TaskId | undefined; call: ToolCall }>()
+		const visit = async (entry: EntryRecord) => {
 			for (const message of entry.model ?? []) {
 				if (message.role === "assistant") {
 					if (message.stopReason !== "toolUse") {
@@ -272,7 +276,7 @@ export const readTurnToolEvents = async (
 							if (subagent_id === undefined && block.name === SUBAGENT_TOOL_NAME) {
 								delegations.add(block.id)
 							}
-							askedBy.set(block.id, entry.byTaskId)
+							askedBy.set(block.id, { task: entry.byTaskId, call: block })
 							bounds.use({
 								id: block.id,
 								name: block.name,
@@ -284,43 +288,49 @@ export const readTurnToolEvents = async (
 				} else if (
 					message.role === "toolResult" &&
 					entry.byTaskId !== undefined &&
-					entry.byTaskId !== askedBy.get(message.toolCallId)
+					entry.byTaskId !== askedBy.get(message.toolCallId)?.task
 				) {
 					if (subagent_id === undefined && delegations.has(message.toolCallId)) {
 						delegatedBy.add(entry.byTaskId)
 					}
-					const rejected = rejectionIn(message.details)
-					const published = publishedIn(message.details)
+					const result =
+						projectSavedCatalog === undefined || subagent_id !== undefined
+							? message
+							: await projectSavedCatalog(message, askedBy.get(message.toolCallId)?.call, signal)
+					const rejected = rejectionIn(result.details)
+					const published = publishedIn(result.details)
 					const truncated =
-						published === undefined
+						result !== message
+							? false
+							: published === undefined
 							? cutBeforeStored(entry) ||
-								detailsWereCut(message.details) ||
-								message.content.some((block) => block.type !== "text")
+								detailsWereCut(result.details) ||
+								result.content.some((block) => block.type !== "text")
 							: published.truncated === true
 					bounds.result({
 						id: message.toolCallId,
 						task_id: entry.byTaskId,
 						content:
 							published?.content ??
-							message.content.map((block) => ({
+							result.content.map((block) => ({
 								type: "text",
 								text: block.type === "text" ? block.text : `[${block.mimeType} image]`,
 							})),
-						is_error: message.isError,
+						is_error: result.isError,
 						...(truncated ? { truncated: true as const } : {}),
-						...(Predicate.hasProperty(message.details, MCP_UNCONFIRMED_KEY) &&
-						message.details[MCP_UNCONFIRMED_KEY] === true
+						...(Predicate.hasProperty(result.details, MCP_UNCONFIRMED_KEY) &&
+						result.details[MCP_UNCONFIRMED_KEY] === true
 							? { unconfirmed: true as const }
 							: {}),
 						...(rejected === undefined ? {} : { rejected }),
-						...(waitedOnAnAnswer(message.details) ? { use_published: true as const } : {}),
+						...(waitedOnAnAnswer(result.details) ? { use_published: true as const } : {}),
 					})
 				}
 			}
 		}
 		for await (const entry of entries) {
 			if (AssistantEntry.is(entry) || ToolResultEntry.is(entry)) {
-				visit(entry)
+				await visit(entry)
 				if (bounds.complete()) {
 					return true
 				}
@@ -925,7 +935,7 @@ const observeAdmittedPiTurn = Effect.fn("PiDurableEngine.observeAdmittedTurn")(f
 	return yield* Effect.uninterruptible(
 		Effect.gen(function* () {
 			const pi = yield* Effect.promise(() => backend.pi())
-			const { tool_events, mcp_errors } = yield* Effect.promise(async () => {
+			const { tool_events, mcp_errors } = yield* Effect.promise(async (signal) => {
 				const reported = await lastReported(pi, operationId, segment)
 				const reportedTools = new Set(reported.tools)
 				const reportedErrors = new Set(reported.mcpErrors)
@@ -935,6 +945,8 @@ const observeAdmittedPiTurn = Effect.fn("PiDurableEngine.observeAdmittedTurn")(f
 					turn,
 					backend.mcpToolOf,
 					backend.turnCalls?.(turn),
+					backend.savedCatalogProjection?.(operationId, turn),
+					signal,
 				)
 				return {
 					tool_events: events.filter((event) => !reportedTools.has(event.tool_use_id)),

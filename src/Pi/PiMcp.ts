@@ -3,6 +3,7 @@ import { truncateText } from "../Protocol/TextBounds.ts"
 import type { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import { isJsonValue } from "@earendil-works/chord/json"
 import { renderToolSample } from "@earendil-works/pi-codemode/declarations"
+import { GenerationTask, hook } from "@earendil-works/pi-durable"
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable"
 import * as Schema from "effect/Schema"
 import {
@@ -33,6 +34,8 @@ import { MCP_AUTHENTICATION_FAILED, MCP_CONNECTION_FAILED } from "../Harness/Tur
 import type { McpServerErrorType } from "../Harness/TurnContract.ts"
 import { ACTION_MEMO, actionAuthorization, mcpPermission } from "./PiActions.ts"
 import type { Permission } from "./PiActions.ts"
+import { projectSavedConnectorMessages } from "./SavedConnectorResults.ts"
+import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
 import type { PermissionSource } from "../Protocol/SessionFields.ts"
 import { assignToolNames } from "./PiToolNames.ts"
 import type { ToolNames } from "./PiToolNames.ts"
@@ -304,6 +307,7 @@ export const legacyMcpDiscovery = (
 		tool: McpRegistered,
 		signal: AbortSignal | undefined,
 	) => Promise<Schema.JsonObject | undefined>,
+	project: SavedConnectorResultProjection,
 ): Extension => {
 	const descriptions = legacyCatalogBytesExceeded(registered)
 	const tools: Array<ToolRegistration> = [
@@ -352,7 +356,19 @@ export const legacyMcpDiscovery = (
 			},
 		})
 	}
-	return { name: SAVED_CONNECTOR_SEARCH_EXTENSION, tools }
+	return {
+		name: SAVED_CONNECTOR_SEARCH_EXTENSION,
+		tools,
+		hooks: [
+			hook(GenerationTask, {
+				async beforeRequest(request, _api, context) {
+					return {
+						messages: await projectSavedConnectorMessages(request.messages, project, context.abortSignal),
+					}
+				},
+			}),
+		],
+	}
 }
 
 const isJsonObject = Schema.is(Schema.JsonObject)
