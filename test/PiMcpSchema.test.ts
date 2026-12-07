@@ -1,5 +1,7 @@
 import type { OpenApiOperation } from "@checkfu/sdk/Schemas"
 import type { ToolCall, ToolResultMessage } from "@earendil-works/pi-ai"
+import { CompactionTask } from "@earendil-works/pi-durable"
+import type { CompactionHooks } from "@earendil-works/pi-durable"
 import { compile } from "@earendil-works/pi-schema"
 import { describe, expect, it } from "@effect/vitest"
 import * as Schema from "effect/Schema"
@@ -10,6 +12,7 @@ import { mcpExtension, mcpRegistry, withinCatalog } from "../src/Pi/PiMcp.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
 import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
+import { withholdSavedConnectorResult } from "../src/Pi/SavedConnectorResults.ts"
 
 const binding = {
 	name: "docs",
@@ -127,11 +130,22 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 		toolCallId: call.id,
 		toolName: call.name,
 		content: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
+		details: { loaded: [name] },
 		isError: false,
 		timestamp: 22,
 	}
 	const projection = session.savedCatalogProjection(1)
 	expect(await projection(saved, call)).toBe(saved)
+	expect(await withholdSavedConnectorResult(saved, call)).toMatchObject({ isError: true })
+	const ordinary = { ...saved, details: null }
+	expect(await withholdSavedConnectorResult(ordinary, call)).toBe(ordinary)
+	const compaction = registry.snapshot().installed()
+		.flatMap((extension) => extension.hooks ?? [])
+		.find((hook) => hook.task === CompactionTask.definition.name)?.handlers as CompactionHooks
+	expect(compaction.beforeCompact({ messages: [saved] } as never, {} as never, {} as never))
+		.toEqual({ kind: "decline" })
+	expect(compaction.beforeCompact({ messages: [ordinary] } as never, {} as never, {} as never))
+		.toBeUndefined()
 	expect(await run()).toEqual({
 		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
 		details: { loaded: [name] },

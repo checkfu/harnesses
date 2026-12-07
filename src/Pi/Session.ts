@@ -55,6 +55,7 @@ import { turnCallLog } from "./PiTurnCalls.ts"
 import type { PiProviderRuntimeService } from "./Providers.ts"
 import { subagentExtension } from "./Subagent.ts"
 import { SqliteTurnFence } from "./TurnFence.ts"
+import { withholdSavedConnectorResult } from "./SavedConnectorResults.ts"
 import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
 
 type RawDurableObjectState = WorkerObjectState
@@ -440,8 +441,8 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			toolLimitReached: toolLimit.reached,
 			savedCatalogProjection: (operationId, turn) =>
 				currentOperationId() === operationId && mcp?.legacyDiscovery?.(turn) === true
-					? mcp.savedCatalogProjection?.(turn)
-					: undefined,
+					? (mcp.savedCatalogProjection?.(turn) ?? withholdSavedConnectorResult)
+					: withholdSavedConnectorResult,
 			publishMcp: async (request) => {
 				const execution = admittedExecution()
 				if (

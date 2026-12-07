@@ -3,7 +3,7 @@ import { truncateText } from "../Protocol/TextBounds.ts"
 import type { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import { isJsonValue } from "@earendil-works/chord/json"
 import { renderToolSample } from "@earendil-works/pi-codemode/declarations"
-import { GenerationTask, hook } from "@earendil-works/pi-durable"
+import { CompactionTask, GenerationTask, hook } from "@earendil-works/pi-durable"
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable"
 import * as Schema from "effect/Schema"
 import {
@@ -34,7 +34,7 @@ import { MCP_AUTHENTICATION_FAILED, MCP_CONNECTION_FAILED } from "../Harness/Tur
 import type { McpServerErrorType } from "../Harness/TurnContract.ts"
 import { ACTION_MEMO, actionAuthorization, mcpPermission } from "./PiActions.ts"
 import type { Permission } from "./PiActions.ts"
-import { projectSavedConnectorMessages } from "./SavedConnectorResults.ts"
+import { projectSavedConnectorMessages, savedConnectorDiscoveryOf } from "./SavedConnectorResults.ts"
 import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
 import type { PermissionSource } from "../Protocol/SessionFields.ts"
 import { assignToolNames } from "./PiToolNames.ts"
@@ -365,6 +365,17 @@ export const legacyMcpDiscovery = (
 					return {
 						messages: await projectSavedConnectorMessages(request.messages, project, context.abortSignal),
 					}
+				},
+			}),
+			hook(CompactionTask, {
+				beforeCompact({ messages }) {
+					// The native summarizer reads stored results without the generation hook.
+					if (messages.some((message) =>
+						message.role === "toolResult" && savedConnectorDiscoveryOf(message) !== undefined,
+					)) {
+						return { kind: "decline" }
+					}
+					return undefined
 				},
 			}),
 		],

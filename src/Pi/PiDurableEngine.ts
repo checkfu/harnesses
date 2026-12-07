@@ -59,6 +59,7 @@ import {
 	settleTurnUsage,
 } from "./PiTurnUsage.ts"
 import { failedHarnessTurn, unavailableModelCredential } from "../Harness/HarnessTurn.ts"
+import { legacyConnectorName } from "../Harness/LegacyConnectorDiscovery.ts"
 import { toolLimitFailure } from "../Harness/ToolLimit.ts"
 import { HarnessAnswerRefused, mcpServerErrorKey } from "../Harness/TurnContract.ts"
 import type {
@@ -294,7 +295,8 @@ export const readTurnToolEvents = async (
 						delegatedBy.add(entry.byTaskId)
 					}
 					const result =
-						projectSavedCatalog === undefined || subagent_id !== undefined
+						projectSavedCatalog === undefined ||
+						legacyConnectorName(message.toolName) === undefined
 							? message
 							: await projectSavedCatalog(message, askedBy.get(message.toolCallId)?.call, signal)
 					const rejected = rejectionIn(result.details)
