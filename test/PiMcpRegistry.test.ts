@@ -51,7 +51,7 @@ it.effect("keeps server tool hints for display and takes permission from the own
 				annotations: { readOnlyHint: true },
 			},
 		])
-		expect(tools.map((tool) => mcpPermission([], "docs", tool))).toEqual(["ask"])
+		expect(tools.map((tool) => mcpPermission([], "docs", tool)?.permission)).toEqual(["ask"])
 	}),
 )
 
@@ -100,6 +100,7 @@ it.effect.each([
 			server: "docs",
 			tool: "search",
 			permission: "ask",
+			permissionSource: "default",
 			...(title === undefined ? {} : { title }),
 			...(shown === undefined ? {} : { annotations: shown }),
 		})
@@ -332,7 +333,12 @@ describe("MCP tool registry", () => {
 		expect(modelNameOf(registry, long)).not.toBe(modelNameOf(registry, `${long}2`))
 
 		const alias = modelNameOf(registry, long)
-		expect(registry.toolOf(alias)).toEqual({ server: "docs", tool: long, permission: "ask" })
+		expect(registry.toolOf(alias)).toEqual({
+			server: "docs",
+			tool: long,
+			permission: "ask",
+			permissionSource: "default",
+		})
 		const called: Array<string> = []
 		const extension = mcpExtension(
 			binding,
@@ -367,7 +373,12 @@ describe("MCP tool registry", () => {
 		})
 		for (const tool of ["find-item", "find_item"]) {
 			const name = modelNameOf(registry, tool)
-			expect(registry.toolOf(name)).toEqual({ server: "docs", tool, permission: "ask" })
+			expect(registry.toolOf(name)).toEqual({
+				server: "docs",
+				tool,
+				permission: "ask",
+				permissionSource: "default",
+			})
 			await extension.tools
 				?.find((offered) => offered.name === name)
 				?.execute({}, {} as never, {} as never)

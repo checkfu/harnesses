@@ -7,7 +7,7 @@
       "dependencies": {
         "@checkfu/deepseek-durable-objects": "0.0.3",
         "@checkfu/integrations": "0.0.4",
-        "@checkfu/sdk": "0.0.2",
+        "@checkfu/sdk": "0.0.3",
         "@cloudflare/computer": "0.11.4",
         "@earendil-works/chord": "1.8.0",
         "@earendil-works/pi-ai": "1.8.0",
@@ -189,7 +189,7 @@
 
     "@checkfu/integrations": ["@checkfu/integrations@0.0.4", "", {}, "sha512-4ctzwgIHiZaY0siAwRRl35gh01Yy3+hKoCL4BXhEJS2ZeIU9Pox0SdhsibySSAGS3d4UWpT89WnmPwcxoMmxmw=="],
 
-    "@checkfu/sdk": ["@checkfu/sdk@0.0.2", "", { "dependencies": { "effect": "4.1.7" } }, "sha512-cB1TG7ZDmnZejEdbow37OtCaUKalhPbINBhuJAnOepbVaUzyqKOxX9zyUBW5b8W0L6Vmqu1eiFWx3J8bA09XAg=="],
+    "@checkfu/sdk": ["@checkfu/sdk@0.0.3", "", { "dependencies": { "effect": "4.2.1" } }, "sha512-s36PFU4bvtx4CvVlVrlld0pZ7UdQ2cqFbj9aWbRe242I67wGtkLH6MDWT1tYdwXsC4GKdWgy8DHl1xaNxTE79A=="],
 
     "@cloudflare/computer": ["@cloudflare/computer@0.11.4", "", { "dependencies": { "capnweb": "^0.12.0" }, "peerDependencies": { "@cloudflare/workers-types": "^4.20260616.1 || ^5.20260921.1", "@platformatic/vfs": "*", "ai": "^6.0.196 || ^7.0.0", "just-bash": "^3.6.0", "vite": "^6.0.0 || ^7.0.0 || ^8.0.0", "zod": "^4.6.6" }, "optionalPeers": ["@cloudflare/workers-types", "@platformatic/vfs", "ai", "just-bash", "vite", "zod"] }, "sha512-OFjc8pTkXmc/lYEcLQHDE8OEfIYD1051xLv7K1eoeQLCrkHqKLuHntfB4K7u5AkO7JfXIEGy3sgmbtDoSou0KQ=="],
 

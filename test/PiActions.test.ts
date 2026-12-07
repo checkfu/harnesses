@@ -1044,3 +1044,147 @@ describe("a turn whose calls wait past its limit", () => {
 		}
 	})
 })
+
+it.each([
+	{ tool: "lookup", annotations: { readOnlyHint: true }, paused: false },
+	{ tool: "deploy", annotations: { readOnlyHint: false }, paused: true },
+	{ tool: "publish", annotations: undefined, paused: true },
+])(
+	"under allow_read_only runs $tool only when it is marked read-only",
+	async ({ tool, annotations, paused }) => {
+		const kept = new Map<string, string>()
+		const executed: Array<string> = []
+		const mcp = makeSessionMcp({
+			kv: { get: (key) => kept.get(key), put: (key, value) => kept.set(key, value) },
+			now: () => 0,
+			admittedTurn: () => 1,
+			agentTools: () => [
+				{
+					type: "mcp_toolset",
+					mcp_server_name: "docs",
+					default_config: { permission_policy: { type: "allow_read_only" } },
+				},
+			],
+			vaults: {
+				authorization: async () => "fixture-authorization",
+				api: async () => ({ ok: false, message: "unexpected API call" }),
+				list: async () => ({
+					ok: true,
+					tools: [
+						{
+							name: tool,
+							description: "Test tool",
+							inputSchema: { type: "object" },
+							...(annotations === undefined ? {} : { annotations }),
+						},
+					],
+				}),
+				call: async (_vault, _credential, _url, called) => {
+					executed.push(called.name)
+					return { ok: true, content: [{ type: "text", text: called.name }], isError: false }
+				},
+			},
+		})
+		const registry = createCheckfuRegistry()
+		const install = () => {
+			for (const extension of mcp.extensions()) {
+				registry.install(extension)
+			}
+		}
+		install()
+		registry.install(createToolSearchExtension())
+		registry.install(actionsExtension((name) => mcp.toolOf(name)))
+		const scripted = makeScriptedPiModels(async (model, context) => {
+			const last = context.messages.at(-1)
+			if (last?.role === "toolResult" && last.toolName !== "tool_search") {
+				return makeAssistantReply(
+					model,
+					null,
+					last.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+					1,
+					1,
+				)
+			}
+			return {
+				...makeAssistantReply(model, null, "", 1, 1),
+				content: [
+					last?.role === "toolResult"
+						? { type: "toolCall", name: `mcp__docs__${tool}`, id: "c1", arguments: {} }
+						: { type: "toolCall", name: "tool_search", id: "s1", arguments: { query: tool } },
+				],
+				stopReason: "toolUse",
+			}
+		})
+		const mcpTurn = {
+			networking: null,
+			servers: [
+				{
+					name: "docs",
+					url: "https://example.test/mcp",
+					vault_id: "vlt_1",
+					credential_id: "cred_1",
+				},
+			],
+		}
+		const backend = await createInMemoryPiDurableBackend(scripted, 1, registry, undefined, {
+			mcpToolOf: (name) => mcp.toolOf(name),
+			publishMcp: async (req) => mcp.publish(req.turn, mcpTurn) && mcp.undiscovered(),
+		})
+		const request = {
+			operationId: "turn:1",
+			unpublishedOperationIds: [],
+			turn: 1,
+			provider: "openai" as const,
+			modelId: "gpt-4o-mini",
+			system: null,
+			text: "use the tool",
+		}
+		try {
+			const outcome = await Effect.runPromise(
+				runPiDurableTurn(
+					{
+						...backend,
+						discoverMcp: async (req: { turn: number }, signal?: AbortSignal) => {
+							await mcp.discover(req.turn, signal)
+							install()
+						},
+					},
+					request,
+				),
+			)
+			if (paused) {
+				expect(outcome).toMatchObject({
+					ok: "paused",
+					calls: [
+						{
+							awaits: "confirmation",
+							name: tool,
+							mcp_server_name: "docs",
+							permission_source: "annotation",
+						},
+					],
+				})
+				expect(executed).toEqual([])
+				return
+			}
+			expect(outcome).toMatchObject({ ok: true, reply: { text: tool } })
+			expect(
+				outcome.ok === true
+					? (outcome.tool_events ?? []).filter(
+							(event) => event.type === "tool_use" && event.name === tool,
+						)
+					: [],
+			).toMatchObject([
+				{
+					mcp_server_name: "docs",
+					tool_annotations: { read_only: true },
+					permission_source: "annotation",
+					evaluated_permission: "allow",
+				},
+			])
+			expect(executed).toEqual([tool])
+		} finally {
+			await backend.close()
+		}
+	},
+)

@@ -7,7 +7,13 @@ import {
 	MAX_TOOL_TITLE_LENGTH,
 	MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH,
 } from "./SessionFields.ts"
-import type { TextBlock, ToolAnnotations, ToolEvent, ToolRejection } from "./SessionFields.ts"
+import type {
+	PermissionSource,
+	TextBlock,
+	ToolAnnotations,
+	ToolEvent,
+	ToolRejection,
+} from "./SessionFields.ts"
 import { truncateText } from "./TextBounds.ts"
 
 const TOOL_USE_ID_PREFIX = "tu"
@@ -59,6 +65,7 @@ export interface TranscriptToolResult {
 export interface ToolDisplay {
 	readonly title?: string
 	readonly annotations?: ToolAnnotations
+	readonly permissionSource?: PermissionSource
 }
 
 export const clampToolTitle = (title: string): string =>
@@ -67,6 +74,9 @@ export const clampToolTitle = (title: string): string =>
 export const toolUseDisplay = (display: ToolDisplay | undefined) => ({
 	...(display?.title === undefined ? {} : { tool_title: display.title }),
 	...(display?.annotations === undefined ? {} : { tool_annotations: display.annotations }),
+	...(display?.permissionSource === undefined
+		? {}
+		: { permission_source: display.permissionSource }),
 })
 
 export type McpToolOf = (name: string) =>
