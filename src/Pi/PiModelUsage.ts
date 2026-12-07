@@ -66,6 +66,18 @@ const failed = (
 	timestamp: Date.now(),
 })
 
+// Pi's native compaction uses completeSimple, including after restoring a selected checkpoint.
+export const deferSavedTurnCompaction = <M extends MutableModels>(
+	models: M,
+	savedTurn: () => boolean,
+): M => ({
+	...models,
+	completeSimple: (model, context, options) =>
+		savedTurn()
+			? Promise.resolve(failed(model, "The saved turn cannot compact its connector history."))
+			: models.completeSimple(model, context, options),
+})
+
 // A terminal event is released only after its receipt is durable. Tool loops
 // cannot start another generation ahead of accounting for the previous one.
 export const recordModelRequests = (

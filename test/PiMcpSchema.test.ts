@@ -144,8 +144,6 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 		.find((hook) => hook.task === CompactionTask.definition.name)?.handlers as CompactionHooks
 	expect(compaction.beforeCompact({ messages: [saved] } as never, {} as never, {} as never))
 		.toEqual({ kind: "decline" })
-	expect(compaction.beforeCompact({ messages: [ordinary] } as never, {} as never, {} as never))
-		.toBeUndefined()
 	expect(await run()).toEqual({
 		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
 		details: { loaded: [name] },
@@ -181,6 +179,9 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	const freshSearch = freshSurface.flatMap((extension) => extension.tools ?? [])
 		.find((tool) => tool.name === "tool_search")
 	expect(freshSearch?.description).toContain("Searches over deferred tool metadata")
+	expect(freshSurface.some((extension) =>
+		extension.hooks?.some((hook) => hook.task === CompactionTask.definition.name)
+	)).toBe(false)
 })
 
 it("keeps later catalogs available for model lookup when scripts reach their catalog budget", async () => {

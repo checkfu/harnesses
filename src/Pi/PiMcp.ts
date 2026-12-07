@@ -34,7 +34,7 @@ import { MCP_AUTHENTICATION_FAILED, MCP_CONNECTION_FAILED } from "../Harness/Tur
 import type { McpServerErrorType } from "../Harness/TurnContract.ts"
 import { ACTION_MEMO, actionAuthorization, mcpPermission } from "./PiActions.ts"
 import type { Permission } from "./PiActions.ts"
-import { projectSavedConnectorMessages, savedConnectorDiscoveryOf } from "./SavedConnectorResults.ts"
+import { projectSavedConnectorMessages } from "./SavedConnectorResults.ts"
 import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
 import type { PermissionSource } from "../Protocol/SessionFields.ts"
 import { assignToolNames } from "./PiToolNames.ts"
@@ -368,14 +368,9 @@ export const legacyMcpDiscovery = (
 				},
 			}),
 			hook(CompactionTask, {
-				beforeCompact({ messages }) {
+				beforeCompact() {
 					// The native summarizer reads stored results without the generation hook.
-					if (messages.some((message) =>
-						message.role === "toolResult" && savedConnectorDiscoveryOf(message) !== undefined,
-					)) {
-						return { kind: "decline" }
-					}
-					return undefined
+					return { kind: "decline" }
 				},
 			}),
 		],

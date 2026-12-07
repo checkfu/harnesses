@@ -49,7 +49,7 @@ import type { PiDurableBackend } from "./PiDurableEngine.ts"
 import { previewModelRequests } from "./PiEventPreviews.ts"
 import { SAVED_CONNECTOR_SEARCH_EXTENSION } from "./PiMcp.ts"
 import type { McpResultWorkspace } from "./PiMcp.ts"
-import { recordModelRequests } from "./PiModelUsage.ts"
+import { deferSavedTurnCompaction, recordModelRequests } from "./PiModelUsage.ts"
 import { createCheckfuRegistry } from "./PiRefusals.ts"
 import { turnCallLog } from "./PiTurnCalls.ts"
 import type { PiProviderRuntimeService } from "./Providers.ts"
@@ -375,7 +375,10 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				return Harness.open(
 					storage,
 					{
-						models,
+						models: deferSavedTurnCompaction(
+							models,
+							() => mcp?.legacyDiscovery?.(admittedTurn()) === true,
+						),
 						registry,
 						onWake,
 						settings: PI_HARNESS_SETTINGS,

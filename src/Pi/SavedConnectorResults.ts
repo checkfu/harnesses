@@ -11,7 +11,7 @@ export type SavedConnectorResultProjection = (
 	signal?: AbortSignal,
 ) => Promise<ToolResultMessage>
 
-export const savedConnectorDiscoveryOf = (
+const savedConnectorDiscoveryOf = (
 	message: ToolResultMessage,
 ): LegacyConnectorDiscovery | undefined => {
 	const discovery = legacyConnectorName(message.toolName)

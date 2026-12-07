@@ -7,11 +7,12 @@ import {
 } from "../src/Providers/Runtime.ts"
 import type { ProviderSpec } from "../src/Providers/Catalog.ts"
 import type { Api, AssistantMessage, Model, Usage } from "@earendil-works/pi-ai"
+import type { MutableModels } from "@earendil-works/pi-ai/models"
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream"
 import { expect, it } from "vitest"
 import { readFileSync } from "node:fs"
 import type { BeginUsageInput, SettleUsageInput } from "../src/Pi/ModelUsageCalls.ts"
-import { recordModelRequests } from "../src/Pi/PiModelUsage.ts"
+import { deferSavedTurnCompaction, recordModelRequests } from "../src/Pi/PiModelUsage.ts"
 import { requestCost, snapshotRequestPricing } from "../src/Pi/PiRequestPricing.ts"
 import { makeProviderUsageReceipts, unknownRequest } from "../src/Harness/ProviderUsageReceipts.ts"
 
@@ -57,6 +58,30 @@ const messageOf = (
 	stopReason: "stop",
 	usage: usage(),
 	...changes,
+})
+
+it("stops a restored compaction before dispatch while a saved turn is active", async () => {
+	const model = modelOf()
+	const received = messageOf(model)
+	let requests = 0
+	const provider: MutableModels = {
+		...createProviderModels(config),
+		completeSimple: async () => {
+			requests++
+			return received
+		},
+	}
+	let saved = true
+	const models = deferSavedTurnCompaction(provider, () => saved)
+	expect(models.streamSimple).toBe(provider.streamSimple)
+	expect(await models.completeSimple(model, { messages: [] })).toMatchObject({
+		stopReason: "error",
+		errorMessage: "The saved turn cannot compact its connector history.",
+	})
+	expect(requests).toBe(0)
+	saved = false
+	expect(await models.completeSimple(model, { messages: [] })).toBe(received)
+	expect(requests).toBe(1)
 })
 
 it.each([
