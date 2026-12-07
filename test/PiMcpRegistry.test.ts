@@ -34,7 +34,7 @@ const published = (texts: ReadonlyArray<string>, truncated?: true) => ({
 	},
 })
 
-it.effect("drops server tool hints and takes permission from the owner's policy", () =>
+it.effect("keeps server tool hints for display and takes permission from the owner's policy", () =>
 	Effect.gen(function* () {
 		const listed = yield* listMcpTools({
 			listTools: () =>
@@ -43,8 +43,66 @@ it.effect("drops server tool hints and takes permission from the owner's policy"
 				]),
 		})
 		const tools = Option.getOrElse(listed, () => [])
-		expect(tools).toEqual([{ name: "search", description: "", inputSchema: { type: "object" } }])
+		expect(tools).toEqual([
+			{
+				name: "search",
+				description: "",
+				inputSchema: { type: "object" },
+				annotations: { readOnlyHint: true },
+			},
+		])
 		expect(tools.map((tool) => mcpPermission([], "docs", tool))).toEqual(["ask"])
+	}),
+)
+
+const longTitle = `${"t".repeat(119)}😀😀`
+it.effect.each([
+	{
+		name: "booleans",
+		listed: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+		kept: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+		shown: { read_only: true, destructive: false, idempotent: true },
+	},
+	{
+		name: "non-booleans",
+		listed: { readOnlyHint: "yes", destructiveHint: 1, idempotentHint: null, openWorldHint: true },
+		kept: undefined,
+		shown: undefined,
+	},
+	{
+		name: "mixed",
+		listed: { readOnlyHint: "yes", destructiveHint: true, title: longTitle },
+		kept: { destructiveHint: true },
+		shown: { destructive: true },
+	},
+])("carries $name tool annotations from the listing to the descriptor", ({ listed, kept, shown }) =>
+	Effect.gen(function* () {
+		const tools = Option.getOrElse(
+			yield* listMcpTools({
+				listTools: () =>
+					Effect.succeed([
+						{ name: "search", inputSchema: { type: "object" }, annotations: listed },
+					] as never),
+			}),
+			() => [],
+		)
+		const title = "title" in listed ? `${"t".repeat(119)}😀` : undefined
+		expect(tools.map(({ title, annotations }) => ({ title, annotations }))).toEqual([
+			{ title, annotations: kept },
+		])
+		const registry = mcpRegistry([
+			{
+				binding: { name: "docs", url: DOCS, credential_id: null, vault_id: null },
+				tools: { status: "listed", tools },
+			},
+		])
+		expect(registry.toolOf("mcp__docs__search")).toEqual({
+			server: "docs",
+			tool: "search",
+			permission: "ask",
+			...(title === undefined ? {} : { title }),
+			...(shown === undefined ? {} : { annotations: shown }),
+		})
 	}),
 )
 

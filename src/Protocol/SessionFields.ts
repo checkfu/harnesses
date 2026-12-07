@@ -49,6 +49,19 @@ export const ActionInput = Schema.String.check(
 
 export const ToolResultText = Schema.String.check(Schema.isMaxLength(16_384))
 
+export const MAX_TOOL_TITLE_LENGTH = 120
+
+export const ToolTitle = Schema.String.check(
+	Schema.makeFilter((title) => Array.from(title).length <= MAX_TOOL_TITLE_LENGTH),
+)
+
+export const ToolAnnotations = Schema.Struct({
+	read_only: Schema.optionalKey(Schema.Boolean),
+	destructive: Schema.optionalKey(Schema.Boolean),
+	idempotent: Schema.optionalKey(Schema.Boolean),
+})
+export type ToolAnnotations = typeof ToolAnnotations.Type
+
 export const ToolUse = Schema.Struct({
 	type: Schema.Literal("tool_use"),
 	tool_use_id: ResourceId,
@@ -56,6 +69,8 @@ export const ToolUse = Schema.Struct({
 	input: ToolInput,
 	truncated: Schema.optionalKey(Schema.Literal(true)),
 	mcp_server_name: Schema.optionalKey(McpServerName),
+	tool_title: Schema.optionalKey(ToolTitle),
+	tool_annotations: Schema.optionalKey(ToolAnnotations),
 	evaluated_permission: Schema.optionalKey(Schema.Literal("allow")),
 	subagent_id: Schema.optionalKey(ResourceId),
 })

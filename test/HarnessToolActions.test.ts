@@ -276,6 +276,8 @@ it.each([
 							parameters: { type: "object", properties: { id: { type: "string" } } },
 							outputSchema: "privateCall" in scenario ? reportOutputSchema : undefined,
 							permission: "allow",
+							title: "Look up report",
+							annotations: { read_only: true, idempotent: false },
 							execute,
 						},
 					],
@@ -316,7 +318,13 @@ it.each([
 			return
 		}
 		expect(reopened.events(turn)).toMatchObject([
-			{ type: "tool_use", tool_use_id: "tu_1_1", evaluated_permission: "allow" },
+			{
+				type: "tool_use",
+				tool_use_id: "tu_1_1",
+				evaluated_permission: "allow",
+				tool_title: "Look up report",
+				tool_annotations: { read_only: true, idempotent: false },
+			},
 			{
 				type: "tool_result",
 				tool_use_id: "tu_1_1",
@@ -580,10 +588,23 @@ it("parks for a customer result and keeps the first answer through a reopen", as
 it("runs an approved tool once and returns the same captured result after a reopen", async () => {
 	const { open } = fixture()
 	const execute = vi.fn(async () => result)
-	const tool = { name: "lookup", server: "orders", awaits: "confirmation" as const, execute }
+	const tool = {
+		name: "lookup",
+		server: "orders",
+		awaits: "confirmation" as const,
+		title: "Look up order",
+		annotations: { destructive: false },
+		execute,
+	}
 	await expect(open().invoke(request, call, tool, signal())).resolves.toMatchObject({
 		kind: "paused",
-		action: { tool_use_id: "tu_1_1", awaits: "confirmation", mcp_server_name: "orders" },
+		action: {
+			tool_use_id: "tu_1_1",
+			awaits: "confirmation",
+			mcp_server_name: "orders",
+			tool_title: "Look up order",
+			tool_annotations: { destructive: false },
+		},
 	})
 	expect(execute).not.toHaveBeenCalled()
 	expect(open().answerCall("tu_1_1", confirmation)).toBe("delivered")

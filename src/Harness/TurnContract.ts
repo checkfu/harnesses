@@ -15,7 +15,9 @@ import {
 	ModelReplyBlockLengths,
 	ModelUsage,
 	ResourceId,
+	ToolAnnotations,
 	ToolEvent,
+	ToolTitle,
 	Unattended,
 } from "../Protocol/SessionFields.ts"
 import { CredentialReference } from "../Providers/Credentials.ts"
@@ -123,6 +125,8 @@ export const HarnessParkedCall = Schema.Struct({
 	awaits: Schema.Literals(["confirmation", "result"]),
 	name: Schema.String,
 	mcp_server_name: Schema.String,
+	tool_title: Schema.optionalKey(ToolTitle),
+	tool_annotations: Schema.optionalKey(ToolAnnotations),
 	input: Schema.JsonObject,
 	subagent_id: Schema.optionalKey(ResourceId),
 })
