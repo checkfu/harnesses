@@ -5,7 +5,7 @@ import type {
 	NativeStepResult,
 	nativeToolAliases,
 } from "../../src/Protocol/Native.ts"
-import { MAX_TOOL_INPUT_JSON_LENGTH } from "../../src/Protocol/SessionFields.ts"
+import { MAX_TOOL_INPUT_JSON_LENGTH } from "../../src/Protocol/Limits.ts"
 import { openStepMcp } from "./StepMcp.ts"
 
 type Step = Pick<NativeStepRequest, "instructions" | "input" | "history" | "tools" | "results">

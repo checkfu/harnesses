@@ -7,7 +7,7 @@ import {
 	TextBlock,
 	ToolRejection,
 } from "@checkfu/sdk/Schemas"
-import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
+import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_INPUT_JSON_LENGTH } from "./Limits.ts"
 
 export {
 	ModelUsage,
@@ -19,14 +19,17 @@ export {
 } from "@checkfu/sdk/Schemas"
 export type { TextBlock } from "@checkfu/sdk/Schemas"
 export { MAX_IDENTIFIER_LENGTH } from "@checkfu/sdk/Schemas"
-export { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "./Limits.ts"
+export {
+	MAX_MESSAGE_TEXT_LENGTH,
+	MAX_TOOL_CALLS_PER_TURN,
+	MAX_TOOL_INPUT_JSON_LENGTH,
+} from "./Limits.ts"
 
 export const ModelReplyBlockLengths = Schema.Array(PositiveInt).check(
 	Schema.isMinLength(2),
 	Schema.isMaxLength(MAX_MESSAGE_TEXT_LENGTH),
 )
 
-export const MAX_TOOL_INPUT_JSON_LENGTH = 16_384
 export const MAX_ACTION_INPUT_JSON_LENGTH = 65_536
 export const MAX_TOOL_RESULT_TEXT_LENGTH = 16_384
 export const MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH = 100_000

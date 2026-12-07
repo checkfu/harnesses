@@ -1,5 +1,5 @@
 import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
-import { MAX_TOOL_INPUT_JSON_LENGTH } from "./SessionFields.ts"
+import { MAX_TOOL_INPUT_JSON_LENGTH } from "./Limits.ts"
 import { AgentEffort } from "./ModelEffort.ts"
 import * as Schema from "effect/Schema"
 
