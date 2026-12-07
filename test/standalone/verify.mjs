@@ -21,6 +21,8 @@ import { harnessWorkerdPlugins } from "@checkfu/harnesses/workerd"
 import * as Schema from "effect/Schema"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
+import { conformanceModelHarness } from "./conformance/fixture.mjs"
+import { makeDurableConformance } from "./conformance/in-do.mjs"
 import { modelResponse, piPausePrompt } from "./messages.mjs"
 import { verifyStarter } from "./verify-starter.mjs"
 import { verifySessionWorker } from "./verify-session-worker.mjs"
@@ -103,6 +105,7 @@ const expectOpenCodeImage = (messages) => {
 		{ type: "image", source: { type: "base64", media_type: "image/png", data: png } },
 	])
 }
+const conformance = makeDurableConformance()
 const startWorker = () =>
 	new Miniflare(
 		convertV4MiniflareOptions({
@@ -117,6 +120,8 @@ const startWorker = () =>
 			resourcePersistencePath: join(directory, "storage"),
 			outboundService: async (request) => {
 				const { origin } = new URL(request.url)
+				const conformanceHarness = conformanceModelHarness(origin)
+				if (conformanceHarness !== undefined) return conformance.fetch(conformanceHarness, request)
 				if (origin === "https://provider.invalid") {
 					assert.ok(JSON.stringify(await request.clone().json()).includes(hostWorkspacePrompt))
 					deepSeekRequests++
@@ -441,6 +446,13 @@ try {
 	assert.deepEqual(
 		lastUser.content.filter(({ type }) => type === "image").map(({ source }) => source),
 		[{ type: "base64", media_type: "image/png", data: png }],
+	)
+	await conformance.verify(
+		(path, body) => post(worker, path, body),
+		async () => {
+			await worker.dispose()
+			worker = startWorker()
+		},
 	)
 	await verifyOpenCodeReceipt(worker)
 } finally {

@@ -11,6 +11,12 @@ import { makeModelUsageRecorder, ModelUsageCalls } from "@checkfu/harnesses/usag
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { modelResponse, piPausePrompt } from "./messages.mjs"
+import {
+	conformanceModelOrigin,
+	conformanceHarnessOf,
+	conformanceWorkspace,
+	readToolEvents,
+} from "./conformance/fixture.mjs"
 import { OpenCodeReceiptProbe, receiptPath } from "./opencode-receipt.mjs"
 
 export { OpenCodeReceiptProbe }
@@ -154,7 +160,39 @@ const sessionOptions = (state) => {
 	)
 	const common = { state, workspace, usage, createMcp }
 	const providerConfig = { env: { ANTHROPIC_API_KEY: "fixture-model-key" } }
-	switch (state.id.name?.slice("host/".length)) {
+	const name = state.id.name?.slice("host/".length) ?? ""
+	const conformanceHarness = conformanceHarnessOf(name)
+	if (conformanceHarness !== undefined) {
+		const baseUrl = conformanceModelOrigin(conformanceHarness)
+		const host = {
+			...common,
+			workspace: () => conformanceWorkspace(state.storage, workspace()),
+		}
+		// Use ordinary Messages endpoints so the wire contains the full history.
+		// Pi's direct Anthropic route can send only a thread continuation.
+		const config = { ...providerConfig, baseUrlOverrides: { anthropic: baseUrl } }
+		switch (conformanceHarness) {
+			case "pi":
+				return {
+					...host,
+					harness: "pi",
+					providers: staticPiProviderRuntime(config),
+					codeMode: () => {
+						throw new Error("Conformance did not request Code Mode.")
+					},
+				}
+			case "deepseek":
+				return {
+					...host,
+					harness: "deepseek",
+					providerConfig,
+					deepSeek: { key: "fixture-model-key", baseUrl },
+				}
+			case "opencode":
+				return { ...host, harness: "opencode", providerConfig: config }
+		}
+	}
+	switch (name) {
 		case "custom-builtins":
 			return {
 				...common,
@@ -292,6 +330,9 @@ export class Session extends DurableObject {
 		if (pathname === "/custom-builtins/workspace-count") {
 			return Response.json(this.ctx.storage.kv.get("workspace-count") ?? 0)
 		}
+		if (pathname.endsWith("/conformance-tool-events")) {
+			return Response.json(readToolEvents(this.ctx.storage))
+		}
 		if (pathname.endsWith("/receipt")) {
 			return Response.json({
 				admission: this.ctx.storage.kv.get("admission"),
@@ -347,8 +388,7 @@ export default {
 			return env.RECEIPTS.getByName(path.slice(receiptPath.length)).fetch(request)
 		}
 		const name = path.split("/")[1] ?? ""
-		return env.SESSIONS.getByName(`host/${durableHarnesses.has(name) ? name : "custom"}`).fetch(
-			request,
-		)
+		const harness = durableHarnesses.has(name) || conformanceHarnessOf(name) !== undefined
+		return env.SESSIONS.getByName(`host/${harness ? name : "custom"}`).fetch(request)
 	},
 }

@@ -1,6 +1,8 @@
+/** @typedef {{ id: string, name: string, input: object }} ToolCall */
+
 /**
  * @param {Request} request
- * @param {string | ((payload: unknown) => string | { id: string, name: string, input: object })} answer
+ * @param {string | ((payload: unknown) => string | ToolCall | ReadonlyArray<ToolCall>)} answer
  */
 export const modelResponse = async (request, answer) => {
 	if (new URL(request.url).pathname !== "/v1/messages" || request.method !== "POST") {
@@ -17,12 +19,12 @@ export const modelResponse = async (request, answer) => {
 	}
 	const result = typeof answer === "string" ? answer : answer(payload)
 	const text = typeof result === "string"
-	const content_block = text
-		? { type: "text", text: "" }
-		: { type: "tool_use", id: result.id, name: result.name, input: {} }
-	const delta = text
-		? { type: "text_delta", text: result }
-		: { type: "input_json_delta", partial_json: JSON.stringify(result.input) }
+	const blocks = text
+		? [{ content: { type: "text", text: "" }, delta: { type: "text_delta", text: result } }]
+		: [result].flat().map(({ id, name, input }) => ({
+				content: { type: "tool_use", id, name, input: {} },
+				delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
+			}))
 	const frames = [
 		{
 			type: "message_start",
@@ -37,9 +39,11 @@ export const modelResponse = async (request, answer) => {
 				usage: { input_tokens: 19, output_tokens: 0 },
 			},
 		},
-		{ type: "content_block_start", index: 0, content_block },
-		{ type: "content_block_delta", index: 0, delta },
-		{ type: "content_block_stop", index: 0 },
+		...blocks.flatMap(({ content, delta }, index) => [
+			{ type: "content_block_start", index, content_block: content },
+			{ type: "content_block_delta", index, delta },
+			{ type: "content_block_stop", index },
+		]),
 		{
 			type: "message_delta",
 			delta: { stop_reason: text ? "end_turn" : "tool_use", stop_sequence: null },
