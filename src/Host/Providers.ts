@@ -1,6 +1,7 @@
 export {
 	CUSTOM_MANAGED_MODEL_PREFIX,
 	DEEPSEEK_HARNESS_MODELS,
+	deepSeekDirectAcceptsImages,
 	harnessModelProvider,
 	managedModelToolConflict,
 	resolveCustomManagedModel,

@@ -19,7 +19,12 @@ import { boundedToolImages, harnessToolImages, MAX_HARNESS_TOOL_IMAGE_CHARS } fr
 import type { SqliteTurnFence } from "../Pi/TurnFence.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
 import { failedHarnessTurn, interruptedTurn, unavailableModelCredential } from "./HarnessTurn.ts"
-import type { AlternateHarness, HarnessDriverOutcome, HarnessTurnDriver } from "./HarnessTurn.ts"
+import type {
+	AlternateHarness,
+	HarnessDriverOutcome,
+	HarnessSubmissionFailure,
+	HarnessTurnDriver,
+} from "./HarnessTurn.ts"
 import { hasImages, imageInputLimit } from "./ImageInput.ts"
 
 const HARNESS = "checkfu-session-harness"
@@ -102,7 +107,7 @@ interface RuntimeControls {
 
 type TurnCancellation = {
 	readonly controller: AbortController
-	submission?: Promise<void>
+	submission?: Promise<void | HarnessSubmissionFailure>
 }
 const isTurnRequest = Schema.is(HarnessTurnRequest)
 const validTurn = (turn: number) => Number.isSafeInteger(turn) && turn > 0
@@ -499,12 +504,15 @@ export const makeAlternateTurns = (
 					await Promise.all(aborting.values())
 				}
 				signal.throwIfAborted()
-				const submission = Promise.withResolvers<void>()
+				const submission = Promise.withResolvers<void | HarnessSubmissionFailure>()
 				cancellation.submission = submission.promise
 				const submit = async () => engine.submit(pending, signal)
 				void submit().then(submission.resolve, submission.reject)
-				await submission.promise
+				const refused = await submission.promise
 				signal.throwIfAborted()
+				if (refused !== undefined) {
+					return finalize(id, refused)
+				}
 				const outcome = await engine.settle(pending, signal, currentSegment)
 				signal.throwIfAborted()
 				const settled =

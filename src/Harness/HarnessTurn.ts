@@ -12,10 +12,12 @@ export type HarnessDriverOutcome =
 	| Exclude<HarnessTurnOutcome, { readonly ok: "paused" }>
 	| HarnessParkedOutcome
 
+export type HarnessSubmissionFailure = Extract<HarnessTurnOutcome, { readonly ok: false }>
+
 export interface HarnessTurnDriver {
 	/** By default, settlement reports usage since its preceding settlement. */
 	readonly usageIsSegmentTotal?: true
-	readonly submit: (request: HarnessTurnRequest, signal: AbortSignal) => Promise<void>
+	readonly submit: (request: HarnessTurnRequest, signal: AbortSignal) => Promise<void | HarnessSubmissionFailure>
 	readonly settle: (
 		request: HarnessTurnRequest,
 		signal: AbortSignal,

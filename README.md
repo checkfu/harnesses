@@ -22,7 +22,7 @@ Enable `nodejs_compat`. Run `makeHarnessSession` inside a SQLite Durable Object 
 
 Use `/alchemy` with Alchemy or `/workerd` with Rolldown. Import turn schemas from `/session-protocol` and model selection helpers from `/providers`.
 
-Pi, OpenCode, Claude Code, Codex, Antigravity, and Grok Build can send turn images to models that support them. Container harnesses require an image build that advertises this feature. Pi also accepts images in custom tool results.
+Pi, OpenCode, Claude Code, Codex, Antigravity, Grok Build, and DeepSeek can send turn images to vision models. DeepSeek needs a Cloudflare Images binding passed as `deepSeekImages.binding`. Container harnesses need an image build that advertises image input. Pi also accepts images in custom tool results.
 
 Build `container/Dockerfile` from the installed package. For plain Wrangler Workers, import `makeCloudflareNativeContainer` from `/cloudflare-container` and pass the Durable Object's container, storage and egress entrypoint. Keep one adapter on the Durable Object and submit one step at a time. For Alchemy, use `makeNativeContainer` from `/alchemy`.
 With a matching image, a Durable Object can recover a completed step whose receipt reached storage before the restart. An uncertain step is interrupted without another model request.

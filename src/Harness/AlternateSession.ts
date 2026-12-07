@@ -1,6 +1,7 @@
 import type { RelayHarnessSession } from "./Session.ts"
 import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
 import type { WorkspaceRuntimeLoader } from "@cloudflare/computer"
+import type { DeepSeekImagesBinding } from "@checkfu/deepseek-durable-objects/engine"
 import * as Effect from "effect/Effect"
 import * as PubSub from "effect/PubSub"
 import * as Stream from "effect/Stream"
@@ -20,6 +21,7 @@ import { turnCallLog } from "../Pi/PiTurnCalls.ts"
 import { SqliteTurnFence } from "../Pi/TurnFence.ts"
 import {
 	CUSTOM_MANAGED_MODEL_PREFIX,
+	deepSeekDirectAcceptsImages,
 	harnessModelProvider,
 	harnessWireFormats,
 	resolveCustomManagedModel,
@@ -64,6 +66,11 @@ export interface AlternateSessionOptions {
 	readonly modelCredentials?: ProviderCredentials
 	readonly codeModeLoader?: () => WorkspaceRuntimeLoader
 	readonly deepSeek?: HarnessProviderEndpoint
+	/** A Cloudflare Images binding for inline DeepSeek user images. */
+	readonly deepSeekImages?: {
+		readonly binding: DeepSeekImagesBinding
+		readonly maxInputImages?: number
+	}
 	readonly openRouter?: HarnessProviderEndpoint
 	readonly custom?: {
 		readonly endpoint: string
@@ -100,16 +107,22 @@ export const makeAlternateSession = (
 		}
 		const hasVisionModel = ({ provider, modelId }: HarnessTurnRequest) =>
 			models.getModel(provider, modelId)?.input.includes("image") === true
+		const deepSeekImages = (request: HarnessTurnRequest) =>
+			(request.provider === "deepseek" ? deepSeekDirectAcceptsImages(request.modelId) : hasVisionModel(request))
+				? options.deepSeekImages
+				: undefined
 		const hasInlineToolImages = (request: HarnessTurnRequest) =>
 			supportsToolResultImages(request) || (isAgentHarness(request.harness) &&
 			request.harness !== "pi" &&
 			harnessCapabilities[request.harness].images.mcp === "inline-for-vision-model" &&
 			hasVisionModel(request))
 		const supportsImageInput = (request: HarnessTurnRequest) =>
-			isExternalCustomV2(request) || (request.harness !== undefined &&
-			request.harness !== "pi" &&
-			harnessAcceptsImages(request.harness, "user_message") &&
-			hasVisionModel(request))
+			isExternalCustomV2(request) || (
+				request.harness !== undefined &&
+				request.harness !== "pi" &&
+				harnessAcceptsImages(request.harness, "user_message") &&
+				(request.harness === "deepseek" ? deepSeekImages(request) !== undefined : hasVisionModel(request))
+			)
 		const session = canonicalSessionOf(raw.id.name)
 		if (session === undefined) {
 			return yield* Effect.die(new Error("A session id is required."))
@@ -259,6 +272,7 @@ export const makeAlternateSession = (
 					}
 					case "deepseek": {
 						const { openDeepSeek } = await import("./DeepSeek/DeepSeek.ts")
+						const images = deepSeekImages(first)
 						const openRouter = first.provider === "openrouter"
 						const direct = first.provider === "deepseek"
 						const transport =
@@ -281,6 +295,12 @@ export const makeAlternateSession = (
 								: undefined
 						return openDeepSeek({
 							...host,
+							...(images === undefined
+								? {}
+								: {
+										imagesBinding: images.binding,
+										...(images.maxInputImages === undefined ? {} : { maxInputImages: images.maxInputImages }),
+									}),
 							toolLimitReached: toolLimit.reached,
 							...managedTransport,
 							...(configured === undefined ? {} : { transport: configured }),
