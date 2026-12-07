@@ -9,6 +9,10 @@ import * as Schema from "effect/Schema"
 import { expect, it, vi } from "vitest"
 import { APPROVAL_AUTHORIZATION_CHANGED } from "../src/Protocol/ToolAuthorization.ts"
 import { makeManagedToolHost } from "../src/Harness/ManagedToolHost.ts"
+import {
+	legacyConnectorDeclarations,
+	legacyDescribeTool,
+} from "../src/Harness/LegacyConnectorDiscovery.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome } from "../src/Pi/PiMcpTypes.ts"
@@ -113,6 +117,98 @@ it("applies built-in workspace permissions to the managed catalog and durable di
 	expect(reopened.events(turn)).toMatchObject([
 		{ type: "tool_result", tool_use_id: parked.action.tool_use_id, mcp: true, is_error: false },
 	])
+})
+
+it("recovers saved discovery calls without shadowing a currently declared tool", async () => {
+	const make = () => {
+		const searchable = vi.fn(async () => new Set(["docs"]))
+		const run = vi.fn(async (): Promise<McpCallOutcome> => ({ ok: true, ...result }))
+		const actions = fixture().open()
+		const host = makeManagedToolHost({
+			workspace: [],
+			executeWorkspace: async () => result,
+			actions,
+			saveFiles: async () => true,
+			createMcp: () => ({
+				publish: () => true,
+				discover: async () => {},
+				managedTools: () => [{
+					name: "mcp__docs__lookup",
+					publicName: "lookup",
+					server: "docs",
+					description: "Look up a report.",
+					parameters: { type: "object" },
+					outputSchema: undefined,
+					permission: "ask",
+					execute: run,
+				}],
+				mcpErrors: () => [],
+				legacyDiscovery: () => true,
+				legacySearchableServers: searchable,
+			}),
+		})
+		return { actions, host, run, searchable }
+	}
+	const turn = { ...request, mcp: { servers: [], networking: null } }
+	const saved = {
+		id: "saved-search",
+		name: "tool_search",
+		arguments: { query: "report" },
+		legacyDiscovery: "search" as const,
+	}
+	const { actions, host, run, searchable } = make()
+	const recovered = await host.call(turn, saved, signal())
+	expect(recovered).toMatchObject({ kind: "result", result: { isError: false } })
+	expect(JSON.stringify(recovered)).toContain("mcp__docs__lookup")
+	expect(await host.call(turn, saved, signal())).toEqual(recovered)
+	expect(searchable).toHaveBeenCalledOnce()
+	expect(run).not.toHaveBeenCalled()
+	const reported = new Set<string>()
+	const confirmed = await actions.confirmLegacyEvents(
+		turn,
+		reported,
+		host.projectLegacyDiscovery,
+		signal(),
+	)
+	expect(JSON.stringify(actions.events(turn, reported, confirmed))).toContain("mcp__docs__lookup")
+
+	searchable.mockResolvedValue(new Set())
+	const unavailable = await actions.confirmLegacyEvents(
+		turn,
+		reported,
+		host.projectLegacyDiscovery,
+		signal(),
+	)
+	const events = actions.events(turn, reported, unavailable)
+	expect(JSON.stringify(events)).not.toContain("mcp__docs__lookup")
+	expect(events).toEqual(expect.arrayContaining([
+		expect.objectContaining({ type: "tool_result", is_error: true }),
+	]))
+	expect(run).not.toHaveBeenCalled()
+
+	const ordinary = make()
+	const owned = {
+		...turn,
+		tools: JSON.stringify([{
+			type: "custom",
+			name: "tool_search",
+			description: "An owner-provided search.",
+			input_schema: { type: "object", properties: { query: { type: "string" } } },
+		}]),
+	}
+	await expect(ordinary.host.call(owned, saved, signal())).resolves.toMatchObject({
+		kind: "paused",
+		action: { name: "tool_search", awaits: "result" },
+	})
+	expect(ordinary.searchable).not.toHaveBeenCalled()
+	expect(ordinary.run).not.toHaveBeenCalled()
+})
+
+it("recognizes a saved schema lookup only when its declaration is unambiguous", () => {
+	expect(legacyConnectorDeclarations([legacyDescribeTool]).get(legacyDescribeTool.name)).toBe("describe")
+	const different = { ...legacyDescribeTool, parameters: { type: "object" } }
+	expect(legacyConnectorDeclarations([different]).size).toBe(0)
+	expect(legacyConnectorDeclarations([legacyDescribeTool, different]).get(legacyDescribeTool.name)).toBe("ambiguous")
 })
 
 const caption = { type: "text", text: "See chart." } as const

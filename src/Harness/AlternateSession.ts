@@ -383,6 +383,8 @@ export const makeAlternateSession = (
 				},
 				keepAlive: (work) => raw.waitUntil(work),
 				mcpErrors: (turn) => managedHost?.mcpErrors(turn) ?? [],
+				projectLegacyDiscovery: async (request, call, legacy, signal) =>
+					managedHost?.projectLegacyDiscovery(request, call, legacy, signal),
 				declaredBytes: (turn) => codeModeHost?.declaredBytes(turn),
 			},
 			previews,

@@ -1,12 +1,18 @@
 import type { OpenApiOperation } from "@checkfu/sdk/Schemas"
+import type { ToolCall, ToolResultMessage } from "@earendil-works/pi-ai"
+import { CompactionTask } from "@earendil-works/pi-durable"
+import type { CompactionHooks } from "@earendil-works/pi-durable"
 import { compile } from "@earendil-works/pi-schema"
 import { describe, expect, it } from "@effect/vitest"
 import * as Schema from "effect/Schema"
 import { ApiAnswer, openApiAnswerOf } from "../src/Host/OpenApi.ts"
 import { outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
+import { loadToolSurface } from "../src/Pi/Codemode.ts"
 import { mcpExtension, mcpRegistry, withinCatalog } from "../src/Pi/PiMcp.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
+import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
+import { withholdSavedConnectorResult } from "../src/Pi/SavedConnectorResults.ts"
 
 const binding = {
 	name: "docs",
@@ -39,6 +45,146 @@ const offered = (
 	}
 	return { tool, sent }
 }
+
+it("keeps exact schema lookup for an admitted large catalog from before the discovery upgrade", async () => {
+	const credentialed = { ...binding, credential_id: "credential", vault_id: "vault" }
+	const admittedMcp = { servers: [credentialed], networking: null }
+	const oldAdmission = { turn: 1, admittedAt: 20, ...admittedMcp }
+	const inputSchema = {
+		type: "object",
+		properties: { ticket: { const: "ticket-42" } },
+		required: ["ticket"],
+	}
+	const outputSchema = { type: "object", properties: { status: { type: "string" } } }
+	const tools = [
+		{ name: "write", description: "Write the ticket.", inputSchema, outputSchema },
+		...Array.from({ length: 5 }, (_, index) => ({
+			name: `entry${index}`,
+			description: "Catalog entry. ".repeat(500),
+			inputSchema: { type: "object" },
+		})),
+	]
+	const kv = new Map([
+		["mcp-turn", JSON.stringify(oldAdmission)],
+		["mcp-catalog:docs", JSON.stringify({
+			binding: credentialed,
+			turn: 1,
+			checkedAt: 20,
+			generation: "admitted-generation",
+			catalog: { status: "listed", tools },
+		})],
+	])
+	let admittedTurn = 1
+	let generation: string | null = "admitted-generation"
+	let enabled = true
+	const session = makeSessionMcp({
+		kv: { get: (key) => kv.get(key), put: (key, value) => kv.set(key, value) },
+		admittedTurn: () => admittedTurn,
+		agentTools: () => [{
+			type: "mcp_toolset",
+			mcp_server_name: "docs",
+			configs: [{ name: "write", enabled }],
+		}],
+		vaults: {
+			authorization: async (vault, credential) => {
+				expect([vault, credential]).toEqual(["vault", "credential"])
+				return generation
+			},
+			list: async () => { throw new Error("Schema lookup must use the retained catalog.") },
+			call: async () => { throw new Error("Schema lookup must not call the connector.") },
+			api: async () => { throw new Error("Schema lookup must not call the API.") },
+		},
+	})
+	const lookup = () => session.extensions().flatMap((extension) => extension.tools ?? [])
+		.find((tool) => tool.name === "mcp__describe_tool")
+	const registry = createCheckfuRegistry()
+	const toolSurface = await loadToolSurface()
+	for (const extension of toolSurface({} as never, session.extensions())) {
+		registry.install(extension)
+	}
+	const installedNames = registry.snapshot().tools().map(({ tool }) => tool.name)
+	expect(installedNames.filter((name) => name === "tool_search")).toHaveLength(1)
+	const describe = registry.snapshot().tools().find(({ tool }) => tool.name === "mcp__describe_tool")?.tool
+	const search = registry.snapshot().tools().find(({ tool }) => tool.name === "tool_search")?.tool
+	expect(describe?.callers).toEqual(["model"])
+	const name = "mcp__docs__write"
+	const api = { agent: async () => ({ deferred: [{ name }] }) }
+	const run = (requested = name) =>
+		describe!.execute({ name: requested }, api as never, {} as never)
+	const readPage = async () => {
+		const result = await search!.execute({ query: "write", limit: 1, offset: 0 }, api as never, {} as never)
+		const page = result.output?.[0]
+		if (page?.type !== "text") throw new Error("Expected a connector search page.")
+		expect(result.control).toBeUndefined()
+		return JSON.parse(page.text)
+	}
+	expect(await readPage()).toMatchObject({ items: [{ name }], nextOffset: null })
+	const call: ToolCall = {
+		id: "saved-schema-lookup",
+		name: "mcp__describe_tool",
+		type: "toolCall",
+		arguments: { name },
+	}
+	const saved: ToolResultMessage = {
+		role: "toolResult",
+		toolCallId: call.id,
+		toolName: call.name,
+		content: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
+		details: { loaded: [name] },
+		isError: false,
+		timestamp: 22,
+	}
+	const projection = session.savedCatalogProjection(1)
+	expect(await projection(saved, call)).toBe(saved)
+	expect(await withholdSavedConnectorResult(saved, call)).toMatchObject({ isError: true })
+	const ordinary = { ...saved, details: null }
+	expect(await withholdSavedConnectorResult(ordinary, call)).toBe(ordinary)
+	const compaction = registry.snapshot().installed()
+		.flatMap((extension) => extension.hooks ?? [])
+		.find((hook) => hook.task === CompactionTask.definition.name)?.handlers as CompactionHooks
+	expect(compaction.beforeCompact({ messages: [saved] } as never, {} as never, {} as never))
+		.toEqual({ kind: "decline" })
+	expect(await run()).toEqual({
+		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
+		details: { loaded: [name] },
+		control: { addTools: [name] },
+	})
+	expect(await run("mcp__other__write")).toMatchObject({ isError: true })
+	generation = "replacement-generation"
+	expect(await run()).toMatchObject({ isError: true })
+	generation = null
+	expect(await run()).toMatchObject({ isError: true })
+	const withheld = await projection(saved, call)
+	expect(withheld).toMatchObject({ toolCallId: call.id, toolName: call.name, isError: true })
+	expect(JSON.stringify(withheld.content)).not.toContain("ticket-42")
+	expect(await readPage()).toMatchObject({
+		items: [],
+		connections: [{ name: "docs", status: "unavailable" }],
+	})
+	generation = "admitted-generation"
+	enabled = false
+	expect(await run()).toMatchObject({ isError: true })
+	enabled = true
+	expect(session.publish(1, admittedMcp)).toBe(true)
+	expect(JSON.parse(kv.get("mcp-turn")!)).toEqual(oldAdmission)
+	expect(lookup()).toBeDefined()
+
+	admittedTurn = 2
+	expect(await run()).toMatchObject({ isError: true })
+	expect(lookup()).toBeUndefined()
+	expect(session.publish(2, admittedMcp)).toBe(true)
+	expect(JSON.parse(kv.get("mcp-turn")!)).toMatchObject({ turn: 2, toolDiscovery: 2 })
+	expect(lookup()).toBeUndefined()
+	const freshSurface = toolSurface({} as never, session.extensions())
+	const freshSearch = freshSurface.flatMap((extension) => extension.tools ?? [])
+		.find((tool) => tool.name === "tool_search")
+	expect(freshSearch?.description).toContain("Searches over deferred tool metadata")
+	expect(freshSurface.some((extension) =>
+		extension.hooks?.some((hook) => hook.task === CompactionTask.definition.name)
+	)).toBe(false)
+	kv.set("mcp-turn", JSON.stringify({ ...oldAdmission, turn: 2, servers: [] }))
+	expect(session.legacyDiscovery(2)).toBe(false)
+})
 
 it("keeps later catalogs available for model lookup when scripts reach their catalog budget", async () => {
 	const tools = Array.from({ length: 28 }, (_, i) => ({

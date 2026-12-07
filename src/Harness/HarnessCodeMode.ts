@@ -324,6 +324,9 @@ export const withHarnessCodeMode = (
 	const scripts = Semaphore.makeUnsafe(1)
 	let declared: { readonly turn: number; readonly bytes: number } | undefined
 	return {
+		...(host.projectLegacyDiscovery === undefined
+			? {}
+			: { projectLegacyDiscovery: host.projectLegacyDiscovery }),
 		declaredBytes: (turn) => (declared?.turn === turn ? declared.bytes : undefined),
 		list: async (request, signal) => {
 			const available = await host.list(request, signal)

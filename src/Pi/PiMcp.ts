@@ -3,8 +3,17 @@ import { truncateText } from "../Protocol/TextBounds.ts"
 import type { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import { isJsonValue } from "@earendil-works/chord/json"
 import { renderToolSample } from "@earendil-works/pi-codemode/declarations"
-import type { Extension, ToolRegistration } from "@earendil-works/pi-durable"
+import { CompactionTask, GenerationTask, hook } from "@earendil-works/pi-durable"
+import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable"
 import * as Schema from "effect/Schema"
+import {
+	LEGACY_DESCRIPTION_UNAVAILABLE,
+	legacyDescribeTool,
+	legacyDescriptionName,
+	legacyDescriptionText,
+	savedSearchDeclaration,
+} from "../Harness/LegacyConnectorDiscovery.ts"
+import type { legacySearchPage } from "../Harness/LegacyConnectorDiscovery.ts"
 import { prepareMcpToolResult, publishedMcpResult } from "../Harness/McpToolResult.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import {
@@ -25,6 +34,8 @@ import { MCP_AUTHENTICATION_FAILED, MCP_CONNECTION_FAILED } from "../Harness/Tur
 import type { McpServerErrorType } from "../Harness/TurnContract.ts"
 import { ACTION_MEMO, actionAuthorization, mcpPermission } from "./PiActions.ts"
 import type { Permission } from "./PiActions.ts"
+import { projectSavedConnectorMessages } from "./SavedConnectorResults.ts"
+import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
 import type { PermissionSource } from "../Protocol/SessionFields.ts"
 import { assignToolNames } from "./PiToolNames.ts"
 import type { ToolNames } from "./PiToolNames.ts"
@@ -256,6 +267,115 @@ export const mcpRegistry = (
 }
 
 export type McpRegistry = ReturnType<typeof mcpRegistry>
+
+const LEGACY_MODEL_CATALOG_BYTES = 32 * 1024
+export const SAVED_CONNECTOR_SEARCH_EXTENSION = "tool-search"
+const legacyCatalogBytesExceeded = (registered: McpRegistry["byName"]): boolean => {
+	const encoder = new TextEncoder()
+	let bytes = 2
+	for (const [name, { tool }] of registered) {
+		const declaration = {
+			name,
+			...(tool.title === undefined ? {} : { title: tool.title }),
+			description: tool.description,
+			parameters: tool.inputSchema,
+		}
+		bytes += encoder.encode(JSON.stringify(declaration)).byteLength + 1
+		if (bytes > LEGACY_MODEL_CATALOG_BYTES) {
+			return true
+		}
+	}
+	return false
+}
+
+const legacyDescriptionUnavailable: ToolExecutionResult = {
+	output: [{ type: "text", text: LEGACY_DESCRIPTION_UNAVAILABLE }],
+	isError: true,
+}
+
+const offerLegacyTools = (text: string, loaded: Array<string>): ToolExecutionResult => ({
+	output: [{ type: "text", text }],
+	details: { loaded },
+	...(loaded.length === 0 ? {} : { control: { addTools: loaded } }),
+})
+
+export const legacyMcpDiscovery = (
+	registered: McpRegistry["byName"],
+	search: (args: unknown, signal: AbortSignal | undefined) => ReturnType<typeof legacySearchPage>,
+	describe: (
+		name: string,
+		tool: McpRegistered,
+		signal: AbortSignal | undefined,
+	) => Promise<Schema.JsonObject | undefined>,
+	project: SavedConnectorResultProjection,
+): Extension => {
+	const descriptions = legacyCatalogBytesExceeded(registered)
+	const tools: Array<ToolRegistration> = [
+		{
+			...savedSearchDeclaration(descriptions),
+			callers: ["model"],
+			replay: "safe",
+			execute: async (args, api, context) => {
+				const page = await search(args, context.abortSignal)
+				if (page === undefined) {
+					return {
+						output: [{ type: "text", text: "The connector catalog is unavailable." }],
+						isError: true,
+					}
+				}
+				if (descriptions) {
+					return offerLegacyTools(page.text, [])
+				}
+				const deferred = new Set((await api.agent(context)).deferred.map(({ name }) => name))
+				return offerLegacyTools(page.text, page.names.filter((name) => deferred.has(name)))
+			},
+		},
+	]
+	if (descriptions) {
+		tools.push({
+			...legacyDescribeTool,
+			callers: ["model"],
+			replay: "safe",
+			execute: async (args, api, context) => {
+				const name = legacyDescriptionName(args)
+				if (name === undefined) {
+					return legacyDescriptionUnavailable
+				}
+				const tool = registered.get(name)
+				if (tool === undefined) {
+					return legacyDescriptionUnavailable
+				}
+				const agent = await api.agent(context)
+				const definition = await describe(name, tool, context.abortSignal)
+				const text = definition === undefined ? undefined : legacyDescriptionText(definition)
+				if (text === undefined) {
+					return legacyDescriptionUnavailable
+				}
+				const loaded = agent.deferred.some((entry) => entry.name === name) ? [name] : []
+				return offerLegacyTools(text, loaded)
+			},
+		})
+	}
+	return {
+		name: SAVED_CONNECTOR_SEARCH_EXTENSION,
+		tools,
+		hooks: [
+			hook(GenerationTask, {
+				async beforeRequest(request, _api, context) {
+					return {
+						messages: await projectSavedConnectorMessages(request.messages, project, context.abortSignal),
+					}
+				},
+			}),
+			hook(CompactionTask, {
+				beforeCompact() {
+					// The native summarizer reads stored results without the generation hook.
+					return { kind: "decline" }
+				},
+			}),
+		],
+	}
+}
 
 const isJsonObject = Schema.is(Schema.JsonObject)
 

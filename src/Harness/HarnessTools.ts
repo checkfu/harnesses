@@ -1,6 +1,7 @@
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type * as Schema from "effect/Schema"
+import type { LegacyConnectorDiscovery, SavedConnectorDiscovery } from "./LegacyConnectorDiscovery.ts"
 import type { HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import type { WorkspaceTool, WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
 
@@ -9,6 +10,13 @@ export type HarnessToolDeclaration = WorkspaceTool & {
 	readonly structuredOutputOptional?: true
 }
 export type HarnessToolResult = WorkspaceToolResult & { readonly structuredOutput?: Schema.Json }
+
+export type ProjectLegacyDiscovery = (
+	request: HarnessTurnRequest,
+	call: WorkspaceToolCall & { readonly arguments: Schema.JsonObject },
+	discovery: SavedConnectorDiscovery,
+	signal: AbortSignal,
+) => Promise<HarnessToolResult | undefined>
 
 export type HarnessToolOutcome =
 	| {
@@ -105,19 +113,23 @@ export const modelToolContent = (
 }
 
 export interface HarnessToolHost {
+	readonly projectLegacyDiscovery?: ProjectLegacyDiscovery
 	readonly list: (
 		request: HarnessTurnRequest,
 		signal?: AbortSignal,
 	) => Promise<ReadonlyArray<HarnessToolDeclaration>>
 	readonly call: (
 		request: HarnessTurnRequest,
-		call: WorkspaceToolCall,
+		call: WorkspaceToolCall & { readonly legacyDiscovery?: LegacyConnectorDiscovery },
 		signal: AbortSignal,
 		visibility?: "private",
 	) => Promise<HarnessToolOutcome>
 }
 
 export const withRepliesOnly = (tools: HarnessToolHost): HarnessToolHost => ({
+	...(tools.projectLegacyDiscovery === undefined
+		? {}
+		: { projectLegacyDiscovery: tools.projectLegacyDiscovery }),
 	list: (request, signal) =>
 		request.repliesOnly === true ? Promise.resolve([]) : tools.list(request, signal),
 	call: (request, call, signal, visibility) =>

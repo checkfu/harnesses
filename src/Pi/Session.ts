@@ -47,13 +47,16 @@ import {
 } from "./PiDurableEngine.ts"
 import type { PiDurableBackend } from "./PiDurableEngine.ts"
 import { previewModelRequests } from "./PiEventPreviews.ts"
+import { SAVED_CONNECTOR_SEARCH_EXTENSION } from "./PiMcp.ts"
 import type { McpResultWorkspace } from "./PiMcp.ts"
-import { recordModelRequests } from "./PiModelUsage.ts"
+import { deferSavedTurnCompaction, recordModelRequests } from "./PiModelUsage.ts"
 import { createCheckfuRegistry } from "./PiRefusals.ts"
 import { turnCallLog } from "./PiTurnCalls.ts"
 import type { PiProviderRuntimeService } from "./Providers.ts"
 import { subagentExtension } from "./Subagent.ts"
 import { SqliteTurnFence } from "./TurnFence.ts"
+import { withholdSavedConnectorResult } from "./SavedConnectorResults.ts"
+import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
 
 type RawDurableObjectState = WorkerObjectState
 
@@ -74,6 +77,8 @@ export interface PiConnectorSession {
 	readonly extensions: (workspace?: McpResultWorkspace) => ReadonlyArray<Extension>
 	readonly toolOf: Parameters<typeof actionsExtension>[0]
 	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
+	readonly legacyDiscovery?: (turn: number) => boolean
+	readonly savedCatalogProjection?: (turn: number) => SavedConnectorResultProjection
 }
 
 type SessionMcp = PiConnectorSession
@@ -370,7 +375,10 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				return Harness.open(
 					storage,
 					{
-						models,
+						models: deferSavedTurnCompaction(
+							models,
+							() => mcp?.legacyDiscovery?.(admittedTurn()) === true,
+						),
 						registry,
 						onWake,
 						settings: PI_HARNESS_SETTINGS,
@@ -399,11 +407,20 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			async (turn, operationId) => {
 				const entered = await workspace.enter(turn)
 				if (entered) {
+					const replaceSavedSearch =
+						currentOperationId() !== operationId && mcp?.legacyDiscovery?.(admittedTurn()) === true
 					rawCtx.storage.kv.put<PiAdmittedExecution>(ADMITTED_EXECUTION, {
 						turn,
 						operationId,
 						segment: 1,
 					})
+					if (replaceSavedSearch) {
+						const legacy = registry.snapshot().extension(SAVED_CONNECTOR_SEARCH_EXTENSION)
+						if (legacy !== undefined) {
+							registry.uninstall(legacy)
+						}
+						installTools()
+					}
 				}
 				return entered
 			},
@@ -425,6 +442,10 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			},
 			turnCalls,
 			toolLimitReached: toolLimit.reached,
+			savedCatalogProjection: (operationId, turn) =>
+				currentOperationId() === operationId && mcp?.legacyDiscovery?.(turn) === true
+					? (mcp.savedCatalogProjection?.(turn) ?? withholdSavedConnectorResult)
+					: withholdSavedConnectorResult,
 			publishMcp: async (request) => {
 				const execution = admittedExecution()
 				if (

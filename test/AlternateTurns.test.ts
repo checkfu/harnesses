@@ -23,7 +23,7 @@ const request: HarnessTurnRequest = {
 const fixture = (
 	open: () => Promise<HarnessTurnDriver>,
 	values = new Map<string, unknown>(),
-	actions: Parameters<typeof makeAlternateTurns>[4] = {
+	actions: Omit<Parameters<typeof makeAlternateTurns>[4], "confirmLegacyEvents"> = {
 		ready: () => false,
 		events: () => [],
 		answerCall: () => "gone",
@@ -57,7 +57,7 @@ const fixture = (
 		},
 		enter,
 		open,
-		actions,
+		{ ...actions, confirmLegacyEvents: async () => new Set() },
 		{ mcpErrors: () => [], ...stop, supportsImageInput: () => false },
 	)
 	return { cancelled, enter, turns }
@@ -298,6 +298,7 @@ it.each([
 		const actions: Parameters<typeof makeAlternateTurns>[4] = {
 			ready: (id) => answers.has(id),
 			events: () => toolEvents,
+			confirmLegacyEvents: async () => new Set(),
 			answerCall: (id) => {
 				answers.add(id)
 				return "delivered"
