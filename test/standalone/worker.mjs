@@ -145,13 +145,14 @@ const reportWorkspace = (storage) => ({
 			parameters: { type: "object" },
 		})),
 	call: async (_turn, call) => {
-		if (call.name !== "read") {
+		if (call.name !== "read" && call.name !== "write") {
 			throw new Error("Unexpected workspace dispatch.")
 		}
 		decodeReport(call.arguments)
 		const count = Number(storage.kv.get("workspace-count") ?? 0)
 		storage.kv.put("workspace-count", count + 1)
-		return { content: [{ type: "text", text: "Report read." }], isError: false }
+		const text = call.name === "read" ? "Report read." : "Report written."
+		return { content: [{ type: "text", text }], isError: false }
 	},
 })
 

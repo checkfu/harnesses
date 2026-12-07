@@ -24,10 +24,27 @@ const scenarios = {
 		requests: 3,
 		unattended: { approvals: "refuse", custom_tools: "refuse" },
 	},
+	pendingApproval: {
+		responses: [reads(limit - 1), ask, read(limit + 1)],
+		requests: 3,
+		exhausted: true,
+		pending: {
+			tool: ask,
+			answer: { type: "confirmation", allow: true, deny_message: "" },
+			requests: 2,
+			text: "Report written.",
+		},
+	},
 	upgrade: {
 		responses: [[...reads(limit - 1), custom], read(limit + 1)],
 		requests: 2,
 		exhausted: true,
+		pending: {
+			tool: custom,
+			answer: { type: "result", text: ownerText, is_error: false },
+			requests: 1,
+			text: ownerText,
+		},
 	},
 }
 
@@ -81,14 +98,14 @@ export const makeToolLimitConformance = () => {
 					assert.equal(outcome.ok, false, label)
 					assert.equal(outcome.error.error_type, "tool_limit", label)
 					assert.equal(outcome.error.terminal, true, label)
-					const segmentRequests = id === "upgrade" ? scenario.requests - 1 : scenario.requests
+					const segmentRequests = scenario.requests - (scenario.pending?.requests ?? 0)
 					assert.equal(outcome.error.model_usage.input_tokens, 19 * segmentRequests, label)
 					assert.equal(outcome.error.model_usage.output_tokens, 7 * segmentRequests, label)
 				} else {
 					assert.equal(outcome.ok, true, label)
 					assert.equal(outcome.reply.text, report, label)
 				}
-				if (id !== "upgrade") {
+				if (scenario.pending === undefined) {
 					const results = outcome.tool_events.filter(({ type }) => type === "tool_result")
 					assert.equal(results.length, limit, label)
 					assert.ok(results.every(({ content }) => content.some(({ text }) => text === "Report read.")), label)
@@ -101,10 +118,16 @@ export const makeToolLimitConformance = () => {
 						assert.match(JSON.stringify(refusal.content), /unattended|automation/iu, label)
 					}
 				}
-				if (id === "upgrade") {
-					const { results } = modelHistory(wire[1])
-					const answered = results.find(({ tool_use_id }) => tool_use_id === custom.id)
-					assert.match(JSON.stringify(answered?.content), new RegExp(ownerText), label)
+				if (scenario.pending !== undefined) {
+					const { tool, text, answer } = scenario.pending
+					const { results } = modelHistory(wire.at(-1))
+					const answered = results.find(({ tool_use_id }) => tool_use_id === tool.id)
+					assert.ok(JSON.stringify(answered?.content)?.includes(text), label)
+					if (answer.type === "confirmation") {
+						const reports = outcome.tool_events.filter(({ type }) => type === "tool_result")
+						assert.equal(reports.length, 1, label)
+						assert.ok(reports[0].content.some(({ text: value }) => value === text), label)
+					}
 				}
 			}
 			const finished = []
@@ -116,35 +139,37 @@ export const makeToolLimitConformance = () => {
 					finished.push({ journey, outcome, recover: { operationId: journey.turn.operationId } })
 				}
 			}
-			await restart("previous")
 			const paused = []
-			for (const harness of durableHarnesses) {
-				const journey = run(harness, "upgrade")
+			const preparePause = async (journey) => {
+				const { tool, answer, requests } = journey.scenario.pending
 				const outcome = await post(journey.path, journey.turn)
 				assert.equal(outcome.ok, "paused", journey.label)
 				assert.equal(outcome.calls.length, 1, journey.label)
 				const [call] = outcome.calls
-				assert.equal(call.name, custom.name, journey.label)
-				assert.equal(call.awaits, "result", journey.label)
+				assert.equal(call.name, tool.name, journey.label)
+				assert.equal(call.awaits, answer.type, journey.label)
 				const recover = { operationId: journey.turn.operationId }
 				const savedUsage = await post(`${journey.path}/pause`, { ...recover, pause: call.tool_use_id, segment: 1 })
-				assert.equal(savedUsage.input_tokens, 19, journey.label)
-				assert.equal(savedUsage.output_tokens, 7, journey.label)
+				assert.equal(savedUsage.input_tokens, 19 * requests, journey.label)
+				assert.equal(savedUsage.output_tokens, 7 * requests, journey.label)
 				assert.equal(outcome.tool_events.filter(({ type }) => type === "tool_result").length, limit - 1, journey.label)
 				assert.equal(await post(`${journey.path}/workspace-count`, {}), limit - 1, journey.label)
-				assert.equal(await post(`${journey.path}/model-admissions`, {}), 1, journey.label)
+				assert.equal(await post(`${journey.path}/model-admissions`, {}), requests, journey.label)
 				paused.push({ journey, call, recover, outcome })
 			}
+			for (const harness of durableHarnesses) await preparePause(run(harness, "pendingApproval"))
+			await restart("previous")
+			for (const harness of durableHarnesses) await preparePause(run(harness, "upgrade"))
 			await restart()
 			for (const { journey, call, recover, outcome } of paused) {
-				const { path, label } = journey
+				const { path, label, scenario: { pending } } = journey
 				const restored = await post(`${path}/recover`, recover)
 				assert.equal(restored.ok, "paused", label)
 				assert.deepEqual(restored.calls, outcome.calls, label)
-				assert.equal(await post(`${path}/model-admissions`, {}), 1, label)
+				assert.equal(await post(`${path}/model-admissions`, {}), pending.requests, label)
 				assert.equal(await post(`${path}/answer`, {
 					id: call.tool_use_id,
-					answer: { type: "result", text: ownerText, is_error: false },
+					answer: pending.answer,
 				}), "delivered", label)
 				const resumed = { ...recover, segment: 2 }
 				const terminal = await post(`${path}/recover`, resumed)
