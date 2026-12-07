@@ -115,6 +115,68 @@ it("applies built-in workspace permissions to the managed catalog and durable di
 	])
 })
 
+it("recovers saved discovery calls without shadowing a currently declared tool", async () => {
+	const make = () => {
+		const searchable = vi.fn(async () => new Set(["docs"]))
+		const run = vi.fn(async (): Promise<McpCallOutcome> => ({ ok: true, ...result }))
+		const actions = fixture().open()
+		const host = makeManagedToolHost({
+			workspace: [],
+			executeWorkspace: async () => result,
+			actions,
+			saveFiles: async () => true,
+			createMcp: () => ({
+				publish: () => true,
+				discover: async () => {},
+				managedTools: () => [{
+					name: "mcp__docs__lookup",
+					publicName: "lookup",
+					server: "docs",
+					description: "Look up a report.",
+					parameters: { type: "object" },
+					outputSchema: undefined,
+					permission: "ask",
+					execute: run,
+				}],
+				mcpErrors: () => [],
+				legacyDiscovery: () => true,
+				legacySearchableServers: searchable,
+			}),
+		})
+		return { host, run, searchable }
+	}
+	const turn = { ...request, mcp: { servers: [], networking: null } }
+	const saved = {
+		id: "saved-search",
+		name: "tool_search",
+		arguments: { query: "report" },
+		legacyDiscovery: "search" as const,
+	}
+	const { host, run, searchable } = make()
+	const recovered = await host.call(turn, saved, signal())
+	expect(recovered).toMatchObject({ kind: "result", result: { isError: false } })
+	expect(JSON.stringify(recovered)).toContain("mcp__docs__lookup")
+	expect(await host.call(turn, saved, signal())).toEqual(recovered)
+	expect(searchable).toHaveBeenCalledOnce()
+	expect(run).not.toHaveBeenCalled()
+	const ordinary = make()
+	const owned = {
+		...turn,
+		tools: JSON.stringify([{
+			type: "custom",
+			name: "tool_search",
+			description: "An owner-provided search.",
+			input_schema: { type: "object", properties: { query: { type: "string" } } },
+		}]),
+	}
+	await expect(ordinary.host.call(owned, saved, signal())).resolves.toMatchObject({
+		kind: "paused",
+		action: { name: "tool_search", awaits: "result" },
+	})
+	expect(ordinary.searchable).not.toHaveBeenCalled()
+	expect(ordinary.run).not.toHaveBeenCalled()
+})
+
 const caption = { type: "text", text: "See chart." } as const
 const imageBytes = new Uint8Array([137, 80, 78, 71])
 const image = { type: "image", mimeType: "image/png", data: "iVBORw==" } as const

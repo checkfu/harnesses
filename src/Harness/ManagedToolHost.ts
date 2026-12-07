@@ -15,6 +15,13 @@ import type { HarnessWorkspace } from "../Workspace/Host.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import type { ConnectorCatalog, ConnectorDiscovery } from "./ConnectorCall.ts"
 import type { HarnessToolDeclaration, HarnessToolHost, HarnessToolOutcome } from "./HarnessTools.ts"
+import {
+	LEGACY_DESCRIPTION_UNAVAILABLE,
+	legacyDescriptionName,
+	legacyDescriptionText,
+	legacySearchText,
+} from "./LegacyConnectorDiscovery.ts"
+import type { LegacyConnectorDiscovery } from "./LegacyConnectorDiscovery.ts"
 import { prepareMcpToolResult, publishedMcpResult } from "./McpToolResult.ts"
 import { toolError } from "./ToolActions.ts"
 import type { ManagedTool, ManagedToolResult, makeHarnessToolActions } from "./ToolActions.ts"
@@ -87,6 +94,13 @@ export interface ManagedConnectorSession {
 	readonly discover: (turn: number, signal?: AbortSignal) => Promise<void>
 	readonly managedTools: () => ReadonlyArray<ManagedConnector>
 	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
+	readonly legacyDiscovery?: (turn: number) => boolean
+	readonly legacySearchableServers?: (turn: number, signal: AbortSignal) => Promise<ReadonlySet<string>>
+	readonly legacyDescribe?: (
+		turn: number,
+		name: string,
+		signal: AbortSignal,
+	) => Promise<Schema.JsonObject | undefined>
 	readonly managedCatalog?: () => {
 		readonly tools: ReadonlyArray<ManagedConnector>
 		readonly connections: ReadonlyArray<ConnectorDiscovery>
@@ -255,6 +269,46 @@ export const makeManagedToolHost = (options: {
 			connections,
 		}
 	}
+	const legacyResult = async (
+		session: ManagedConnectorSession,
+		catalog: RegistrationCatalog,
+		turn: number,
+		kind: LegacyConnectorDiscovery,
+		args: Schema.JsonObject,
+		signal: AbortSignal,
+	): Promise<ManagedToolResult> => {
+		if (kind === "describe") {
+			const name = legacyDescriptionName(args)
+			const connector = name === undefined ? undefined : catalog.tools.get(name)
+			const definition = name === undefined || connector === undefined || connector.policy.server === ""
+				? undefined
+				: await session.legacyDescribe?.(turn, name, signal)
+			const text = definition === undefined ? undefined : legacyDescriptionText(definition)
+			return text === undefined
+				? toolError(LEGACY_DESCRIPTION_UNAVAILABLE)
+				: { content: [{ type: "text", text }], isError: false }
+		}
+		const allowed = await session.legacySearchableServers?.(turn, signal)
+		if (allowed === undefined || !session.legacyDiscovery?.(turn)) {
+			return toolError("The connector catalog is unavailable.")
+		}
+		const tools = Array.from(catalog.tools.values())
+			.filter(({ policy }) => allowed.has(policy.server))
+			.map(({ declaration }) => declaration)
+		const connections = catalog.connections.map((connection) =>
+			connection.status === "listed" && !allowed.has(connection.name)
+				? { name: connection.name, status: "unavailable" as const, reason: "The current connection no longer authorizes this lookup." }
+				: connection,
+		)
+		const text = await legacySearchText({ tools, connections }, args)
+		signal.throwIfAborted()
+		if (!session.legacyDiscovery?.(turn)) {
+			return toolError("The connector catalog is unavailable.")
+		}
+		return text === undefined
+			? toolError("Provide a nonempty tool search query and valid page options.")
+			: { content: [{ type: "text", text }], isError: false }
+	}
 	const call: HarnessToolHost["call"] = async (request, call, signal, visibility) => {
 		signal.throwIfAborted()
 		if (names.has(call.name)) {
@@ -273,7 +327,24 @@ export const makeManagedToolHost = (options: {
 				visibility,
 			)
 		}
-		const target = (await catalog(request, signal)).tools.get(call.name)
+		const registered = await catalog(request, signal)
+		const target = registered.tools.get(call.name)
+		const legacy = call.legacyDiscovery
+		const session = mcp
+		if (target === undefined && legacy !== undefined && session?.legacyDiscovery?.(request.turn)) {
+			return options.actions.invoke(
+				request,
+				call,
+				{
+					name: call.name,
+					server: "",
+					awaits: null,
+					execute: (args, active) => legacyResult(session, registered, request.turn, legacy, args, active),
+				},
+				signal,
+				visibility,
+			)
+		}
 		if (
 			target === undefined ||
 			!compile(target.declaration.parameters, { formats }).check(call.arguments)

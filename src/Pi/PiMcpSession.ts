@@ -782,35 +782,50 @@ export const makeSessionMcp = (options: {
 				)
 	}
 
+	const legacyDiscovery = (turn: number): boolean => {
+		const admission = brought()
+		return admission?.turn === turn &&
+			admission.toolDiscovery === undefined &&
+			options.admittedTurn() === turn
+	}
+
+	const legacyAuthority = async (
+		turn: number,
+		binding: McpServerBinding,
+		authorization: ToolAuthorization | null | undefined,
+		signal: AbortSignal | undefined,
+	): Promise<boolean> => {
+		const admitted = () => legacyDiscovery(turn) && refusal(binding, turn, signal) === undefined
+		if (!admitted()) {
+			return false
+		}
+		const { vault_id, credential_id } = binding
+		if (credential_id === null) {
+			return true
+		}
+		const authorize = options.vaults.authorization
+		if (vault_id === null || authorize === undefined || authorization == null) {
+			return false
+		}
+		const generation = await withMcpDeadline(
+			(deadline) => authorize(vault_id, credential_id, deadline),
+			signal,
+		)
+		return generation === authorization.generation && admitted()
+	}
+
 	const describeLegacyTool = async (
 		turn: number,
 		name: string,
 		{ binding, tool, authorization }: McpRegistered,
 		signal: AbortSignal | undefined,
 	): Promise<Schema.JsonObject | undefined> => {
-		const admitted = () => {
-			const admission = brought()
-			return admission?.turn === turn &&
-				admission.toolDiscovery === undefined &&
-				refusal(binding, turn, signal) === undefined &&
-				mcpPermission(options.agentTools(), binding.name, tool) !== null
-		}
-		if (!admitted() || schemaFault(tool.inputSchema) !== null) {
+		if (
+			schemaFault(tool.inputSchema) !== null ||
+			!(await legacyAuthority(turn, binding, authorization, signal)) ||
+			mcpPermission(options.agentTools(), binding.name, tool) === null
+		) {
 			return undefined
-		}
-		const { vault_id, credential_id } = binding
-		if (credential_id !== null) {
-			const authorize = options.vaults.authorization
-			if (vault_id === null || authorize === undefined || authorization == null) {
-				return undefined
-			}
-			const generation = await withMcpDeadline(
-				(deadline) => authorize(vault_id, credential_id, deadline),
-				signal,
-			)
-			if (generation !== authorization.generation || !admitted()) {
-				return undefined
-			}
 		}
 		return {
 			name,
@@ -872,6 +887,23 @@ export const makeSessionMcp = (options: {
 		managedTools: () => managedCatalog().tools,
 		managedCatalog,
 		mcpErrors: turnErrors,
+		legacyDiscovery,
+		legacySearchableServers: async (turn: number, signal: AbortSignal): Promise<ReadonlySet<string>> => {
+			const allowed = await Promise.all(
+				current().servers.map(async (binding) =>
+					await legacyAuthority(turn, binding, authorizationOf(binding), signal)
+						? binding.name
+						: undefined,
+				),
+			)
+			return new Set(allowed.filter((name) => name !== undefined))
+		},
+		legacyDescribe: (turn: number, name: string, signal: AbortSignal) => {
+			const registered = registry.byName.get(name)
+			return registered === undefined
+				? Promise.resolve(undefined)
+				: describeLegacyTool(turn, name, registered, signal)
+		},
 		extensions: (workspace?: McpResultWorkspace): ReadonlyArray<Extension> => {
 			const { discovered, scriptSources } = refresh()
 			const extensions = discovered.map(({ binding, tools, kind }) =>
@@ -885,10 +917,10 @@ export const makeSessionMcp = (options: {
 					scriptSources.has(binding.name),
 				),
 			)
-			const admission = brought()
-			if (admission?.turn === options.admittedTurn() && admission.toolDiscovery === undefined) {
+			const turn = options.admittedTurn()
+			if (legacyDiscovery(turn)) {
 				const legacy = legacyMcpDescription(registry.byName, (name, tool, signal) =>
-					describeLegacyTool(admission.turn, name, tool, signal),
+					describeLegacyTool(turn, name, tool, signal),
 				)
 				if (legacy !== undefined) {
 					extensions.push(legacy)

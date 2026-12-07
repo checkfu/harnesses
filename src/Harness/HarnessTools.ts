@@ -1,6 +1,7 @@
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type * as Schema from "effect/Schema"
+import type { LegacyConnectorDiscovery } from "./LegacyConnectorDiscovery.ts"
 import type { HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import type { WorkspaceTool, WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
 
@@ -111,7 +112,7 @@ export interface HarnessToolHost {
 	) => Promise<ReadonlyArray<HarnessToolDeclaration>>
 	readonly call: (
 		request: HarnessTurnRequest,
-		call: WorkspaceToolCall,
+		call: WorkspaceToolCall & { readonly legacyDiscovery?: LegacyConnectorDiscovery },
 		signal: AbortSignal,
 		visibility?: "private",
 	) => Promise<HarnessToolOutcome>

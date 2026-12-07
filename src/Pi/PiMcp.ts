@@ -1,14 +1,12 @@
 import type { AgentTool, McpServerBinding } from "../Protocol/Connectors.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
-import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import type { ToolAuthorization } from "../Protocol/ToolAuthorization.ts"
 import { isJsonValue } from "@earendil-works/chord/json"
 import { renderToolSample } from "@earendil-works/pi-codemode/declarations"
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable"
-import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { LEGACY_DESCRIPTION_UNAVAILABLE, legacyDescribeTool, legacyDescriptionName, legacyDescriptionText } from "../Harness/LegacyConnectorDiscovery.ts"
 import { prepareMcpToolResult, publishedMcpResult } from "../Harness/McpToolResult.ts"
-import { toolParameters } from "../Workspace/Tools.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import {
 	MAX_TOOL_LIST_BYTES,
@@ -262,11 +260,6 @@ export type McpRegistry = ReturnType<typeof mcpRegistry>
 
 const LEGACY_MODEL_CATALOG_BYTES = 32 * 1024
 export const LEGACY_MCP_DESCRIPTION_EXTENSION = "legacy-mcp-description"
-const LegacyDescriptionInput = Schema.Struct({
-	name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(192)),
-})
-const readLegacyDescriptionInput = Schema.decodeUnknownOption(LegacyDescriptionInput)
-
 const legacyCatalogBytesExceeded = (registered: McpRegistry["byName"]): boolean => {
 	const encoder = new TextEncoder()
 	let bytes = 2
@@ -286,7 +279,7 @@ const legacyCatalogBytesExceeded = (registered: McpRegistry["byName"]): boolean 
 }
 
 const legacyDescriptionUnavailable: ToolExecutionResult = {
-	output: [{ type: "text", text: "The exact tool schema is unavailable or too large." }],
+	output: [{ type: "text", text: LEGACY_DESCRIPTION_UNAVAILABLE }],
 	isError: true,
 }
 
@@ -301,30 +294,26 @@ export const legacyMcpDescription = (
 	if (!legacyCatalogBytesExceeded(registered)) {
 		return undefined
 	}
-	const encoder = new TextEncoder()
 	return {
 		name: LEGACY_MCP_DESCRIPTION_EXTENSION,
 		tools: [
 			{
-				name: "mcp__describe_tool",
-				description: "Read the exact JSON input schema for a connector tool named by tool_search.",
-				parameters: toolParameters(LegacyDescriptionInput),
+				...legacyDescribeTool,
 				callers: ["model"],
 				replay: "safe",
 				execute: async (args, api, context) => {
-					const input = Option.getOrUndefined(readLegacyDescriptionInput(args))
-					if (input === undefined) {
+					const name = legacyDescriptionName(args)
+					if (name === undefined) {
 						return legacyDescriptionUnavailable
 					}
-					const { name } = input
 					const tool = registered.get(name)
 					if (tool === undefined) {
 						return legacyDescriptionUnavailable
 					}
 					const agent = await api.agent(context)
 					const definition = await describe(name, tool, context.abortSignal)
-					const text = definition === undefined ? undefined : JSON.stringify(definition)
-					if (text === undefined || encoder.encode(text).byteLength > MAX_TOOL_RESULT_TEXT_LENGTH) {
+					const text = definition === undefined ? undefined : legacyDescriptionText(definition)
+					if (text === undefined) {
 						return legacyDescriptionUnavailable
 					}
 					const loaded = agent.deferred.some((entry) => entry.name === name) ? [name] : []

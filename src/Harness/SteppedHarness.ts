@@ -4,6 +4,7 @@ import type { CustomHarnessRequest, CustomHarnessToolResult } from "../Protocol/
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import * as Schema from "effect/Schema"
+import { legacyConnectorDiscoveryOf } from "./LegacyConnectorDiscovery.ts"
 import type { HarnessParkedCall, HarnessTurnOutcome, HarnessTurnRequest } from "./TurnContract.ts"
 import type { WorkspaceToolResult } from "../Workspace/Tools.ts"
 import type { HarnessToolHost } from "./HarnessTools.ts"
@@ -256,9 +257,18 @@ export const openSteppedHarness = (
 							await alarm()
 							await storage.sync()
 							assertActive()
+							const declaration = progress.prompt.tools.find(({ name }) => name === call.name)
+							const legacyDiscovery = declaration === undefined
+								? undefined
+								: legacyConnectorDiscoveryOf(declaration)
 							const resolution = await tools.call(
 								request,
-								{ id: call.id, name: call.name, arguments: call.arguments },
+								{
+									id: call.id,
+									name: call.name,
+									arguments: call.arguments,
+									...(legacyDiscovery === undefined ? {} : { legacyDiscovery }),
+								},
 								signal,
 							)
 							assertActive()
