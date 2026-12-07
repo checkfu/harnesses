@@ -63,11 +63,6 @@ export const runManagedStep = async (
 			prompt: JSON.stringify({
 				history: step.history,
 				task: step.input,
-				tools: step.tools.map(({ name, parameters }) => ({
-					name,
-					server: "checkfu",
-					parameters,
-				})),
 				completed_tool_calls: step.results.map(({ id, name, arguments: args, text, isError }) => ({
 					id,
 					name,

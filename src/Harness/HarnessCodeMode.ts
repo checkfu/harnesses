@@ -339,7 +339,10 @@ export const withHarnessCodeMode = (
 							},
 						]
 			const names = new Set(catalog.tools.map(({ name }) => name))
-			if (!largeConnectorCatalog(available.filter(({ name }) => names.has(name)))) {
+			if (
+				request.harness === "grok-build" ||
+				!largeConnectorCatalog(available.filter(({ name }) => names.has(name)))
+			) {
 				return [...available, ...script]
 			}
 			if (permission === "allow") {
