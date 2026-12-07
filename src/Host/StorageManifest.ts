@@ -6,7 +6,7 @@ import {
 	ReportedTools,
 } from "../Harness/AlternateTurns.ts"
 import { HarnessActionRow } from "../Harness/ToolActions.ts"
-import { NativeStepCheckpoint } from "../Harness/SteppedHarness.ts"
+import { CustomStepV2Cursor, NativeStepCheckpoint } from "../Harness/SteppedHarness.ts"
 import { ToolLimitMarker } from "../Harness/ToolLimit.ts"
 import { HarnessSettledTurn, HarnessTurnRequest } from "../Harness/TurnContract.ts"
 import { PiAdmittedExecution } from "../Pi/Admission.ts"
@@ -26,6 +26,7 @@ export interface HarnessStorageShape {
 
 const harnessRecords = {
 	action: HarnessActionRow,
+	"custom-step-v2": CustomStepV2Cursor,
 	"mcp-catalog": McpCatalogEntry,
 	"mcp-errors": McpTurnErrors,
 	"mcp-turn": McpTurnAdmission,

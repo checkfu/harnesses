@@ -134,7 +134,7 @@ export const makeManagedToolHost = (options: {
 		tools: () => ReadonlyArray<AgentTool>,
 	) => ManagedConnectorSession | Promise<ManagedConnectorSession>
 	readonly saveFiles: SaveFiles
-	readonly inlineImages?: boolean
+	readonly inlineImages?: (request: HarnessTurnRequest) => boolean
 }) => {
 	const names = new Set(options.workspace.map(({ name }) => name))
 	let admitted:
@@ -216,7 +216,7 @@ export const makeManagedToolHost = (options: {
 							taskId,
 							active,
 							options.saveFiles,
-							options.inlineImages === true,
+							options.inlineImages?.(request) === true,
 							tool.outputSchema,
 						),
 				},

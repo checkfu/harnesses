@@ -5,7 +5,11 @@ import {
 	makeHarnessSession,
 	staticPiProviderRuntime,
 } from "@checkfu/harnesses"
-import { CUSTOM_HARNESS_STREAM_TYPE, CustomHarnessRequest } from "@checkfu/harnesses/custom-harness"
+import {
+	CUSTOM_HARNESS_STREAM_TYPE,
+	CustomHarnessRequest,
+	CustomHarnessRequestV2,
+} from "@checkfu/harnesses/custom-harness"
 import { durableSessionMcp } from "@checkfu/harnesses/mcp"
 import { makeModelUsageRecorder, ModelUsageCalls } from "@checkfu/harnesses/usage"
 import * as Effect from "effect/Effect"
@@ -27,6 +31,9 @@ const endpoint = "https://harness.example.com/step"
 const token = "fixture-service-token"
 const credentialReference = "customer-vault/model-key"
 const decodeRequest = Schema.decodeUnknownSync(CustomHarnessRequest)
+const decodeVersionedRequest = Schema.decodeUnknownSync(Schema.Union([
+	CustomHarnessRequest, CustomHarnessRequestV2,
+]), { onExcessProperty: "error" })
 const decodeUsageAdmission = Schema.decodeUnknownSync(ModelUsageCalls.beginModelUsage.args)
 const decodeUsageSettlement = Schema.decodeUnknownSync(ModelUsageCalls.settleModelUsage.args)
 const decodeAnswer = Schema.decodeUnknownSync(
@@ -113,6 +120,41 @@ const customBuiltinStep = async (input, init) => {
 		return new Response(null, { status: 409 })
 	}
 	return Response.json({ version: 1, type: "reply", text: "Approved report read." })
+}
+
+/** @param {DurableObjectStorage} storage @returns {typeof fetch} */
+const customVersionedStep = (storage) => async (input, init) => {
+	const request = new Request(input, init)
+	if (request.url !== endpoint || request.headers.get("authorization") !== `Bearer ${token}`) {
+		return new Response(null, { status: 401 })
+	}
+	const observation = "custom-protocol-requests"
+	/** @param {{ method: "GET" } | { method: "POST", step: ReturnType<typeof decodeVersionedRequest> }} row */
+	const record = (row) => {
+		const rows = /** @type {Array<typeof row> | undefined} */ (storage.kv.get(observation))
+		storage.kv.put(observation, [...(rows ?? []), row])
+	}
+	if (request.method === "GET") {
+		record({ method: "GET" })
+		return Response.json({ versions: [1, 2], image_models: ["weather"] })
+	}
+	const step = decodeVersionedRequest(await request.json())
+	record({ method: "POST", step })
+	if (step.step === 1) {
+		return Response.json({
+			version: step.version,
+			type: "tool_call",
+			id: "weather",
+			name: "current_weather",
+			arguments: { city: "Vancouver" },
+		})
+	}
+	return Response.json({
+		version: step.version,
+		type: "reply",
+		text: step.tool_results[0]?.text,
+		...(step.version === 2 ? { thinking: "Read the supplied result." } : {}),
+	})
 }
 
 /** @returns {import("@checkfu/harnesses").PiWorkspace} */
@@ -229,6 +271,14 @@ const sessionOptions = (state, relay) => {
 		}
 	}
 	switch (name) {
+		case "custom-v2":
+		case "custom-v2-rollback":
+			return {
+				...common,
+				harness: "custom",
+				providerConfig,
+				custom: { endpoint, token, protocol: 2, fetch: customVersionedStep(state.storage) },
+			}
 		case "custom-builtins":
 			return {
 				...common,
@@ -352,6 +402,9 @@ export class Session extends DurableObject {
 		if (pathname.endsWith("/workspace-count")) {
 			return Response.json(this.ctx.storage.kv.get("workspace-count") ?? 0)
 		}
+		if (pathname.endsWith("/custom-protocol-requests")) {
+			return Response.json(this.ctx.storage.kv.get("custom-protocol-requests") ?? [])
+		}
 		if (pathname.endsWith("/model-admissions")) {
 			return Response.json(this.ctx.storage.kv.get("model-admissions") ?? 0)
 		}
@@ -377,7 +430,10 @@ export class Session extends DurableObject {
 		}
 		if (pathname.endsWith("/answer")) {
 			const { id, answer } = decodeAnswer(await request.json())
-			return Response.json(await Effect.runPromise(session.answerCall(id, answer)))
+			return Effect.runPromise(session.answerCall(id, answer).pipe(Effect.match({
+				onSuccess: (value) => Response.json(value),
+				onFailure: ({ error_type }) => Response.json({ error_type }, { status: 422 }),
+			})))
 		}
 		if (pathname.endsWith("/recover")) {
 			const { operationId, segment } = decodeRecovery(await request.json())
@@ -402,6 +458,8 @@ export class Session extends DurableObject {
 const durableHarnesses = new Set([
 	...nativeReceiptCases,
 	"custom-builtins",
+	"custom-v2",
+	"custom-v2-rollback",
 	"pi",
 	"deepseek",
 	"deepseek-host",

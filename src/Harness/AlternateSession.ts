@@ -11,6 +11,7 @@ import { createProviderModels, resolveProviderDispatch } from "../Providers/Runt
 import type { AgentTool } from "../Protocol/Connectors.ts"
 import { isAgentHarness } from "../Protocol/HarnessIds.ts"
 import type { NativeStepDispatch, NativeStepResult } from "../Protocol/Native.ts"
+import { customEndpointDigest } from "../Protocol/CustomEndpoint.ts"
 import type { PublishedTurn } from "../Protocol/PublishedTurn.ts"
 import type { HarnessWorkspace } from "../Workspace/Host.ts"
 import type { ModelUsageRecorder } from "../Pi/ModelUsageCalls.ts"
@@ -18,6 +19,7 @@ import { snapshotRequestPricing } from "../Pi/PiRequestPricing.ts"
 import { turnCallLog } from "../Pi/PiTurnCalls.ts"
 import { SqliteTurnFence } from "../Pi/TurnFence.ts"
 import {
+	CUSTOM_MANAGED_MODEL_PREFIX,
 	harnessModelProvider,
 	harnessWireFormats,
 	resolveCustomManagedModel,
@@ -33,6 +35,7 @@ import { makeNativeRelay } from "./Native/NativeRelay.ts"
 import { cancelOpenCodeOperation } from "./OpenCodeToolPauses.ts"
 import { canonicalSessionOf } from "./RuntimeConversation.ts"
 import { makeHarnessToolActions } from "./ToolActions.ts"
+import { readCustomStepProtocol } from "./SteppedHarness.ts"
 import { toolLimitLog } from "./ToolLimit.ts"
 import { harnessAcceptsImages } from "./TurnContract.ts"
 import type { HarnessActionAnswer, HarnessTurnRequest } from "./TurnContract.ts"
@@ -65,6 +68,7 @@ export interface AlternateSessionOptions {
 	readonly custom?: {
 		readonly endpoint: string
 		readonly token: string
+		readonly protocol?: 2
 		readonly fetch?: typeof fetch
 	}
 	readonly nativeStep?: (step: NativeStepDispatch, signal: AbortSignal) => Promise<NativeStepResult>
@@ -80,27 +84,38 @@ export const makeAlternateSession = (
 ): Effect.Effect<RelayHarnessSession> =>
 	Effect.gen(function* () {
 		const raw = options.state
+		const { storage } = raw
+		const custom = options.custom ?? null
+		const customDigest = custom?.protocol === 2
+			? yield* Effect.promise(() => customEndpointDigest(custom.endpoint))
+			: undefined
 		const models = createProviderModels(options.providerConfig)
+		const isExternalCustomV2 = (request: HarnessTurnRequest) =>
+			request.harness === "custom" && custom?.protocol === 2 &&
+			!request.modelId.startsWith(CUSTOM_MANAGED_MODEL_PREFIX)
+		const supportsToolResultImages = (request: HarnessTurnRequest) => {
+			if (!isExternalCustomV2(request) || customDigest === undefined) return false
+			const protocol = readCustomStepProtocol(storage.kv, request.operationId)
+			return protocol?.endpointDigest === customDigest && protocol.images === true
+		}
 		const hasVisionModel = ({ provider, modelId }: HarnessTurnRequest) =>
 			models.getModel(provider, modelId)?.input.includes("image") === true
 		const hasInlineToolImages = (request: HarnessTurnRequest) =>
-			isAgentHarness(request.harness) &&
+			supportsToolResultImages(request) || (isAgentHarness(request.harness) &&
 			request.harness !== "pi" &&
 			harnessCapabilities[request.harness].images.mcp === "inline-for-vision-model" &&
-			hasVisionModel(request)
+			hasVisionModel(request))
 		const supportsImageInput = (request: HarnessTurnRequest) =>
-			request.harness !== undefined &&
+			isExternalCustomV2(request) || (request.harness !== undefined &&
 			request.harness !== "pi" &&
 			harnessAcceptsImages(request.harness, "user_message") &&
-			hasVisionModel(request)
+			hasVisionModel(request))
 		const session = canonicalSessionOf(raw.id.name)
 		if (session === undefined) {
 			return yield* Effect.die(new Error("A session id is required."))
 		}
-		const custom = options.custom ?? null
 		const { modelCredentials, providerConfig } = options
 		const workspace = options.workspace(session)
-		const storage = raw.storage
 		const previewPackets = yield* PubSub.sliding<PreviewPacket>(128)
 		const previews = makeTurnPreviews(session, (packet) =>
 			PubSub.publishUnsafe(previewPackets, packet),
@@ -130,13 +145,12 @@ export const makeAlternateSession = (
 			(turn) => workspace.enter(turn),
 			async (first) => {
 				const workspaceTools = await workspace.declarations()
-				const inlineImages = hasInlineToolImages(first)
 				const managedTools = makeManagedToolHost({
 					workspace: workspaceTools,
 					executeWorkspace: (turn, call, taskId, signal) =>
 						workspace.call(turn, call, taskId, signal),
 					actions,
-					inlineImages,
+					inlineImages: hasInlineToolImages,
 					saveFiles: (request, files, taskId, signal) =>
 						workspace.saveToolResultFiles(request.turn, files, taskId, signal),
 					createMcp: (turn, tools) => options.createMcp?.(session, turn, tools) ?? emptyConnectors,
@@ -235,7 +249,7 @@ export const makeAlternateSession = (
 								format: format === "openai-completions" ? "chat-completions" : format,
 							},
 							pricing: snapshotRequestPricing(pricing.model, pricing.evidence),
-							...(inlineImages ? { toolResultContent: actions.resultContent } : {}),
+							...(hasInlineToolImages(first) ? { toolResultContent: actions.resultContent } : {}),
 							relay,
 							send,
 							toolLimitReached: toolLimit.reached,
@@ -346,6 +360,8 @@ export const makeAlternateSession = (
 							toolLimitReached: toolLimit.reached,
 							endpoint: custom.endpoint,
 							token: custom.token,
+							...(custom.protocol === undefined ? {} : { protocol: custom.protocol }),
+							toolResultContent: actions.resultContent,
 							...(custom.fetch === undefined ? {} : { send: custom.fetch }),
 							history: (request) => alternate.history(request),
 							restoreWorkspace: actions.restoreWorkspace,
@@ -356,6 +372,7 @@ export const makeAlternateSession = (
 			actions,
 			{
 				supportsImageInput,
+				supportsToolResultImages,
 				checkModelCredential: async (request, signal) => {
 					const id = request.modelCredentialId
 					const provider = harnessModelProvider(

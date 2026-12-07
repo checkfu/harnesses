@@ -212,6 +212,7 @@ try {
 		alias: {
 			// The test transport uses both versions of the Worker and the same current wire codec.
 			"@checkfu/harnesses/native-protocol": fileURLToPath(import.meta.resolve("@checkfu/harnesses/native-protocol")),
+			"@checkfu/harnesses/custom-harness": fileURLToPath(import.meta.resolve("@checkfu/harnesses/custom-harness")),
 			"@checkfu/harnesses": "@checkfu/harnesses-previous",
 		},
 	})
@@ -237,6 +238,70 @@ try {
 	assert.equal(completed.ok, true, JSON.stringify(completed))
 	assert.equal(completed.reply.text, "Weather in Vancouver: sunny")
 	assert.deepEqual(await post(worker, "/turn", turn), completed)
+
+	const versionedRequests = async (name = "custom-v2") =>
+		(await worker.dispatchFetch(`http://standalone.test/${name}/custom-protocol-requests`)).json()
+	await worker.dispose()
+	worker = startWorker(previousScript)
+	const oldCustomPause = await post(worker, "/custom-v2", turn)
+	assert.equal(oldCustomPause.ok, "paused", JSON.stringify(oldCustomPause))
+	assert.deepEqual((await versionedRequests()).map(({ method, step }) => [method, step?.version]), [["POST", 1]])
+	await worker.dispose()
+	worker = startWorker()
+	assert.equal(await post(worker, "/custom-v2/answer", {
+		id: oldCustomPause.calls[0].tool_use_id, answer,
+	}), "delivered")
+	assert.equal((await post(worker, "/custom-v2", turn)).reply.text, "sunny")
+	assert.deepEqual((await versionedRequests()).map(({ method, step }) => [method, step?.version]), [
+		["POST", 1], ["POST", 1],
+	])
+
+	const userImage = { media_type: "image/png", data: "iVBORw==" }
+	const toolImage = { media_type: "image/webp", data: "UklGRg==" }
+	const imageTurn = { ...turn, operationId: turnOperationId(2), turn: 2, images: [userImage] }
+	const imagePause = await post(worker, "/custom-v2", imageTurn)
+	assert.equal(imagePause.ok, "paused", JSON.stringify(imagePause))
+	await worker.dispose()
+	worker = startWorker()
+	const imageAnswer = { ...answer, images: [toolImage] }
+	const rejectedImage = await worker.dispatchFetch("http://standalone.test/custom-v2/answer", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			id: imagePause.calls[0].tool_use_id,
+			answer: { ...imageAnswer, images: [{ ...toolImage, data: "AAAA".repeat(32_768) }] },
+		}),
+	})
+	assert.equal(rejectedImage.status, 422)
+	assert.deepEqual(await rejectedImage.json(), { error_type: "images_too_large" })
+	assert.equal(await post(worker, "/custom-v2/answer", {
+		id: imagePause.calls[0].tool_use_id, answer: imageAnswer,
+	}), "delivered")
+	const imageDone = await post(worker, "/custom-v2", imageTurn)
+	assert.equal(imageDone.reply.thinking, "Read the supplied result.", JSON.stringify(imageDone))
+	assert.deepEqual(await post(worker, "/custom-v2", imageTurn), imageDone)
+	const observations = await versionedRequests()
+	assert.deepEqual(observations.map(({ method, step }) => [method, step?.version]), [
+		["POST", 1], ["POST", 1], ["GET", undefined], ["POST", 2], ["POST", 2],
+	])
+	assert.deepEqual(observations.slice(3).map(({ step }) => step.images), [[userImage], [userImage]])
+	assert.deepEqual(observations[4].step.tool_results[0].content, [
+		{ type: "text", text: "sunny" }, { type: "image", ...toolImage },
+	])
+
+	const rollbackPause = await post(worker, "/custom-v2-rollback", turn)
+	assert.equal(rollbackPause.ok, "paused", JSON.stringify(rollbackPause))
+	await worker.dispose()
+	worker = startWorker(previousScript)
+	assert.equal(await post(worker, "/custom-v2-rollback/answer", {
+		id: rollbackPause.calls[0].tool_use_id, answer,
+	}), "delivered")
+	const rollback = await post(worker, "/custom-v2-rollback", turn)
+	assert.deepEqual(rollback, { ok: false, error: { _tag: "TurnInterrupted" } })
+	assert.deepEqual((await versionedRequests("custom-v2-rollback")).map(({ method }) => method), ["GET", "POST"])
+	await worker.dispose()
+	worker = startWorker()
+	assert.deepEqual(await post(worker, "/custom-v2-rollback", turn), rollback)
 
 	const builtinTurn = {
 		...turn,

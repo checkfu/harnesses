@@ -30,6 +30,7 @@ import type { WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.
 import { McpContent, mcpFailureText } from "../Pi/PiMcpTypes.ts"
 import {
 	boundedToolImages,
+	harnessToolImages,
 	interleaveToolImages,
 	MAX_HARNESS_TOOL_IMAGE_CHARS,
 } from "./HarnessTools.ts"
@@ -444,10 +445,14 @@ export const makeHarnessToolActions = (
 
 		if (row.answer?.type === "result") {
 			const output = {
-				content: [{ type: "text" as const, text: row.answer.text }],
+				content: [
+					{ type: "text" as const, text: row.answer.text },
+					...harnessToolImages(row.answer.images),
+				],
 				isError: row.answer.is_error,
 			}
-			return toolResult(finish(id, row, output).result)
+			const { result, truncated } = finish(id, row, output)
+			return toolResult(result, truncated)
 		}
 		if (row.answer?.type === "confirmation" && !row.answer.allow) {
 			const message = row.answer.deny_message
