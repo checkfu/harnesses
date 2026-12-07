@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema"
+import * as Option from "effect/Option"
 import { HarnessImage, HarnessImages } from "./ImageInput.ts"
 import { readBoundedBody } from "./BoundedBody.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_RESULT_TEXT_LENGTH } from "./Limits.ts"
@@ -14,6 +15,44 @@ export const CustomHarnessCapabilities = Schema.Struct({
 	image_models: Schema.optionalKey(Schema.Array(Identity).check(Schema.isMaxLength(32))),
 })
 export type CustomHarnessCapabilities = typeof CustomHarnessCapabilities.Type
+
+const decodeCapabilities = Schema.decodeUnknownOption(
+	Schema.fromJsonString(CustomHarnessCapabilities),
+	{ onExcessProperty: "error" },
+)
+
+/** Read the endpoint's capability advertisement without dispatching a turn. */
+export const discoverCustomHarnessCapabilities = async (
+	options: {
+		readonly endpoint: string
+		readonly token: string
+		readonly send?: typeof fetch
+	},
+	signal: AbortSignal,
+): Promise<CustomHarnessCapabilities | null> => {
+	const deadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+	const send = options.send ?? fetch
+	try {
+		const response = await send(options.endpoint, {
+			method: "GET",
+			headers: { accept: "application/json", authorization: `Bearer ${options.token}` },
+			redirect: "manual",
+			signal: deadline,
+		})
+		const { body } = response
+		if (body === null) return null
+		try {
+			if (!response.ok) return null
+			const value = await readBoundedBody(response, deadline, 16 * 1024)
+			return value === null ? null : Option.getOrNull(decodeCapabilities(value.text))
+		} finally {
+			void body.cancel().catch(() => undefined)
+		}
+	} catch {
+		return null
+	}
+}
+
 // Version 1 endpoints and hosts both use this wire limit.
 export const MAX_CUSTOM_HARNESS_TOOL_CALLS = 64
 export const MAX_CUSTOM_HARNESS_TOOL_ARGUMENT_LENGTH = 16_384
