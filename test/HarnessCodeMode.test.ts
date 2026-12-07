@@ -33,6 +33,7 @@ const { runScript, getCompletedScript } = vi.hoisted(() => ({
 				invoke: (name: string) => Promise<WorkspaceRuntimeValue | undefined>,
 				source: string,
 				input: ScriptInput,
+				describe: (name: string) => Promise<WorkspaceRuntimeValue | undefined>,
 			) => Promise<ScriptResult>
 		>(),
 	getCompletedScript: vi.fn<(id: string) => ScriptResult | undefined>(() => undefined),
@@ -42,7 +43,11 @@ type Invoke = (
 	args: ReadonlyArray<WorkspaceRuntimeValue>,
 	context: Pick<WorkspaceModuleCallContext, "callId" | "execution" | "signal">,
 ) => Promise<WorkspaceRuntimeValue | undefined>
-type Backend = { readonly modules: { readonly "codemode:checkfu": { readonly invoke: Invoke } } }
+type Backend = {
+	readonly modules: {
+		readonly "codemode:checkfu": { readonly invoke: Invoke; readonly describe: Invoke }
+	}
+}
 
 vi.mock("@cloudflare/computer/backends/codemode", () => ({
 	CodemodeBackend: class {
@@ -82,6 +87,12 @@ vi.mock("@cloudflare/computer", () => ({
 								}),
 							source,
 							input,
+							(name) =>
+								backend.options.modules["codemode:checkfu"].describe([name], {
+									execution: { id: input.id, metadata: input.metadata },
+									callId: "describe",
+									signal: new AbortController().signal,
+								}),
 						),
 					),
 			}
@@ -161,13 +172,15 @@ const executeGeneratedModule = async (
 	invoke: Parameters<typeof runScript>[0],
 	source: string,
 	{ input }: ScriptInput,
+	describe: Parameters<typeof runScript>[3],
 ) => {
 	const body = source
-		.replace(/^\s*import \{ invoke \} from "codemode:checkfu";\nexport default /u, "")
+		.replace(/^\s*import \{ describe, invoke \} from "codemode:checkfu";\nexport default /u, "")
 		.trimEnd()
 		.replace(/;$/u, "")
 	const run = runInNewContext(`(input) => (${body})(JSON.parse(input))`, {
 		invoke,
+		describe,
 		structuredClone,
 	}) as (input: string) => Promise<Schema.Json>
 	try {
@@ -512,7 +525,7 @@ it("describes and returns the HTTP text fallback in a script", async () => {
 	})
 	const result = await run(
 		"report",
-		'return describeTool("report").includes("| string") + ": " + await tools.report({})',
+		'return (await describeTool("report")).includes("| string") + ": " + await tools.report({})',
 	)
 	expect(result).toMatchObject(output(`true: ${text}`))
 	expect(execute).toHaveBeenCalledOnce()
@@ -725,7 +738,10 @@ it("rejects values that cannot be serialized with the same rules as Pi", async (
 		["cycle", 'const item = {}; item.self = item; store("nested", item); return "ok"'],
 		["function", 'store("new", () => undefined); return "ok"'],
 	] as const) {
-		expect(await fixture.run(id, code)).toMatchObject({ kind: "result", result: { isError: true } })
+		expect(await fixture.run(id, code)).toMatchObject({
+			kind: "result",
+			result: { isError: true },
+		})
 	}
 	expect(fixture.writes).toEqual([])
 	expect(fixture.data.get(storeKey)).toEqual(previous)
@@ -806,4 +822,18 @@ it("commits a completed script with its action receipt and applies it once after
 		"script-1-2",
 		"script-1-3",
 	])
+})
+
+it("names unavailable connections in the script tool's description", async () => {
+	const connections = [
+		{ name: "linear", status: "unavailable", reason: "needs sign-in" },
+		{ name: "docs", status: "listed" },
+	] as const
+	const { host } = makeFixture(output("unused"), { connections })
+	const script = (await host.list(request)).find(({ name }) => name === "codemode")
+	expect(script?.description).toMatch(/ Unavailable connections: linear \(needs sign-in\)\.$/u)
+	const { host: healthy } = makeFixture(output("unused"))
+	expect(
+		(await healthy.list(request)).find(({ name }) => name === "codemode")?.description,
+	).not.toContain("Unavailable connections")
 })
