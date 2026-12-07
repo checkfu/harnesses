@@ -9,6 +9,7 @@ import type { OpenCodeInput } from "agents/harness/opencode"
 import { hasImages } from "./ImageInput.ts"
 import { harnessCapabilities } from "./Capabilities.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
+import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type { CapabilityStartContext, LifecycleJobContext } from "agents/lifecycle"
 import { OpenCodeReceiptRecovery } from "./OpenCodeReceiptRecovery.ts"
@@ -377,6 +378,7 @@ export const openOpenCode = async (options: {
 			let usage = emptyUsage()
 			let startedAt: number | undefined
 			let usageObserved = false
+			let thinking = ""
 			let userBoundary = false
 			let cursor: string | undefined
 			for (;;) {
@@ -389,11 +391,12 @@ export const openOpenCode = async (options: {
 				)
 				for (const entry of page.data) {
 					if (entry.id === messageID) {
-						return { usage, startedAt, usageObserved }
+						return { usage, startedAt, usageObserved, thinking: thinking || null }
 					}
 					if (entry.type === "user") {
 						usage = emptyUsage()
 						usageObserved = false
+						thinking = ""
 						userBoundary = true
 					}
 					if (entry.type === "idle") {
@@ -404,6 +407,16 @@ export const openOpenCode = async (options: {
 					if (entry.type === "assistant" && (userBoundary || startedAt === undefined)) {
 						startedAt = entry.time.created
 						userBoundary = false
+					}
+					if (entry.type === "assistant") {
+						for (const part of entry.content.toReversed()) {
+							if (part.type === "reasoning" && part.text !== "") {
+								thinking = truncateText(
+									thinking === "" ? part.text : `${part.text}\n\n${thinking}`,
+									MAX_THINKING_TEXT_LENGTH,
+								)
+							}
+						}
 					}
 					const decoded = decodeUsage(entry)
 					if (decoded._tag === "Some") {
@@ -554,12 +567,12 @@ export const openOpenCode = async (options: {
 					return toolLimitFailure(receipt.usage)
 				}
 				if (outcome.kind === "settled" && ending?.type === "refusal") {
-					const { usage: modelUsage } = await receiptOf(message, signal)
+					const { usage: modelUsage, thinking } = await receiptOf(message, signal)
 					signal.throwIfAborted()
 					return {
 						ok: true,
 						reply: {
-							thinking: null,
+							thinking,
 							text: ending.text,
 							...modelUsage,
 							stop_reason: { type: "refusal" },
@@ -579,7 +592,7 @@ export const openOpenCode = async (options: {
 						receipt?.usageObserved === true ? receipt.usage : undefined,
 					)
 				}
-				const { usage: modelUsage, startedAt } = await receiptOf(message, signal)
+				const { usage: modelUsage, startedAt, thinking } = await receiptOf(message, signal)
 				if (outcome.kind === "paused") {
 					const parked = pauses.park(request.operationId, outcome.markers, modelUsage)
 					await harness.abort({ operationId: id })
@@ -591,7 +604,7 @@ export const openOpenCode = async (options: {
 					ok: true,
 					reply: {
 						...(startedAt === undefined ? {} : { response_started_at: startedAt }),
-						thinking: null,
+						thinking,
 						text: bounded,
 						...(ending?.type === "output_limit" || bounded !== text
 							? { truncated: true as const }

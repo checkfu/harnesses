@@ -104,6 +104,8 @@ const hostWorkspacePrompt = "The host collects deliverables in /customer/exports
 let deepSeekRequests = 0
 let custodiedDeepSeekRequests = 0
 const openCodeEfforts = []
+const openCodeReasoningPrompt = "Compare the two reasoning fixture choices."
+const openCodeThinking = "The first choice preserves the original document."
 const openCodeMessages = []
 const png =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
@@ -154,7 +156,11 @@ const startWorker = (path = script) =>
 					assert.ok(JSON.stringify(payload).includes(hostWorkspacePrompt))
 					openCodeEfforts.push(payload.output_config?.effort)
 					openCodeMessages.push(payload.messages)
-					return modelResponse(request, "Installed OpenCode reply.")
+					const last = payload.messages?.at(-1)?.content
+					return modelResponse(
+						request, "Installed OpenCode reply.",
+						JSON.stringify(last)?.includes(openCodeReasoningPrompt) ? openCodeThinking : undefined,
+					)
 				}
 				return new Response("Unexpected outbound traffic.", { status: 502 })
 			},
@@ -543,6 +549,25 @@ try {
 		lastUser.content.filter(({ type }) => type === "image").map(({ source }) => source),
 		[{ type: "base64", media_type: "image/png", data: png }],
 	)
+
+	const reasoningTurn = {
+		...openCodeTurn,
+		operationId: turnOperationId(5),
+		turn: 5,
+		text: openCodeReasoningPrompt,
+		images: undefined,
+	}
+	const reasoned = await post(worker, "/opencode", reasoningTurn)
+	assert.equal(reasoned.reply?.thinking, openCodeThinking, JSON.stringify(reasoned))
+	const reasoningDispatches = openCodeEfforts.length
+	await worker.dispose()
+	worker = startWorker()
+	assert.deepEqual(await post(worker, "/opencode/recover", { operationId: reasoningTurn.operationId }), reasoned)
+	assert.equal(openCodeEfforts.length, reasoningDispatches)
+	const plainAfterReasoning = await post(worker, "/opencode", {
+		...reasoningTurn, operationId: turnOperationId(6), turn: 6, text: "Reply normally.",
+	})
+	assert.equal(plainAfterReasoning.reply?.thinking, null, JSON.stringify(plainAfterReasoning))
 	const restart = async (version) => {
 		await worker.dispose()
 		worker = startWorker(version === "previous" ? previousScript : script)

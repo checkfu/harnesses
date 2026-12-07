@@ -79,6 +79,7 @@ export const harnessCapabilities = {
 		...alternate,
 		images: { user: true, toolResult: false, mcp: "inline-for-vision-model" },
 		effort: "engine",
+		reasoningText: true,
 		parallelTools: true,
 		outputCap: { kind: "configured", maximumTokens: 8_192 },
 	},
