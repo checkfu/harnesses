@@ -47,7 +47,7 @@ import {
 } from "./PiDurableEngine.ts"
 import type { PiDurableBackend } from "./PiDurableEngine.ts"
 import { previewModelRequests } from "./PiEventPreviews.ts"
-import { LEGACY_MCP_DESCRIPTION_EXTENSION } from "./PiMcp.ts"
+import { SAVED_CONNECTOR_SEARCH_EXTENSION } from "./PiMcp.ts"
 import type { McpResultWorkspace } from "./PiMcp.ts"
 import { recordModelRequests } from "./PiModelUsage.ts"
 import { createCheckfuRegistry } from "./PiRefusals.ts"
@@ -75,6 +75,7 @@ export interface PiConnectorSession {
 	readonly extensions: (workspace?: McpResultWorkspace) => ReadonlyArray<Extension>
 	readonly toolOf: Parameters<typeof actionsExtension>[0]
 	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
+	readonly legacyDiscovery?: (turn: number) => boolean
 }
 
 type SessionMcp = PiConnectorSession
@@ -400,17 +401,19 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			async (turn, operationId) => {
 				const entered = await workspace.enter(turn)
 				if (entered) {
-					const previous = currentOperationId()
+					const replaceSavedSearch =
+						currentOperationId() !== operationId && mcp?.legacyDiscovery?.(admittedTurn()) === true
 					rawCtx.storage.kv.put<PiAdmittedExecution>(ADMITTED_EXECUTION, {
 						turn,
 						operationId,
 						segment: 1,
 					})
-					if (previous !== operationId) {
-						const legacy = registry.snapshot().extension(LEGACY_MCP_DESCRIPTION_EXTENSION)
+					if (replaceSavedSearch) {
+						const legacy = registry.snapshot().extension(SAVED_CONNECTOR_SEARCH_EXTENSION)
 						if (legacy !== undefined) {
 							registry.uninstall(legacy)
 						}
+						installTools()
 					}
 				}
 				return entered

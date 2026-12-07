@@ -5,7 +5,14 @@ import { isJsonValue } from "@earendil-works/chord/json"
 import { renderToolSample } from "@earendil-works/pi-codemode/declarations"
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable"
 import * as Schema from "effect/Schema"
-import { LEGACY_DESCRIPTION_UNAVAILABLE, legacyDescribeTool, legacyDescriptionName, legacyDescriptionText } from "../Harness/LegacyConnectorDiscovery.ts"
+import {
+	LEGACY_DESCRIPTION_UNAVAILABLE,
+	legacyDescribeTool,
+	legacyDescriptionName,
+	legacyDescriptionText,
+	savedSearchDeclaration,
+} from "../Harness/LegacyConnectorDiscovery.ts"
+import type { legacySearchPage } from "../Harness/LegacyConnectorDiscovery.ts"
 import { prepareMcpToolResult, publishedMcpResult } from "../Harness/McpToolResult.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import {
@@ -259,7 +266,7 @@ export const mcpRegistry = (
 export type McpRegistry = ReturnType<typeof mcpRegistry>
 
 const LEGACY_MODEL_CATALOG_BYTES = 32 * 1024
-export const LEGACY_MCP_DESCRIPTION_EXTENSION = "legacy-mcp-description"
+export const SAVED_CONNECTOR_SEARCH_EXTENSION = "tool-search"
 const legacyCatalogBytesExceeded = (registered: McpRegistry["byName"]): boolean => {
 	const encoder = new TextEncoder()
 	let bytes = 2
@@ -283,49 +290,69 @@ const legacyDescriptionUnavailable: ToolExecutionResult = {
 	isError: true,
 }
 
-export const legacyMcpDescription = (
+const offerLegacyTools = (text: string, loaded: Array<string>): ToolExecutionResult => ({
+	output: [{ type: "text", text }],
+	details: { loaded },
+	...(loaded.length === 0 ? {} : { control: { addTools: loaded } }),
+})
+
+export const legacyMcpDiscovery = (
 	registered: McpRegistry["byName"],
+	search: (args: unknown, signal: AbortSignal | undefined) => ReturnType<typeof legacySearchPage>,
 	describe: (
 		name: string,
 		tool: McpRegistered,
 		signal: AbortSignal | undefined,
 	) => Promise<Schema.JsonObject | undefined>,
-): Extension | undefined => {
-	if (!legacyCatalogBytesExceeded(registered)) {
-		return undefined
-	}
-	return {
-		name: LEGACY_MCP_DESCRIPTION_EXTENSION,
-		tools: [
-			{
-				...legacyDescribeTool,
-				callers: ["model"],
-				replay: "safe",
-				execute: async (args, api, context) => {
-					const name = legacyDescriptionName(args)
-					if (name === undefined) {
-						return legacyDescriptionUnavailable
-					}
-					const tool = registered.get(name)
-					if (tool === undefined) {
-						return legacyDescriptionUnavailable
-					}
-					const agent = await api.agent(context)
-					const definition = await describe(name, tool, context.abortSignal)
-					const text = definition === undefined ? undefined : legacyDescriptionText(definition)
-					if (text === undefined) {
-						return legacyDescriptionUnavailable
-					}
-					const loaded = agent.deferred.some((entry) => entry.name === name) ? [name] : []
+): Extension => {
+	const descriptions = legacyCatalogBytesExceeded(registered)
+	const tools: Array<ToolRegistration> = [
+		{
+			...savedSearchDeclaration(descriptions),
+			callers: ["model"],
+			replay: "safe",
+			execute: async (args, api, context) => {
+				const page = await search(args, context.abortSignal)
+				if (page === undefined) {
 					return {
-						output: [{ type: "text", text }],
-						details: { loaded },
-						...(loaded.length === 0 ? {} : { control: { addTools: loaded } }),
+						output: [{ type: "text", text: "The connector catalog is unavailable." }],
+						isError: true,
 					}
-				},
+				}
+				if (descriptions) {
+					return offerLegacyTools(page.text, [])
+				}
+				const deferred = new Set((await api.agent(context)).deferred.map(({ name }) => name))
+				return offerLegacyTools(page.text, page.names.filter((name) => deferred.has(name)))
 			},
-		],
+		},
+	]
+	if (descriptions) {
+		tools.push({
+			...legacyDescribeTool,
+			callers: ["model"],
+			replay: "safe",
+			execute: async (args, api, context) => {
+				const name = legacyDescriptionName(args)
+				if (name === undefined) {
+					return legacyDescriptionUnavailable
+				}
+				const tool = registered.get(name)
+				if (tool === undefined) {
+					return legacyDescriptionUnavailable
+				}
+				const agent = await api.agent(context)
+				const definition = await describe(name, tool, context.abortSignal)
+				const text = definition === undefined ? undefined : legacyDescriptionText(definition)
+				if (text === undefined) {
+					return legacyDescriptionUnavailable
+				}
+				const loaded = agent.deferred.some((entry) => entry.name === name) ? [name] : []
+				return offerLegacyTools(text, loaded)
+			},
+		})
 	}
+	return { name: SAVED_CONNECTOR_SEARCH_EXTENSION, tools }
 }
 
 const isJsonObject = Schema.is(Schema.JsonObject)

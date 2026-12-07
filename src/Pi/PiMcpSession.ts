@@ -23,10 +23,11 @@ import {
 import type { ApiRequest } from "../OpenApi/OpenApiCall.ts"
 import { buildRequest } from "../OpenApi/OpenApiRequest.ts"
 import type { ConnectorDiscovery } from "../Harness/ConnectorCall.ts"
+import { legacySearchPage, savedSearchCatalog } from "../Harness/LegacyConnectorDiscovery.ts"
 import {
 	MAX_TOOL_LIST_BYTES,
 	cacheableTools,
-	legacyMcpDescription,
+	legacyMcpDiscovery,
 	mcpExtension,
 	mcpRegistry,
 	mcpToolDeclaration,
@@ -882,22 +883,23 @@ export const makeSessionMcp = (options: {
 		)
 		return { tools, connections: connectionsOf(discovered) }
 	}
+	const legacySearchableServers = async (turn: number, signal?: AbortSignal) => {
+		const allowed = await Promise.all(
+			current().servers.map(async (binding) =>
+				await legacyAuthority(turn, binding, authorizationOf(binding), signal)
+					? binding.name
+					: undefined,
+			),
+		)
+		return new Set(allowed.filter((name) => name !== undefined))
+	}
 
 	return {
 		managedTools: () => managedCatalog().tools,
 		managedCatalog,
 		mcpErrors: turnErrors,
 		legacyDiscovery,
-		legacySearchableServers: async (turn: number, signal: AbortSignal): Promise<ReadonlySet<string>> => {
-			const allowed = await Promise.all(
-				current().servers.map(async (binding) =>
-					await legacyAuthority(turn, binding, authorizationOf(binding), signal)
-						? binding.name
-						: undefined,
-				),
-			)
-			return new Set(allowed.filter((name) => name !== undefined))
-		},
+		legacySearchableServers,
 		legacyDescribe: (turn: number, name: string, signal: AbortSignal) => {
 			const registered = registry.byName.get(name)
 			return registered === undefined
@@ -918,13 +920,20 @@ export const makeSessionMcp = (options: {
 				),
 			)
 			const turn = options.admittedTurn()
-			if (legacyDiscovery(turn)) {
-				const legacy = legacyMcpDescription(registry.byName, (name, tool, signal) =>
-					describeLegacyTool(turn, name, tool, signal),
+			if (discovered.length > 0 && legacyDiscovery(turn)) {
+				extensions.push(
+					legacyMcpDiscovery(
+						registry.byName,
+						async (args, signal) => {
+							const { tools, connections } = managedCatalog()
+							const allowed = await legacySearchableServers(turn, signal)
+							const page = await legacySearchPage(savedSearchCatalog(tools, connections, allowed), args)
+							signal?.throwIfAborted()
+							return legacyDiscovery(turn) ? page : undefined
+						},
+						(name, tool, signal) => describeLegacyTool(turn, name, tool, signal),
+					),
 				)
-				if (legacy !== undefined) {
-					extensions.push(legacy)
-				}
 			}
 			return extensions
 		},

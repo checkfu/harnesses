@@ -44,6 +44,13 @@ export const LEGACY_DISCLOSURE_UNAVAILABLE =
 	"The connector catalog changed before this result could be shared."
 
 const searchParameters = toolParameters(Search)
+export const savedSearchDeclaration = (descriptions: boolean) => ({
+	name: "tool_search",
+	description: descriptions
+		? `${searchDescription} Pass an exact name to mcp__describe_tool for its schema.`
+		: searchDescription,
+	parameters: searchParameters,
+})
 const equalJson = Schema.toEquivalence(Schema.JsonObject)
 const isJsonObject = Schema.is(Schema.JsonObject)
 const sameParameters = (a: unknown, b: unknown) =>
@@ -85,7 +92,24 @@ export const legacyDescriptionText = (definition: Schema.JsonObject): string | u
 	return encoder.encode(text).byteLength <= MAX_TOOL_RESULT_TEXT_LENGTH ? text : undefined
 }
 
-export const legacySearchText = async (catalog: ConnectorCatalog, input: unknown): Promise<string | undefined> => {
+export const savedSearchCatalog = (
+	tools: ReadonlyArray<ConnectorCatalog["tools"][number] & { readonly server: string }>,
+	connections: ConnectorCatalog["connections"],
+	allowed: ReadonlySet<string>,
+): ConnectorCatalog => ({
+	tools: tools.filter(({ server }) => allowed.has(server)),
+	connections: connections.map((connection) =>
+		connection.status === "listed" && !allowed.has(connection.name)
+			? {
+					name: connection.name,
+					status: "unavailable",
+					reason: "The current connection no longer authorizes this lookup.",
+				}
+			: connection,
+	),
+})
+
+export const legacySearchPage = async (catalog: ConnectorCatalog, input: unknown) => {
 	const parsed = Option.getOrUndefined(decodeSearch(input))
 	if (parsed === undefined || parsed.query.trim() === "") {
 		return undefined
@@ -121,5 +145,8 @@ export const legacySearchText = async (catalog: ConnectorCatalog, input: unknown
 		bytes += itemBytes
 	}
 	const next = offset + items.length
-	return JSON.stringify({ ...result, nextOffset: next < page.total ? next : null })
+	return {
+		text: JSON.stringify({ ...result, nextOffset: next < page.total ? next : null }),
+		names: items.map(({ name }) => name),
+	}
 }

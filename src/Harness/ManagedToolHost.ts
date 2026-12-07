@@ -25,7 +25,8 @@ import {
 	LEGACY_DISCLOSURE_UNAVAILABLE,
 	legacyDescriptionName,
 	legacyDescriptionText,
-	legacySearchText,
+	legacySearchPage,
+	savedSearchCatalog,
 } from "./LegacyConnectorDiscovery.ts"
 import type { LegacyConnectorDiscovery } from "./LegacyConnectorDiscovery.ts"
 import { prepareMcpToolResult, publishedMcpResult } from "./McpToolResult.ts"
@@ -298,22 +299,18 @@ export const makeManagedToolHost = (options: {
 		if (allowed === undefined || !session.legacyDiscovery?.(turn)) {
 			return toolError("The connector catalog is unavailable.")
 		}
-		const tools = Array.from(catalog.tools.values())
-			.filter(({ policy }) => allowed.has(policy.server))
-			.map(({ declaration }) => declaration)
-		const connections = catalog.connections.map((connection) =>
-			connection.status === "listed" && !allowed.has(connection.name)
-				? { name: connection.name, status: "unavailable" as const, reason: "The current connection no longer authorizes this lookup." }
-				: connection,
-		)
-		const text = await legacySearchText({ tools, connections }, args)
+		const tools = Array.from(catalog.tools.values(), ({ declaration, policy }) => ({
+			...declaration,
+			server: policy.server,
+		}))
+		const page = await legacySearchPage(savedSearchCatalog(tools, catalog.connections, allowed), args)
 		signal.throwIfAborted()
 		if (!session.legacyDiscovery?.(turn)) {
 			return toolError("The connector catalog is unavailable.")
 		}
-		return text === undefined
+		return page === undefined
 			? toolError("Provide a nonempty tool search query and valid page options.")
-			: { content: [{ type: "text", text }], isError: false }
+			: { content: [{ type: "text", text: page.text }], isError: false }
 	}
 	const projectLegacyDiscovery: ProjectLegacyDiscovery = async (request, call, legacy, signal) => {
 		signal.throwIfAborted()

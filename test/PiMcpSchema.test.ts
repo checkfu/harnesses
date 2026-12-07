@@ -99,13 +99,22 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 		registry.install(extension)
 	}
 	const installedNames = registry.snapshot().tools().map(({ tool }) => tool.name)
-	expect(installedNames).toContain("tool_search")
+	expect(installedNames.filter((name) => name === "tool_search")).toHaveLength(1)
 	const describe = registry.snapshot().tools().find(({ tool }) => tool.name === "mcp__describe_tool")?.tool
+	const search = registry.snapshot().tools().find(({ tool }) => tool.name === "tool_search")?.tool
 	expect(describe?.callers).toEqual(["model"])
 	const name = "mcp__docs__write"
 	const api = { agent: async () => ({ deferred: [{ name }] }) }
 	const run = (requested = name) =>
 		describe!.execute({ name: requested }, api as never, {} as never)
+	const readPage = async () => {
+		const result = await search!.execute({ query: "write", limit: 1, offset: 0 }, api as never, {} as never)
+		const page = result.output?.[0]
+		if (page?.type !== "text") throw new Error("Expected a connector search page.")
+		expect(result.control).toBeUndefined()
+		return JSON.parse(page.text)
+	}
+	expect(await readPage()).toMatchObject({ items: [{ name }], nextOffset: null })
 	expect(await run()).toEqual({
 		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
 		details: { loaded: [name] },
@@ -116,6 +125,10 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	expect(await run()).toMatchObject({ isError: true })
 	generation = null
 	expect(await run()).toMatchObject({ isError: true })
+	expect(await readPage()).toMatchObject({
+		items: [],
+		connections: [{ name: "docs", status: "unavailable" }],
+	})
 	generation = "admitted-generation"
 	enabled = false
 	expect(await run()).toMatchObject({ isError: true })
@@ -130,6 +143,10 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	expect(session.publish(2, admittedMcp)).toBe(true)
 	expect(JSON.parse(kv.get("mcp-turn")!)).toMatchObject({ turn: 2, toolDiscovery: 2 })
 	expect(lookup()).toBeUndefined()
+	const freshSurface = toolSurface({} as never, session.extensions())
+	const freshSearch = freshSurface.flatMap((extension) => extension.tools ?? [])
+		.find((tool) => tool.name === "tool_search")
+	expect(freshSearch?.description).toContain("Searches over deferred tool metadata")
 })
 
 it("keeps later catalogs available for model lookup when scripts reach their catalog budget", async () => {
