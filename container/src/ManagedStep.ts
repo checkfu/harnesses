@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { setTimeout } from "node:timers/promises"
+import { once } from "node:events"
 import type {
 	NativeStepResult,
 	VendorStepRequest,
@@ -30,6 +30,7 @@ export const runManagedStep = async (
 ): Promise<NativeStepResult> => {
 	signal.throwIfAborted()
 	const engine = new AbortController()
+	const parked = new AbortController()
 	const active = AbortSignal.any([engine.signal, signal])
 	const token = randomUUID()
 	const names = new Map(registeredTools.map(({ alias, name }) => [alias, name]))
@@ -54,7 +55,11 @@ export const runManagedStep = async (
 				}
 			}
 			observed.resolve({ type: "tool_call", id: randomUUID(), name, arguments: arguments_ })
-			await setTimeout(120_000, undefined, { signal: AbortSignal.any([active, requested]) })
+			// An error response during shutdown lets the runner continue the model turn
+			// while the host is still collecting the tool call for approval.
+			const waiting = AbortSignal.any([parked.signal, requested])
+			waiting.throwIfAborted()
+			await once(waiting, "abort")
 			throw new Error("The Checkfu tool was not settled.")
 		},
 	})
@@ -77,6 +82,7 @@ export const runManagedStep = async (
 	} finally {
 		engine.abort()
 		await task.catch(() => undefined)
+		parked.abort()
 		await mcp.close()
 	}
 }
