@@ -4,6 +4,7 @@ import {
 	ToolEvent,
 } from "../src/Protocol/SessionFields.ts"
 import { Unattended } from "../src/Host/SessionProtocol.ts"
+import { MAX_TOOL_CALLS_PER_TURN, MAX_TOOL_INPUT_JSON_LENGTH } from "../src/Protocol/Limits.ts"
 import { turnCalls } from "../src/Protocol/ToolEventBounds.ts"
 import * as Schema from "effect/Schema"
 import { expect, it, vi } from "vitest"
@@ -60,6 +61,62 @@ const fixture = (inlineImages = false) => {
 		)
 	return { open, cancelled, calls, snapshot: () => structuredClone(data) }
 }
+
+it.each([
+	["confirmation", "This tool needs a person's approval and the Session is unattended."],
+	["result", "This tool needs a result from the owner and the Session is unattended."],
+] as const)("journals an unattended %s refusal before executing a tool", async (awaits, text) => {
+	const { open, snapshot, calls } = fixture()
+	const execute = vi.fn(async () => result)
+	const tool = { ...resultTool, awaits, execute }
+	const turn: HarnessTurnRequest = {
+		...request,
+		unattended: { approvals: "refuse", custom_tools: "refuse" },
+	}
+	const outcome = {
+		kind: "result",
+		result: { content: [{ type: "text", text }], isError: true },
+	}
+	await expect(open().invoke(turn, call, tool, signal())).resolves.toEqual(outcome)
+	const reopened = open(snapshot())
+	await expect(reopened.invoke(turn, call, tool, signal())).resolves.toEqual(outcome)
+	expect(calls.admitted()).toEqual([])
+	expect(reopened.answerCall("tu_1_1", awaits === "confirmation" ? confirmation : {
+		type: "result", text: "Stale owner answer.", is_error: false,
+	})).toBe("gone")
+	expect(execute).not.toHaveBeenCalled()
+	expect(reopened.events(turn, undefined, undefined, false)).toEqual([])
+	expect(reopened.events(turn)).toMatchObject([
+		{ type: "tool_use", tool_use_id: "tu_1_1", name: call.name, input: call.arguments },
+		{ type: "tool_result", tool_use_id: "tu_1_1", is_error: true, rejected: "blocked", content: [{ type: "text", text }] },
+	])
+	expect(calls.admitted()).toEqual([])
+})
+
+it("keeps the execution budget after a turn full of unattended refusals", async () => {
+	const { open, snapshot, calls } = fixture()
+	const actions = open()
+	const execute = vi.fn(async () => result)
+	const turn: HarnessTurnRequest = {
+		...request,
+		unattended: { approvals: "refuse", custom_tools: "refuse" },
+	}
+	const input = { text: "x".repeat(MAX_TOOL_INPUT_JSON_LENGTH - JSON.stringify({ text: "" }).length) }
+	for (let index = 0; index < MAX_TOOL_CALLS_PER_TURN; index++) {
+		await expect(actions.invoke(turn, { ...call, id: `refused-${index}`, arguments: input }, { ...resultTool, execute }, signal()))
+			.resolves.toMatchObject({ kind: "result", result: { isError: true } })
+	}
+	const reopened = open(snapshot())
+	await expect(reopened.invoke(turn, { ...call, arguments: input }, { ...resultTool, awaits: null, execute }, signal()))
+		.resolves.toEqual({ kind: "result", result })
+	expect(execute).toHaveBeenCalledOnce()
+	expect(calls.admitted()).toEqual([MAX_TOOL_CALLS_PER_TURN + 1])
+	const events = reopened.events(turn)
+	expect(events).toHaveLength(MAX_TOOL_CALLS_PER_TURN * 2)
+	expect(events.at(-2)).toMatchObject({ type: "tool_use", input })
+	expect(events.at(-1)).toMatchObject({ type: "tool_result", is_error: false, content: result.content })
+	expect(calls.admitted()).toEqual([MAX_TOOL_CALLS_PER_TURN + 1])
+})
 
 it("applies built-in workspace permissions to the managed catalog and durable dispatch", async () => {
 	const { open } = fixture()

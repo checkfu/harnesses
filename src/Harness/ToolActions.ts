@@ -16,9 +16,11 @@ import {
 	toolUseDisplay,
 	toolUseId,
 	toolUseOf,
+	turnCalls,
 } from "../Protocol/ToolEventBounds.ts"
-import type { ToolDisplay, TurnCalls } from "../Protocol/ToolEventBounds.ts"
+import type { ToolDisplay, TranscriptToolResult, TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { ToolEvent } from "../Protocol/SessionFields.ts"
+import { MAX_TOOL_CALLS_PER_TURN } from "../Protocol/Limits.ts"
 import { PositiveInt, TextBlock } from "@checkfu/sdk/Schemas"
 import * as Hex from "effect/encoding/Hex"
 import * as Schema from "effect/Schema"
@@ -67,6 +69,16 @@ export interface ManagedTool extends ToolDisplay {
 }
 
 type ToolTarget = ManagedTool & { readonly workspace?: true }
+
+const unattendedBlock = (request: HarnessTurnRequest, awaits: ManagedTool["awaits"]) => {
+	if (awaits === "confirmation" && request.unattended !== undefined && request.unattended.approvals !== "wait") {
+		return "This tool needs a person's approval and the Session is unattended."
+	}
+	if (awaits === "result" && request.unattended?.custom_tools === "refuse") {
+		return "This tool needs a result from the owner and the Session is unattended."
+	}
+	return undefined
+}
 
 const Action = {
 	operation: Schema.String,
@@ -136,6 +148,7 @@ const unknownResult = (remote = false): ManagedToolResult => {
 }
 
 const actionKey = (id: string) => `harness-action:${id}`
+const nextTaskKey = (operation: string) => `harness-next-task:${operation}`
 const reservationKey = (operation: string, providerCallId: string, visibility?: "private") =>
 	`harness-tool:${JSON.stringify(
 		visibility === "private"
@@ -224,8 +237,8 @@ export const makeHarnessToolActions = (
 		return captured
 	}
 
-	// Call inside the transaction that records admission, before any workspace or remote effect.
-	const reserve = (request: HarnessTurnRequest, providerCallId: string, visibility?: "private") => {
+	// A policy refusal uses a trace slot without reserving permission to execute.
+	const reserve = (request: HarnessTurnRequest, providerCallId: string, blocked: boolean, visibility?: "private") => {
 		if (isCancelled(request.operationId)) {
 			return undefined
 		}
@@ -234,16 +247,17 @@ export const makeHarnessToolActions = (
 		if (existing !== undefined) {
 			return { taskId: existing, fresh: false }
 		}
-		const nextKey = `harness-next-task:${request.operationId}`
+		const nextKey = nextTaskKey(request.operationId)
 		const taskId = (readTaskSlot(kv, nextKey) ?? 0) + 1
 		const calls = callsFor(request.turn)
+		if (blocked && taskId > MAX_TOOL_CALLS_PER_TURN) return undefined
 		if (
 			calls.admitted().includes(taskId) ||
 			action(toolUseId(request.turn, taskId)) !== undefined
 		) {
 			throw new Error("The durable harness tool counter tried to reuse a task slot.")
 		}
-		if (!calls.admit(taskId)) {
+		if (!blocked && !calls.admit(taskId)) {
 			onToolLimit?.(request)
 			return undefined
 		}
@@ -342,28 +356,14 @@ export const makeHarnessToolActions = (
 		) {
 			return toolResult(toolError("The tool call is too large to ask a person about."))
 		}
-		if (
-			request.unattended !== undefined &&
-			request.unattended.approvals !== "wait" &&
-			tool.awaits === "confirmation"
-		) {
-			return toolResult(
-				toolError("This tool needs a person's approval and the Session is unattended."),
-			)
-		}
-		if (request.unattended?.custom_tools === "refuse" && tool.awaits === "result") {
-			return toolResult(
-				toolError("This tool needs a result from the owner and the Session is unattended."),
-			)
-		}
-
 		const inputHash =
 			tool.awaits === null && serialized.length > MAX_TOOL_INPUT_JSON_LENGTH
 				? await hashInput(serialized)
 				: undefined
+		const blocked = unattendedBlock(request, tool.awaits)
 		signal.throwIfAborted()
 		const reserved = storage.transactionSync(() => {
-			const slot = reserve(request, call.id, visibility)
+			const slot = reserve(request, call.id, blocked !== undefined, visibility)
 			if (slot === undefined) {
 				return undefined
 			}
@@ -411,14 +411,23 @@ export const makeHarnessToolActions = (
 			) {
 				return undefined
 			}
+			// Reserve and finish together so no owner can answer a policy refusal
+			// if the object restarts before the model receives the result.
+			if (blocked !== undefined && row.state === "pending" && row.answer === undefined) {
+				const captured = finish(id, row, toolError(blocked))
+				return { id, taskId: slot.taskId, row: { ...row, ...captured, state: "finished" as const } }
+			}
 			return { id, taskId: slot.taskId, row }
 		})
 		if (reserved === undefined) {
-			return toolResult(toolError("This turn cannot accept the tool call."))
+			return toolResult(toolError(blocked ?? "This turn cannot accept the tool call."))
 		}
 		const { id, taskId, row } = reserved
 		if (row.state === "finished") {
 			return toolResult(row.result, row.truncated)
+		}
+		if (blocked !== undefined) {
+			return toolResult(toolError(blocked))
 		}
 		if (row.state === "running") {
 			const running = executing.get(id)
@@ -560,8 +569,35 @@ export const makeHarnessToolActions = (
 		request: HarnessTurnRequest,
 		reported: ReadonlySet<string> = new Set(),
 		confirmedLegacy: ReadonlySet<string> = new Set(),
+		terminal = true,
 	): ReadonlyArray<ToolEvent> => {
 		const calls = callsFor(request.turn)
+		const admitted = calls.admitted()
+		const tasks = new Set(admitted)
+		// Refusals use only publication capacity left after real actions, which
+		// isn't known while the turn can still resume from an approval.
+		if (terminal && request.unattended !== undefined) {
+			const last = Math.min(readTaskSlot(kv, nextTaskKey(request.operationId)) ?? 0, MAX_TOOL_CALLS_PER_TURN)
+			for (let taskId = 1; taskId <= last; taskId++) {
+				if (tasks.has(taskId)) continue
+				const row = action(toolUseId(request.turn, taskId))
+				if (row?.state === "finished" && row.answer === undefined && unattendedBlock(request, row.tool.awaits) !== undefined) {
+					tasks.add(taskId)
+				}
+			}
+		}
+		const traced = [...tasks].sort((left, right) => left - right)
+		// Previously published calls retain their place in the shared text budget.
+		const slots = new Map(traced.map((taskId) => [toolUseId(request.turn, taskId), taskId]))
+		const ordered = [
+			...Array.from(reported).flatMap((id) => {
+				const task = slots.get(id)
+				return task === undefined ? [] : [task]
+			}),
+			...traced.filter((taskId) => !reported.has(toolUseId(request.turn, taskId))),
+		]
+		const projected = turnCalls()
+		for (const taskId of admitted) projected.admit(taskId)
 		const bounds = boundToolEvents(
 			request.turn,
 			(name) => {
@@ -579,28 +615,16 @@ export const makeHarnessToolActions = (
 								: { permissionSource: row.tool.permissionSource }),
 						}
 			},
-			calls,
+			projected,
 		)
-		const admitted = calls.admitted()
-		// Previously published calls retain their place in the shared text budget.
-		const slots = new Map(admitted.map((taskId) => [toolUseId(request.turn, taskId), taskId]))
-		const ordered = [
-			...Array.from(reported).flatMap((id) => {
-				const task = slots.get(id)
-				return task === undefined ? [] : [task]
-			}),
-			...admitted.filter((taskId) => !reported.has(toolUseId(request.turn, taskId))),
-		]
+		const refusals: TranscriptToolResult[] = []
 		for (const taskId of ordered) {
 			const id = toolUseId(request.turn, taskId)
 			const row = action(id)
-			if (
-				row?.state !== "finished" ||
-				row.tool.awaits === "result" ||
-				row.tool.visibility === "private"
-			) {
-				continue
-			}
+			if (row?.state !== "finished" || row.tool.visibility === "private") continue
+			// An unattended rejection has no public request for an owner response.
+			const blocked = row.answer === undefined && unattendedBlock(request, row.tool.awaits) !== undefined
+			if (row.tool.awaits === "result" && !blocked) continue
 			bounds.use({
 				id,
 				name: row.tool.server === "" ? row.tool.name : id,
@@ -611,7 +635,7 @@ export const makeHarnessToolActions = (
 				!row.result.isError && legacyDiscoveryOf(row) !== undefined
 			const truncated = withheld ? undefined
 				: row.published === undefined ? row.truncated : row.published.truncated
-			bounds.result({
+			const result: TranscriptToolResult = {
 				id,
 				task_id: taskId,
 				content: withheld ? toolError(LEGACY_DISCLOSURE_UNAVAILABLE).content
@@ -620,12 +644,17 @@ export const makeHarnessToolActions = (
 				is_error: withheld || row.result.isError,
 				...(row.result.unconfirmed === true ? { unconfirmed: true as const } : {}),
 				...(truncated ? { truncated: true } : {}),
-				...(row.answer?.type === "confirmation" && !row.answer.allow
+				...(blocked || (row.answer?.type === "confirmation" && !row.answer.allow)
 					? { rejected: "blocked" as const }
 					: {}),
-				...(row.tool.awaits === "confirmation" ? { use_published: true } : {}),
-			})
+				...(row.tool.awaits === "confirmation" && !blocked ? { use_published: true } : {}),
+			}
+			if (blocked) refusals.push(result)
+			else bounds.result(result)
 		}
+		// Use slots preserve transcript order. Fill the remaining text budget
+		// after reserving the text of executed tools and their results.
+		for (const refusal of refusals) bounds.result(refusal)
 		return bounds.events()
 	}
 	const resultContent = (request: HarnessTurnRequest, call: string) => {
