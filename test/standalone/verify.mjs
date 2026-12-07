@@ -21,8 +21,10 @@ import { harnessWorkerdPlugins } from "@checkfu/harnesses/workerd"
 import * as Schema from "effect/Schema"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
-import { conformanceModelHarness } from "./conformance/fixture.mjs"
+import { makeApprovalConformance } from "./conformance/approvals.mjs"
+import { conformanceModelRoute } from "./conformance/fixture.mjs"
 import { makeDurableConformance } from "./conformance/in-do.mjs"
+import knownGaps from "./conformance/known-gaps.json" with { type: "json" }
 import { modelResponse, piPausePrompt } from "./messages.mjs"
 import { verifyStarter } from "./verify-starter.mjs"
 import { verifySessionWorker } from "./verify-session-worker.mjs"
@@ -105,7 +107,7 @@ const expectOpenCodeImage = (messages) => {
 		{ type: "image", source: { type: "base64", media_type: "image/png", data: png } },
 	])
 }
-const conformance = makeDurableConformance()
+const conformance = { tools: makeDurableConformance(), approvals: makeApprovalConformance() }
 const startWorker = () =>
 	new Miniflare(
 		convertV4MiniflareOptions({
@@ -120,8 +122,8 @@ const startWorker = () =>
 			resourcePersistencePath: join(directory, "storage"),
 			outboundService: async (request) => {
 				const { origin } = new URL(request.url)
-				const conformanceHarness = conformanceModelHarness(origin)
-				if (conformanceHarness !== undefined) return conformance.fetch(conformanceHarness, request)
+				const route = conformanceModelRoute(origin)
+				if (route !== undefined) return conformance[route.suite].fetch(route.harness, request)
 				if (origin === "https://provider.invalid") {
 					assert.ok(JSON.stringify(await request.clone().json()).includes(hostWorkspacePrompt))
 					deepSeekRequests++
@@ -447,12 +449,17 @@ try {
 		lastUser.content.filter(({ type }) => type === "image").map(({ source }) => source),
 		[{ type: "base64", media_type: "image/png", data: png }],
 	)
-	await conformance.verify(
-		(path, body) => post(worker, path, body),
-		async () => {
-			await worker.dispose()
-			worker = startWorker()
-		},
+	const restart = async () => {
+		await worker.dispose()
+		worker = startWorker()
+	}
+	const send = (path, body) => post(worker, path, body)
+	const toolGaps = await conformance.tools.verify(send, restart)
+	const approvalGaps = await conformance.approvals.verify(send, restart)
+	assert.deepEqual(
+		[...toolGaps, ...approvalGaps].sort(),
+		knownGaps.map(({ harness, capability }) => `${harness}.${capability}`).sort(),
+		"The executed conformance gaps changed.",
 	)
 	await verifyOpenCodeReceipt(worker)
 } finally {

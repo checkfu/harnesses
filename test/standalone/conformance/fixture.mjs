@@ -1,31 +1,40 @@
 const sessionPrefix = "conformance-"
 
 // Miniflare intercepts these fixture endpoints through its outbound service.
-const conformanceModelOrigins = {
-	pi: "http://127.0.0.1:38001",
-	deepseek: "http://127.0.0.1:38002",
-	opencode: "http://127.0.0.1:38003",
+const endpoints = {
+	pi: { tools: "http://127.0.0.1:38001", approvals: "http://127.0.0.1:38004" },
+	deepseek: { tools: "http://127.0.0.1:38002", approvals: "http://127.0.0.1:38005" },
+	opencode: { tools: "http://127.0.0.1:38003", approvals: "http://127.0.0.1:38006" },
 }
 
-export const durableHarnesses = Object.keys(conformanceModelOrigins)
+export const durableHarnesses = Object.keys(endpoints)
 
 /** @param {string} name */
-export const conformanceHarnessOf = (name) => {
-	const harness = name.slice(sessionPrefix.length)
-	return name.startsWith(sessionPrefix) && durableHarnesses.includes(harness)
-		? /** @type {keyof typeof conformanceModelOrigins} */ (harness)
+export const conformanceSessionOf = (name) => {
+	const [harness, scenario] = name.slice(sessionPrefix.length).split(".")
+	return name.startsWith(sessionPrefix) && harness !== undefined && durableHarnesses.includes(harness)
+		? {
+				harness: /** @type {keyof typeof endpoints} */ (harness),
+				suite: /** @type {"tools" | "approvals"} */ (scenario === undefined ? "tools" : "approvals"),
+			}
 		: undefined
 }
 
-/** @param {string} harness */
-export const conformancePath = (harness) => `/${sessionPrefix}${harness}`
+/** @param {string} harness @param {string} [scenario] */
+export const conformancePath = (harness, scenario) =>
+	`/${sessionPrefix}${harness}${scenario === undefined ? "" : `.${scenario}`}`
 
-/** @param {keyof typeof conformanceModelOrigins} harness */
-export const conformanceModelOrigin = (harness) => conformanceModelOrigins[harness]
+/** @param {NonNullable<ReturnType<typeof conformanceSessionOf>>} session */
+export const conformanceModelOrigin = ({ harness, suite }) => endpoints[harness][suite]
 
 /** @param {string} origin */
-export const conformanceModelHarness = (origin) =>
-	Object.entries(conformanceModelOrigins).find(([, endpoint]) => endpoint === origin)?.[0]
+export const conformanceModelRoute = (origin) => {
+	for (const [harness, suites] of Object.entries(endpoints)) {
+		if (suites.tools === origin) return { harness, suite: "tools" }
+		if (suites.approvals === origin) return { harness, suite: "approvals" }
+	}
+	return undefined
+}
 
 const toolEventKey = "fixture:conformance-tool-events"
 
