@@ -182,6 +182,8 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	expect(freshSurface.some((extension) =>
 		extension.hooks?.some((hook) => hook.task === CompactionTask.definition.name)
 	)).toBe(false)
+	kv.set("mcp-turn", JSON.stringify({ ...oldAdmission, turn: 2, servers: [] }))
+	expect(session.legacyDiscovery(2)).toBe(false)
 })
 
 it("keeps later catalogs available for model lookup when scripts reach their catalog budget", async () => {

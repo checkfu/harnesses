@@ -794,6 +794,7 @@ export const makeSessionMcp = (options: {
 		const admission = brought()
 		return admission?.turn === turn &&
 			admission.toolDiscovery === undefined &&
+			admission.servers.length > 0 &&
 			options.admittedTurn() === turn
 	}
 
