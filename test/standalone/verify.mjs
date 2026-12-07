@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/harnesses"
 import {
@@ -31,6 +32,7 @@ import { modelResponse, piPausePrompt } from "./messages.mjs"
 import { verifyStarter } from "./verify-starter.mjs"
 import { verifySessionWorker } from "./verify-session-worker.mjs"
 import { verifyOpenCodeReceipt } from "./verify-opencode-receipt.mjs"
+import { verifyNativeStepReceipts } from "./verify-native-step-receipt.mjs"
 
 assert.equal(hostTurnRequest, HarnessTurnRequest)
 assert.equal(MAX_MESSAGE_TEXT_LENGTH, 16_384)
@@ -199,7 +201,11 @@ let worker
 try {
 	await buildWorker(script, harnessWorkerdPlugins)
 	await buildWorker(previousScript, previousWorkerdPlugins, {
-		alias: { "@checkfu/harnesses": "@checkfu/harnesses-previous" },
+		alias: {
+			// The test transport uses both versions of the Worker and the same current wire codec.
+			"@checkfu/harnesses/native-protocol": fileURLToPath(import.meta.resolve("@checkfu/harnesses/native-protocol")),
+			"@checkfu/harnesses": "@checkfu/harnesses-previous",
+		},
 	})
 	worker = startWorker()
 	const wrong = await post(worker, "/turn", { ...turn, harness: "pi" })
@@ -477,6 +483,11 @@ try {
 		"The executed conformance gaps changed.",
 	)
 	await conformance.limits.verify(send, restart)
+	await verifyNativeStepReceipts({
+		dispatch: (path, options) => worker.dispatchFetch("http://standalone.test" + path, options),
+		send,
+		restart,
+	})
 	await verifyOpenCodeReceipt(worker)
 } finally {
 	await worker?.dispose()

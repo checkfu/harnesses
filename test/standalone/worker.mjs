@@ -19,6 +19,7 @@ import {
 } from "./conformance/fixture.mjs"
 import { hostNoteResult } from "./conformance/host-tool-result.ts"
 import { OpenCodeReceiptProbe, receiptPath } from "./opencode-receipt.mjs"
+import { nativeReceiptCases, nativeReceiptFixture } from "./native-step-receipt.mjs"
 
 export { OpenCodeReceiptProbe }
 
@@ -158,9 +159,10 @@ const reportWorkspace = (storage) => ({
 
 /**
  * @param {DurableObjectState} state
+ * @param {(request: Request) => Promise<Response>} relay
  * @returns {import("@checkfu/harnesses").HarnessSessionOptions}
  */
-const sessionOptions = (state) => {
+const sessionOptions = (state, relay) => {
 	const usage = makeModelUsageRecorder({
 		begin: async (input) => {
 			const [admission] = decodeUsageAdmission([input])
@@ -185,6 +187,13 @@ const sessionOptions = (state) => {
 	const common = { state, workspace, usage, createMcp }
 	const providerConfig = { env: { ANTHROPIC_API_KEY: "fixture-model-key" } }
 	const name = state.id.name?.slice("host/".length) ?? ""
+	if (nativeReceiptCases.includes(name)) {
+		return {
+			...common,
+			...nativeReceiptFixture(state, name, relay),
+			workspace: () => reportWorkspace(state.storage),
+		}
+	}
 	const conformance = conformanceSessionOf(name)
 	if (conformance !== undefined) {
 		const baseUrl = conformanceModelOrigin(conformance)
@@ -328,7 +337,10 @@ const sessionOptions = (state) => {
 }
 
 export class Session extends DurableObject {
-	#session = Effect.runPromise(makeHarnessSession(sessionOptions(this.ctx)))
+	/** @type {Promise<import("@checkfu/harnesses").RelayHarnessSession>} */
+	#session = Effect.runPromise(makeHarnessSession(
+		sessionOptions(this.ctx, async (request) => (await this.#session).fetch(request)),
+	))
 
 	/**
 	 * @override
@@ -345,6 +357,9 @@ export class Session extends DurableObject {
 		}
 		if (pathname.endsWith("/conformance-tool-events")) {
 			return Response.json(readToolEvents(this.ctx.storage))
+		}
+		if (pathname.endsWith("/native-fixture")) {
+			return Response.json(this.ctx.storage.kv.get("native-fixture"))
 		}
 		if (pathname.endsWith("/receipt")) {
 			return Response.json({
@@ -385,6 +400,7 @@ export class Session extends DurableObject {
 }
 
 const durableHarnesses = new Set([
+	...nativeReceiptCases,
 	"custom-builtins",
 	"pi",
 	"deepseek",

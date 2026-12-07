@@ -3,12 +3,14 @@ import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
 import type { CustomHarnessRequest, CustomHarnessToolResult } from "../Protocol/CustomHarness.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
+import { NativeToolCall } from "../Protocol/Native.ts"
 import * as Schema from "effect/Schema"
 import {
 	LEGACY_DISCLOSURE_UNAVAILABLE,
 	legacyConnectorDeclarations,
 } from "./LegacyConnectorDiscovery.ts"
 import type { HarnessParkedCall, HarnessTurnOutcome, HarnessTurnRequest } from "./TurnContract.ts"
+import { HarnessSettledTurn } from "./TurnContract.ts"
 import type { WorkspaceToolResult } from "../Workspace/Tools.ts"
 import type { HarnessToolHost } from "./HarnessTools.ts"
 import { failedHarnessTurn, interruptedTurn } from "./HarnessTurn.ts"
@@ -19,7 +21,7 @@ import type { makeHarnessToolActions } from "./ToolActions.ts"
 const RECOVERY_ALARM_DELAY_MS = 5000
 const MAX_HISTORY_BYTES = 128 * 1024
 const MAX_HISTORY_EXCHANGES = 16
-// The durable cursor fits within a single SQLite value, including its envelope.
+// Leave room in the SQLite value for the cursor envelope and a bounded completion receipt.
 const MAX_CURSOR_BYTES = 1_500_000
 
 export interface ToolCall {
@@ -33,6 +35,14 @@ export type StepToolResult = CustomHarnessToolResult
 export type StepRequest = Omit<CustomHarnessRequest, "version">
 
 export type StepOutcome = ToolCall | HarnessTurnOutcome
+export const NativeStepReceipt = Schema.Union([NativeToolCall, HarnessSettledTurn])
+export type NativeStepReceipt = typeof NativeStepReceipt.Type
+const sameReceipt = Schema.toEquivalence(NativeStepReceipt)
+export const NativeStepCheckpoint = Schema.Struct({
+	id: Schema.String.check(Schema.isUUID()),
+	result: Schema.optionalKey(NativeStepReceipt),
+})
+type NativeStepCheckpoint = typeof NativeStepCheckpoint.Type
 
 interface StepTransport {
 	readonly kind: "native" | "custom"
@@ -43,6 +53,7 @@ interface StepTransport {
 		turn: HarnessTurnRequest,
 		signal: AbortSignal,
 		segment: number,
+		receipt?: (outcome: NativeStepReceipt) => Promise<void>,
 	) => Promise<StepOutcome>
 	readonly toolResult: (
 		call: ToolCall,
@@ -68,7 +79,11 @@ type Settled = { readonly status: "settled"; readonly outcome: HarnessTurnOutcom
 type Cursor =
 	| { readonly status: "ready"; readonly progress: StepProgress }
 	| { readonly status: "started" }
-	| { readonly status: "sending"; readonly progress: StepProgress }
+	| {
+			readonly status: "sending"
+			readonly progress: StepProgress
+			readonly nativeReceipt?: NativeStepCheckpoint
+	  }
 	| { readonly status: "tool"; readonly progress: StepProgress; readonly call: ToolCall }
 	| {
 			readonly status: "paused"
@@ -243,23 +258,40 @@ export const openSteppedHarness = (
 						case "started":
 							return finish(interruptedTurn)
 						case "sending":
-							// The HTTP attempt may have taken effect before its acknowledgement was lost.
-							return finish(interruptedTurn)
 						case "ready": {
 							const progress: StepProgress = cursor.progress
-							await alarm()
-							assertActive()
-							write({ status: "sending", progress })
-							await storage.sync()
-							assertActive()
-							const step = await projectStep(progress, request, signal)
-							assertActive()
-							const response = await transport.exchange(
-								step,
-								request,
-								signal,
-								segment,
-							)
+							let response: StepOutcome
+							if (cursor.status === "sending") {
+								if (cursor.nativeReceipt?.result === undefined) {
+									return finish(interruptedTurn)
+								}
+								response = cursor.nativeReceipt.result
+								console.info("Recovered a recorded native step completion.")
+							} else {
+								await alarm()
+								assertActive()
+								const stepId = transport.kind === "native" ? crypto.randomUUID() : undefined
+								write({ status: "sending", progress, ...(stepId === undefined ? {} : { nativeReceipt: { id: stepId } }) })
+								await storage.sync()
+								assertActive()
+								const step = await projectStep(progress, request, signal)
+								assertActive()
+								const record = stepId === undefined ? undefined : async (receipt: NativeStepReceipt) => {
+									assertActive()
+									const current = read()
+									if (current?.status !== "sending" || current.nativeReceipt?.id !== stepId) {
+										throw new Error("The native step lost its saved request.")
+									}
+									if (current.nativeReceipt.result !== undefined && !sameReceipt(current.nativeReceipt.result, receipt)) {
+										throw new Error("The native step returned a different receipt.")
+									}
+									if (current.nativeReceipt.result === undefined) {
+										write({ ...current, nativeReceipt: { id: stepId, result: receipt } })
+									}
+									await storage.sync()
+								}
+								response = await transport.exchange(step, request, signal, segment, record)
+							}
 							assertActive()
 							if ("ok" in response) {
 								return finish(response)
