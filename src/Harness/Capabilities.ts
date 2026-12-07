@@ -76,7 +76,8 @@ export const harnessCapabilities = {
 	deepseek: {
 		...alternate,
 		images: { user: false, toolResult: false, mcp: "workspace-file" },
-		effort: false,
+		effort: "model",
+		reasoningText: true,
 		parallelTools: false,
 		// The pinned DeepSeek engine configures this ceiling.
 		outputCap: { kind: "configured", maximumTokens: 8_192 },
