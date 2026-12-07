@@ -174,12 +174,17 @@ it.each(completionCases)("settles and recovers DeepSeek $name", async (scenario)
 
 it("does not publish a DeepSeek operation after cancellation while its alarm is being saved", async () => {
 	const alarm = Promise.withResolvers<void>()
-	const setAlarm = vi.fn(() => alarm.promise)
+	const scheduling = Promise.withResolvers<void>()
+	const setAlarm = vi.fn(() => {
+		scheduling.resolve()
+		return alarm.promise
+	})
 	const provider = await startScriptedMessagesServer(() => ({ text: "Started unexpectedly." }))
 	try {
 		const { driver, rows } = await fixture(provider.baseUrl, undefined, setAlarm)
 		const controller = new AbortController()
 		const submit = driver.submit(first, controller.signal)
+		await scheduling.promise
 		expect(setAlarm).toHaveBeenCalledOnce()
 		controller.abort()
 		alarm.resolve()
