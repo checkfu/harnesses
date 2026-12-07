@@ -46,6 +46,7 @@ for (const harness of HARNESS_IDS) {
 }
 assert.deepEqual(HARNESS_IDS.filter((id) => harnessAcceptsImages(id, "user_message")), [
 	"pi",
+	"deepseek",
 	"opencode",
 	"codex",
 	"claude-code",
@@ -114,6 +115,7 @@ const credentialPrompt = "Exercise the provider credential refusal."
 const privateProviderError = "Private provider fixture diagnostic."
 let deepSeekRequests = 0
 const deepSeekEfforts = []
+const deepSeekImageRequests = []
 let custodiedDeepSeekRequests = 0
 const openCodeEfforts = []
 const openCodeReasoningPrompt = "Compare the two reasoning fixture choices."
@@ -121,6 +123,11 @@ const openCodeThinking = "The first choice preserves the original document."
 const openCodeMessages = []
 const png =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+const deepSeekImage = {
+	media_type: "image/png",
+	data: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGOQDD1BEmIY1TCqYfhqAAAf1jYQ+DKwBwAAAABJRU5ErkJggg==",
+}
+const deepSeekImagePrompt = "Read the attached image in DeepSeek."
 const openCodeImagePrompt = "Read the attached image in OpenCode."
 const expectOpenCodeImage = (messages) => {
 	const input = messages.find(
@@ -150,6 +157,7 @@ const startWorker = (path = script) =>
 				SESSIONS: { className: "Session", useSQLite: true },
 				RECEIPTS: { className: "OpenCodeReceiptProbe", useSQLite: true },
 			},
+			images: { binding: "IMAGES" },
 			resourcePersistencePath: join(directory, "storage"),
 			outboundService: async (request) => {
 				const { origin } = new URL(request.url)
@@ -161,6 +169,19 @@ const startWorker = (path = script) =>
 					assert.ok(body.includes(hostWorkspacePrompt))
 					deepSeekEfforts.push(payload.output_config?.effort)
 					deepSeekRequests++
+					if (body.includes(deepSeekImagePrompt)) {
+						const owner = payload.messages.find(({ role, content }) =>
+							role === "user" && content.some(({ text }) => text === deepSeekImagePrompt))
+						assert.ok(owner)
+						const images = owner.content.filter(({ type }) => type === "image")
+						assert.equal(images.length, 10)
+						for (const { source } of images) {
+							assert.equal(source.type, "base64")
+							assert.equal(source.media_type, "image/jpeg")
+							assert.ok(Buffer.from(source.data, "base64").subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])))
+						}
+						deepSeekImageRequests.push(images)
+					}
 					if (body.includes(credentialPrompt)) {
 						return Response.json({
 							type: "error",
@@ -541,6 +562,68 @@ try {
 	assert.equal(defaultEffort.reply?.thinking, null)
 	assert.equal(deepSeekRequests, requestsBeforeChange + 2)
 	assert.deepEqual(deepSeekEfforts.slice(-2), ["max", "high"])
+	const deepSeekVision = {
+		...deepSeekTurn,
+		operationId: turnOperationId(1),
+		turn: 1,
+		modelId: "deepseek-flash",
+		text: deepSeekImagePrompt,
+		images: Array.from({ length: 10 }, () => deepSeekImage),
+	}
+	const deepSeekBeforeImages = deepSeekRequests
+	const vision = await post(worker, "/deepseek-vision", deepSeekVision)
+	assert.equal(vision.reply?.text, "Installed DeepSeek reply.", JSON.stringify(vision))
+	const routedVision = await post(worker, "/deepseek-vision-routed", {
+		...deepSeekVision, provider: "openrouter", modelId: "deepseek/deepseek-v4.1-flash",
+	})
+	assert.equal(routedVision.reply?.text, "Installed DeepSeek reply.", JSON.stringify(routedVision))
+	const textOnly = await post(worker, "/deepseek-vision-text-only", {
+		...deepSeekVision, modelId: "deepseek-v4-pro",
+	})
+	assert.equal(textOnly.error?.error_type, "image_input_unsupported")
+	const missingBinding = await post(worker, "/deepseek-no-images", deepSeekVision)
+	assert.equal(missingBinding.error?.error_type, "image_input_unsupported")
+	assert.equal(deepSeekRequests, deepSeekBeforeImages + 2)
+	assert.deepEqual(deepSeekImageRequests, [deepSeekImageRequests[0], deepSeekImageRequests[0]])
+	await worker.dispose()
+	worker = startWorker()
+	assert.deepEqual(await post(worker, "/deepseek-vision/recover", { operationId: deepSeekVision.operationId }), vision)
+	assert.equal(deepSeekRequests, deepSeekBeforeImages + 2)
+	const { images: _images, ...textTurn } = deepSeekVision
+	const afterVisionRestart = await post(worker, "/deepseek-vision", {
+		...textTurn, operationId: turnOperationId(2), turn: 2, text: "Recall the attached image after restart.",
+	})
+	assert.equal(afterVisionRestart.reply?.text, "Installed DeepSeek reply.", JSON.stringify(afterVisionRestart))
+	assert.equal(deepSeekRequests, deepSeekBeforeImages + 3)
+	assert.equal(deepSeekImageRequests.length, 3)
+	assert.deepEqual(deepSeekImageRequests.at(-1), deepSeekImageRequests[0])
+	const badImage = {
+		...deepSeekVision, operationId: turnOperationId(3), turn: 3,
+		images: [{ ...deepSeekImage, media_type: "image/gif" }],
+	}
+	const invalidImage = await post(worker, "/deepseek-vision", badImage)
+	assert.equal(invalidImage.error?.error_type, "invalid_image")
+	assert.equal(invalidImage.error?.terminal, false)
+	assert.equal(deepSeekRequests, deepSeekBeforeImages + 3)
+	await worker.dispose()
+	worker = startWorker()
+	assert.deepEqual(await post(worker, "/deepseek-vision/recover", { operationId: badImage.operationId }), invalidImage)
+	assert.deepEqual(await post(worker, "/deepseek-vision", badImage), invalidImage)
+	assert.equal(deepSeekRequests, deepSeekBeforeImages + 3)
+	const afterInvalidImage = await post(worker, "/deepseek-vision", {
+		...textTurn, operationId: turnOperationId(4), turn: 4, text: "Continue after rejecting an image.",
+	})
+	assert.equal(afterInvalidImage.reply?.text, "Installed DeepSeek reply.", JSON.stringify(afterInvalidImage))
+	assert.equal(deepSeekRequests, deepSeekBeforeImages + 4)
+	await worker.dispose()
+	worker = startWorker(previousScript)
+	assert.deepEqual(
+		await post(worker, "/deepseek-vision/recover", { operationId: turnOperationId(4) }),
+		afterInvalidImage,
+	)
+	assert.equal(deepSeekRequests, deepSeekBeforeImages + 4)
+	await worker.dispose()
+	worker = startWorker()
 	assert.deepEqual(openCodeEfforts, ["low"])
 	const openCodeTurn = {
 		operationId: turnOperationId(2),

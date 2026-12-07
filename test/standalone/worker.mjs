@@ -202,9 +202,10 @@ const reportWorkspace = (storage) => ({
 /**
  * @param {DurableObjectState} state
  * @param {(request: Request) => Promise<Response>} relay
+ * @param {NonNullable<import("@checkfu/harnesses").AlternateSessionOptions["deepSeekImages"]>["binding"] | undefined} deepSeekImages
  * @returns {import("@checkfu/harnesses").HarnessSessionOptions}
  */
-const sessionOptions = (state, relay) => {
+const sessionOptions = (state, relay, deepSeekImages) => {
 	const usage = makeModelUsageRecorder({
 		begin: async (input) => {
 			const [admission] = decodeUsageAdmission([input])
@@ -368,6 +369,10 @@ const sessionOptions = (state, relay) => {
 				},
 			}
 		case "deepseek":
+		case "deepseek-vision":
+		case "deepseek-vision-routed":
+		case "deepseek-vision-text-only":
+		case "deepseek-no-images":
 		case "deepseek-rejected-direct":
 		case "deepseek-rejected-routed":
 			return {
@@ -376,6 +381,9 @@ const sessionOptions = (state, relay) => {
 				providerConfig,
 				deepSeek: { key: "fixture-model-key", baseUrl: "https://provider.invalid" },
 				openRouter: { key: "fixture-model-key", baseUrl: "https://provider.invalid" },
+				...(deepSeekImages !== undefined && name.startsWith("deepseek-vision")
+					? { deepSeekImages: { binding: deepSeekImages, maxInputImages: 10 } }
+					: {}),
 			}
 		case "opencode":
 			return { ...common, harness: "opencode", providerConfig }
@@ -392,7 +400,7 @@ const sessionOptions = (state, relay) => {
 export class Session extends DurableObject {
 	/** @type {Promise<import("@checkfu/harnesses").RelayHarnessSession>} */
 	#session = Effect.runPromise(makeHarnessSession(
-		sessionOptions(this.ctx, async (request) => (await this.#session).fetch(request)),
+		sessionOptions(this.ctx, async (request) => (await this.#session).fetch(request), this.env.IMAGES),
 	))
 
 	/**
@@ -465,6 +473,10 @@ const durableHarnesses = new Set([
 	"custom-v2-rollback",
 	"pi",
 	"deepseek",
+	"deepseek-vision",
+	"deepseek-vision-routed",
+	"deepseek-vision-text-only",
+	"deepseek-no-images",
 	"deepseek-rejected-direct",
 	"deepseek-rejected-routed",
 	"deepseek-host",

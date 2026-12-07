@@ -3,8 +3,12 @@ import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
-import { openDeepSeekSession } from "@checkfu/deepseek-durable-objects/engine"
-import type { DeepSeekReasoningEffort, DeepSeekStorage } from "@checkfu/deepseek-durable-objects/engine"
+import { DeepSeekImageAdmissionError, openDeepSeekSession } from "@checkfu/deepseek-durable-objects/engine"
+import type {
+	DeepSeekImagesBinding,
+	DeepSeekReasoningEffort,
+	DeepSeekStorage,
+} from "@checkfu/deepseek-durable-objects/engine"
 import { modelToolText } from "../HarnessTools.ts"
 import type { HarnessToolHost } from "../HarnessTools.ts"
 import {
@@ -50,6 +54,8 @@ export const openDeepSeek = async (options: {
 	readonly startPreview?: StartRuntimePreview
 	readonly apiKey: string | null
 	readonly baseUrl: string | null
+	readonly imagesBinding?: DeepSeekImagesBinding
+	readonly maxInputImages?: number
 	readonly modelFetch?: typeof fetch
 	readonly transport?: ProviderTransport
 	readonly usage: {
@@ -74,6 +80,8 @@ export const openDeepSeek = async (options: {
 		sessionId: "checkfu",
 		includeReasoning: true,
 		first,
+		...(options.imagesBinding === undefined ? {} : { imagesBinding: options.imagesBinding }),
+		...(options.maxInputImages === undefined ? {} : { maxInputImages: options.maxInputImages }),
 		...(options.publishedSeed === undefined ? {} : { publishedSeed: options.publishedSeed }),
 		...(options.startPreview === undefined ? {} : { startPreview: options.startPreview }),
 		tools: {
@@ -103,11 +111,16 @@ export const openDeepSeek = async (options: {
 			}),
 	})
 	return {
-		submit: (request, signal) => {
+		submit: async (request, signal) => {
 			const turn = request.effort === undefined
 				? request
 				: { ...request, reasoningEffort: providerEffort[request.effort] }
-			return session.submit(turn, signal)
+			try {
+				await session.submit(turn, signal)
+			} catch (error) {
+				if (!(error instanceof DeepSeekImageAdmissionError)) throw error
+				return failedHarnessTurn(error.code, error.message)
+			}
 		},
 		abort: session.abort,
 		alarm: async () => {},

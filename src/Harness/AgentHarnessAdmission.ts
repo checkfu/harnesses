@@ -100,7 +100,12 @@ export const supportsHarnessModel = (
 	)
 }
 
-const directDeepSeekModels = ["deepseek-flash", "deepseek-v4-pro"] as const
+const directDeepSeekFlash = "deepseek-flash"
+const directDeepSeekModels = [directDeepSeekFlash, "deepseek-v4-pro"] as const
+
+/** The DeepSeek Messages route supports image input on its Flash model. */
+export const deepSeekDirectAcceptsImages = (modelId: string): boolean =>
+	modelId === directDeepSeekFlash
 
 export const DEEPSEEK_HARNESS_MODELS = [
 	...directDeepSeekModels,
