@@ -4,22 +4,23 @@ import { join } from "node:path"
 import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
+import { hostNoteReply, hostNoteResult } from "./conformance/host-tool-result.ts"
 
 const tool = {
-	name: "current_weather",
-	description: "Read the weather.",
+	name: "read_host_note",
+	description: "Read the host's note.",
 	parameters: { type: "object" },
 }
 const toolCall = {
-	id: "weather",
+	id: "note",
 	type: "function",
-	function: { name: tool.name, arguments: '{"city":"Vancouver"}' },
+	function: { name: tool.name, arguments: '{"note":"Vancouver"}' },
 }
 const toolResult = {
 	id: toolCall.id,
 	name: tool.name,
-	arguments: { city: "Vancouver" },
-	text: "sunny",
+	arguments: { note: "Vancouver" },
+	text: hostNoteResult("Vancouver"),
 	is_error: false,
 }
 const token = "fixture-harness-token"
@@ -58,7 +59,7 @@ export const verifyStarter = async ({ compatibilityDate, directory }) => {
 						is_error: false,
 						truncated: false,
 					})
-					return Response.json({ choices: [{ finish_reason: "stop", message: { content: "Sunny." } }] })
+					return Response.json({ choices: [{ finish_reason: "stop", message: { content: hostNoteReply } }] })
 				}
 				return Response.json({
 					choices: [{ finish_reason: "tool_calls", message: { tool_calls: [toolCall] } }],
@@ -81,7 +82,7 @@ export const verifyStarter = async ({ compatibilityDate, directory }) => {
 			step: 1,
 			model: "gpt-4o-mini",
 			system: null,
-			input: "What is the weather?",
+			input: "Read the Vancouver host note.",
 			history: [],
 			tools: [tool],
 			tool_results: [],
@@ -97,7 +98,7 @@ export const verifyStarter = async ({ compatibilityDate, directory }) => {
 		})
 		const reply = await post({ ...step, step: 2, tool_results: [toolResult] }, `Bearer ${token}`)
 		assert.equal(reply.status, 200)
-		assert.deepEqual(await reply.json(), { version: 1, type: "reply", text: "Sunny." })
+		assert.deepEqual(await reply.json(), { version: 1, type: "reply", text: hostNoteReply })
 		assert.equal(dispatched, 2)
 	} finally {
 		await worker?.dispose()

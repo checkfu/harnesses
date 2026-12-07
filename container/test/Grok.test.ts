@@ -8,7 +8,9 @@ import { join } from "node:path"
 import { text } from "node:stream/consumers"
 import { it } from "node:test"
 import type * as Schema from "effect/Schema"
+import { hostNoteReply, hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
 import { runGrokStep } from "../src/Grok.ts"
+import { assertManagedPrompt, decodeChatRequest, managedHostNote } from "./ManagedHostNote.ts"
 import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } from "./NativeDiscovery.ts"
 
 const executable = process.env["CHECKFU_GROK_BUILD_BIN"]
@@ -24,22 +26,42 @@ await it(
 		assert.match(execFileSync(executable, ["--version"], { encoding: "utf8" }), /^grok 2\./u)
 		const model = "fixture/grok"
 		const token = "private-checkfu-relay-token"
-		const receipt = "CHECKFU_COMMITTED_RECEIPT"
-		const calls: Array<string> = []
+		const receipt = hostNoteResult("42")
+		const task = "Look up order 42."
+		const failures: unknown[] = []
+		let taskRequests = 0
+		let titleRequests = 0
+		let committed: ReturnType<typeof managedHostNote> | undefined
 		const ambientRequests: Array<string> = []
 		const gateway = createServer((request, response) => {
 			void (async () => {
 				if (request.url === "/unadmitted") ambientRequests.push(request.url)
+				// Match the native relay's refusal of model discovery. Only completions enter the scenario.
+				if (request.method === "GET" && request.url === "/v1/models") {
+					response.writeHead(request.headers.authorization === `Bearer ${token}` ? 405 : 404).end()
+					return
+				}
+				assert.equal(request.method, "POST")
 				assert.equal(request.url, "/v1/chat/completions")
 				assert.equal(request.headers.authorization, `Bearer ${token}`)
-				const body = await text(request)
-				assertNoAmbientDiscovery(body)
-				calls.push(body)
-				const retained = body.includes(receipt)
-				const title = body.includes('"name":"session_title"')
+				const raw = await text(request)
+				assertNoAmbientDiscovery(raw)
+				const body = decodeChatRequest(raw)
+				const toolNames = body.tools.flatMap(({ type, function: tool }) =>
+					type === "function" && tool !== undefined ? [tool.name] : [],
+				)
+				const title = body.tools.length === 1 && toolNames[0] === "session_title"
+				const completing = committed !== undefined
+				assertManagedPrompt(body, "user_query", task, committed === undefined ? [] : [committed])
+				if (title) {
+					assert.equal(++titleRequests, completing ? 2 : 1)
+				} else {
+					assert.equal(++taskRequests, completing ? 2 : 1)
+					assert.ok(toolNames.includes("CallMcpTool"))
+				}
 				const delta =
-					title || retained
-						? { role: "assistant", content: title ? "Receipt lookup" : receipt }
+					title || completing
+						? { role: "assistant", content: title ? "Receipt lookup" : hostNoteReply }
 						: {
 								role: "assistant",
 								tool_calls: [
@@ -70,10 +92,13 @@ await it(
 					.writeHead(200, { "content-type": "text/event-stream" })
 					.end(
 						frame(delta, null) +
-							frame({}, title || retained ? "stop" : "tool_calls") +
+							frame({}, title || completing ? "stop" : "tool_calls") +
 							"data: [DONE]\n\n",
 					)
-			})().catch(() => response.writeHead(500).end())
+			})().catch((error: unknown) => {
+				failures.push(error)
+				response.writeHead(500).end()
+			})
 		})
 		gateway.listen(0, "127.0.0.1")
 		await once(gateway, "listening")
@@ -92,7 +117,7 @@ await it(
 				model,
 				relay: { baseUrl: new URL("/v1", origin), token },
 				instructions: "Use Checkfu tools for the requested lookup.",
-				input: "Look up order 42.",
+				input: task,
 				history: [],
 				tools: [
 					{
@@ -111,15 +136,21 @@ await it(
 			assert.equal(first.type, "tool_call")
 			assert.equal(first.name, "request_receipt")
 			assert.deepEqual(first.arguments, { order: "42" })
-			const firstStepCalls = calls.length
-			assert.ok(calls.some((body) => body.includes('"name":"CallMcpTool"')))
+			assert.equal(taskRequests, 1)
+			assert.equal(titleRequests, 1)
+			committed = managedHostNote(first, "42")
 			const second = await runGrokStep(
 				{ ...step, results: [{ ...first, text: receipt, isError: false }] },
 				AbortSignal.timeout(50_000),
 			)
-			assert.deepEqual(second, { type: "reply", text: receipt })
-			assert.ok(calls.slice(firstStepCalls).some((body) => body.includes(receipt)))
+			assert.deepEqual(second, { type: "reply", text: hostNoteReply })
+			assert.equal(taskRequests, 2)
+			assert.equal(titleRequests, 2)
 			assert.deepEqual(ambientRequests, [])
+			assert.deepEqual(failures, [])
+		} catch (error) {
+			if (failures.length === 0) throw error
+			throw new AggregateError(failures, "Grok Build did not follow the host tool scenario.", { cause: error })
 		} finally {
 			restore()
 			gateway.closeAllConnections()

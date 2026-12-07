@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { harnessCapabilities, turnOperationId } from "@checkfu/harnesses/session-protocol"
 import { modelResponse } from "../messages.mjs"
 import { conformancePath, durableHarnesses } from "./fixture.mjs"
+import { hostNoteResult } from "./host-tool-result.ts"
 
 const notes = ["Vancouver", "Toronto"]
 const calls = notes.map((note) => ({
@@ -44,7 +45,7 @@ const checkToolExchange = ({ uses, results }, reason) => {
 		const result = results.find(({ tool_use_id }) => tool_use_id === id)
 		assert.ok(result, reason)
 		assert.notEqual(result.is_error, true, reason)
-		assert.match(JSON.stringify(result.content), new RegExp(`Host note ${note} read\\.`, "u"), reason)
+		assert.ok(JSON.stringify(result.content).includes(hostNoteResult(note)), reason)
 	}
 }
 
@@ -60,7 +61,7 @@ const checkPublishedToolExchange = (events, harness) => {
 		const result = results.find(({ tool_use_id }) => tool_use_id === use.tool_use_id)
 		assert.ok(result, harness)
 		assert.equal(result.is_error, false, harness)
-		assert.deepEqual(result.content, [{ type: "text", text: `Host note ${note} read.` }], harness)
+		assert.deepEqual(result.content, [{ type: "text", text: hostNoteResult(note) }], harness)
 	}
 }
 

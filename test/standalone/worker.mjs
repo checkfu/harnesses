@@ -17,6 +17,7 @@ import {
 	conformanceWorkspace,
 	readToolEvents,
 } from "./conformance/fixture.mjs"
+import { hostNoteResult } from "./conformance/host-tool-result.ts"
 import { OpenCodeReceiptProbe, receiptPath } from "./opencode-receipt.mjs"
 
 export { OpenCodeReceiptProbe }
@@ -126,7 +127,7 @@ const workspace = () => ({
 	call: async (_turn, call) => {
 		if (call.name !== "read_host_note") throw new Error("Unexpected workspace tool.")
 		return {
-			content: [{ type: "text", text: `Host note ${decodeNote(call.arguments).note} read.` }],
+			content: [{ type: "text", text: hostNoteResult(decodeNote(call.arguments).note) }],
 			isError: false,
 		}
 	},
