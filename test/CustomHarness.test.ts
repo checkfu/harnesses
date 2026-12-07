@@ -579,7 +579,7 @@ it("never executes a 65th version 1 tool call", async () => {
 	send.mockImplementation(async () => Response.json({ ...call, id: `write-${++index}` }))
 	expect(await open().settle(input, new AbortController().signal)).toMatchObject({
 		ok: false,
-		error: { error_type: "custom_harness_tool_limit" },
+		error: { error_type: "tool_limit", terminal: false },
 	})
 	expect(send).toHaveBeenCalledTimes(65)
 	expect(execute).toHaveBeenCalledTimes(64)

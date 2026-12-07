@@ -86,6 +86,7 @@ export const openNativeHarness = (options: {
 	readonly startPreview?: StartRuntimePreview
 	readonly relay: ReturnType<typeof makeNativeRelay>
 	readonly history: SteppedHarnessContext["history"]
+	readonly toolLimitReached?: SteppedHarnessContext["toolLimitReached"]
 	readonly restoreWorkspace: ReturnType<typeof makeHarnessToolActions>["restoreWorkspace"]
 	readonly toolResultContent?: ReturnType<typeof makeHarnessToolActions>["resultContent"]
 }): HarnessTurnDriver => {
@@ -127,6 +128,7 @@ export const openNativeHarness = (options: {
 			first: options.first,
 			tools: options.tools,
 			history: options.history,
+			...(options.toolLimitReached === undefined ? {} : { toolLimitReached: options.toolLimitReached }),
 			restoreWorkspace: options.restoreWorkspace,
 		},
 		{

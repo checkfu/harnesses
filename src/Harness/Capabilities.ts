@@ -30,23 +30,26 @@ export interface HarnessCapability {
 		| { readonly kind: "endpoint"; readonly managedModelMaximumTokens: number }
 }
 
+const toolLimit = {
+	toolCallsPerTurn: MAX_TOOL_CALLS_PER_TURN,
+	toolCallOverflow: "fail-turn",
+} as const
+
 const stepped = {
+	...toolLimit,
 	images: { user: false, toolResult: false, mcp: "inline-for-vision-model" },
 	subagents: false,
 	reasoningText: false,
 	parallelTools: false,
-	toolCallsPerTurn: MAX_TOOL_CALLS_PER_TURN,
-	toolCallOverflow: "fail-turn",
 	crossTurnToolHistory: false,
 	stepReattach: false,
 	outputCap: { kind: "vendor" },
 } as const
 
 const alternate = {
+	...toolLimit,
 	subagents: false,
 	reasoningText: false,
-	toolCallsPerTurn: MAX_TOOL_CALLS_PER_TURN,
-	toolCallOverflow: "tool-error",
 	crossTurnToolHistory: true,
 	stepReattach: "not-applicable",
 } as const
@@ -54,13 +57,12 @@ const alternate = {
 /** Capabilities of the current runtime paths. Successful runs still depend on the model and route. */
 export const harnessCapabilities = {
 	pi: {
+		...toolLimit,
 		images: { user: true, toolResult: true, mcp: "inline-for-vision-model" },
 		subagents: true,
 		effort: "model",
 		reasoningText: true,
 		parallelTools: true,
-		toolCallsPerTurn: MAX_TOOL_CALLS_PER_TURN,
-		toolCallOverflow: "reject-waiting-call",
 		crossTurnToolHistory: true,
 		stepReattach: "not-applicable",
 		outputCap: { kind: "model", maximumTokens: PI_DEFAULT_MAX_OUTPUT_TOKENS },

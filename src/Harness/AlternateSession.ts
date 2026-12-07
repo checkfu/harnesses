@@ -118,11 +118,7 @@ export const makeAlternateSession = (
 			(id) => fence.isCancelled(id),
 			turnCallLog(sql),
 			hasInlineToolImages,
-			(request) => {
-				if (request.harness === "deepseek" || request.harness === "opencode") {
-					toolLimit.mark(request.operationId)
-				}
-			},
+			(request) => toolLimit.mark(request.operationId),
 		)
 		let managedHost: ReturnType<typeof makeManagedToolHost> | undefined
 		let codeModeHost:
@@ -242,6 +238,7 @@ export const makeAlternateSession = (
 							...(inlineImages ? { toolResultContent: actions.resultContent } : {}),
 							relay,
 							send,
+							toolLimitReached: toolLimit.reached,
 							history: (request) => alternate.history(request),
 							restoreWorkspace: actions.restoreWorkspace,
 						})
@@ -346,6 +343,7 @@ export const makeAlternateSession = (
 						}
 						return openCustomHarness({
 							...host,
+							toolLimitReached: toolLimit.reached,
 							endpoint: custom.endpoint,
 							token: custom.token,
 							...(custom.fetch === undefined ? {} : { send: custom.fetch }),

@@ -7,7 +7,7 @@ import {
 	nativeToolAliases,
 } from "../src/Protocol/Native.ts"
 import type { NativeStepRequest } from "../src/Protocol/Native.ts"
-import { MAX_MESSAGE_TEXT_LENGTH } from "../src/Protocol/Limits.ts"
+import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
 import * as Schema from "effect/Schema"
 import { assert, expect, it, vi } from "vitest"
 import { DatabaseSync } from "node:sqlite"
@@ -227,6 +227,72 @@ it.each([
 )
 
 const atLimit = "x".repeat(MAX_MESSAGE_TEXT_LENGTH)
+
+it.each(["codex", "claude-code", "antigravity", "grok-build"] as const)(
+	"finishes a %s turn at the shared tool limit without dispatching the next tool",
+	async (harness) => {
+		const session = "sess_00000000000000000000000000000000"
+		const first = {
+			harness,
+			operationId: "turn:1",
+			turn: 1,
+			provider: "openrouter",
+			modelId: "fixture/model",
+			system: null,
+			text: "Read the report.",
+			unpublishedOperationIds: [],
+		}
+		const storage = {
+			kv: memoryKv(),
+			sql: { exec: () => [] },
+			transactionSync: <A>(action: () => A) => action(),
+			sync: async () => {},
+			setAlarm: async () => {},
+		}
+		const relay = makeNativeRelay({
+			session,
+			storage,
+			record: { begin: async () => {}, settle: async () => {} },
+		})
+		const execute = vi.fn(async () => ({
+			kind: "result" as const,
+			result: { content: [{ type: "text" as const, text: "Report read." }], isError: false },
+		}))
+		const send = vi.fn(async ({ results }: NativeStepRequest) => ({
+			type: "tool_call" as const,
+			id: `read-${results.length + 1}`,
+			name: "read",
+			arguments: { path: "/report" },
+		}))
+		const driver = () => openNativeHarness({
+			harness,
+			binding: {
+				format: "chat-completions",
+				provider: first.provider,
+				model: first.modelId,
+				endpoint: new URL(providerEndpoint),
+				headers: {},
+			},
+			pricing: providerModelPrice(first.provider, first.modelId),
+			ctx: { id: { name: session }, storage } as unknown as Parameters<typeof openNativeHarness>[0]["ctx"],
+			first,
+			tools: {
+				list: async () => [{ name: "read", description: "Read a report.", parameters: { type: "object" } }],
+				call: execute,
+			},
+			send,
+			relay,
+			history: () => [],
+			restoreWorkspace: () => {},
+		})
+		const signal = AbortSignal.timeout(10_000)
+		const outcome = await driver().settle(first, signal)
+		expect(outcome).toMatchObject({ ok: false, error: { error_type: "tool_limit", terminal: false } })
+		expect(await driver().settle(first, signal)).toEqual(outcome)
+		expect(send).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN + 1)
+		expect(execute).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN)
+	},
+)
 
 it.each([false, true])(
 	"retains a settled refusal without an engine result (truncated: %s)",

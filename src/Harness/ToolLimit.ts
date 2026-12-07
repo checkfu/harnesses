@@ -8,7 +8,7 @@ export const ToolLimitMarker = Schema.Literal(true)
 export const TOOL_LIMIT_MESSAGE = "The harness reached its tool call limit."
 
 export const toolLimitFailure = (usage?: ModelUsage) =>
-	failedHarnessTurn("tool_limit", TOOL_LIMIT_MESSAGE, true, usage)
+	failedHarnessTurn("tool_limit", TOOL_LIMIT_MESSAGE, false, usage)
 
 export const toolLimitLog = (kv: Pick<DurableObjectStorage["kv"], "get" | "put">) => {
 	const key = (operationId: string) => `harness-tool-limit:${operationId}`

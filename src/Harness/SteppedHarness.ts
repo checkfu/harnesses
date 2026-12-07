@@ -17,6 +17,7 @@ import { failedHarnessTurn, interruptedTurn } from "./HarnessTurn.ts"
 import type { HarnessTurnDriver } from "./HarnessTurn.ts"
 import { toolError } from "./ToolActions.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
+import { toolLimitFailure } from "./ToolLimit.ts"
 
 const RECOVERY_ALARM_DELAY_MS = 5000
 const MAX_HISTORY_BYTES = 128 * 1024
@@ -101,6 +102,7 @@ export interface SteppedHarnessContext {
 	readonly first: HarnessTurnRequest
 	readonly tools: HarnessToolHost
 	readonly history: (request: HarnessTurnRequest) => StepRequest["history"]
+	readonly toolLimitReached?: (operation: string) => boolean
 	readonly restoreWorkspace: ReturnType<typeof makeHarnessToolActions>["restoreWorkspace"]
 }
 
@@ -174,6 +176,7 @@ export const openSteppedHarness = (
 		submit: async () => {},
 		settle: async (request, signal, segment = 1) => {
 			const key = attemptKey(request.operationId)
+			const toolLimitReached = () => options.toolLimitReached?.(request.operationId) === true
 			const read = () => storage.kv.get<Cursor>(key)
 			const write = <State extends Cursor>(state: State) => {
 				storage.kv.put(key, state)
@@ -211,6 +214,7 @@ export const openSteppedHarness = (
 			let cursor: Cursor | undefined = read()
 			try {
 				assertActive()
+				if (toolLimitReached()) return finish(toolLimitFailure())
 				// Older custom cursors stored workspace results before the shared journal existed.
 				if (cursor !== undefined && "progress" in cursor) {
 					for (const { wire, taskId } of cursor.progress.results) {
@@ -297,7 +301,7 @@ export const openSteppedHarness = (
 								return finish(response)
 							}
 							if (progress.results.length >= transport.maximumCalls) {
-								return finish(error("tool_limit", "The harness reached its tool call limit."))
+								return finish(toolLimitFailure())
 							}
 							if (
 								!progress.prompt.tools.some(({ name }) => name === response.name) ||
@@ -332,6 +336,7 @@ export const openSteppedHarness = (
 								signal,
 							)
 							assertActive()
+							if (toolLimitReached()) return finish(toolLimitFailure())
 							if (resolution.kind === "paused") {
 								const action = cursor.status === "paused" ? cursor.action : resolution.action
 								if (

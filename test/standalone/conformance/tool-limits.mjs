@@ -108,7 +108,7 @@ export const makeToolLimitConformance = () => {
 				if (scenario.exhausted === true) {
 					assert.equal(outcome.ok, false, label)
 					assert.equal(outcome.error.error_type, "tool_limit", label)
-					assert.equal(outcome.error.terminal, true, label)
+					assert.equal(outcome.error.terminal, false, label)
 					const segmentRequests = scenario.requests - (scenario.pending?.requests ?? 0)
 					assert.equal(outcome.error.model_usage?.input_tokens ?? 0, 19 * segmentRequests, label)
 					assert.equal(outcome.error.model_usage?.output_tokens ?? 0, 7 * segmentRequests, label)
