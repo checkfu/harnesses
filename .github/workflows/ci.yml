@@ -80,6 +80,7 @@ jobs:
       - name: Run Checkfu's typecheck and API tests on it
         working-directory: checkfu
         run: |
+          (cd "$RUNNER_TEMP/pack" && sha256sum -c SHA256SUMS && cat SHA256SUMS)
           tarball="$(ls "$RUNNER_TEMP"/pack/*.tgz)"
           jq --tab --arg pin "file:$tarball" '.workspaces.catalog["@checkfu/harnesses"] = $pin' package.json > package.next.json
           mv package.next.json package.json
