@@ -25,8 +25,10 @@ import * as Schema from "effect/Schema"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { rolldown } from "rolldown"
 import { makeApprovalConformance } from "./conformance/approvals.mjs"
-import { conformanceModelRoute } from "./conformance/fixture.mjs"
+import baseline from "./conformance/baseline.json" with { type: "json" }
+import { conformanceModelRoute, steppedHarnesses } from "./conformance/fixture.mjs"
 import { makeDurableConformance } from "./conformance/in-do.mjs"
+import { makeSteppedConformance } from "./conformance/stepped.mjs"
 import { makeToolLimitConformance } from "./conformance/tool-limits.mjs"
 import knownGaps from "./conformance/known-gaps.json" with { type: "json" }
 import { modelResponse, piPausePrompt } from "./messages.mjs"
@@ -174,6 +176,7 @@ const conformance = {
 	tools: makeDurableConformance(),
 	approvals: makeApprovalConformance(),
 	limits: makeToolLimitConformance(),
+	stepped: makeSteppedConformance(),
 }
 const startWorker = (path = script, bindImages = true) =>
 	new Miniflare(
@@ -191,7 +194,11 @@ const startWorker = (path = script, bindImages = true) =>
 			outboundService: async (request) => {
 				const { origin } = new URL(request.url)
 				const route = conformanceModelRoute(origin)
-				if (route !== undefined) return conformance[route.suite].fetch(route.harness, request)
+				if (route !== undefined) {
+					return steppedHarnesses.includes(route.harness)
+						? conformance.stepped.fetch(route.suite, route.harness, request)
+						: conformance[route.suite].fetch(route.harness, request)
+				}
 				if (origin === "https://provider.invalid") {
 					const payload = await request.clone().json()
 					const body = JSON.stringify(payload)
@@ -911,12 +918,21 @@ try {
 	const send = (path, body) => post(worker, path, body)
 	const toolGaps = await conformance.tools.verify(send, restart)
 	const approvalGaps = await conformance.approvals.verify(send, restart)
+	const steppedResult = await conformance.stepped.verify(send, restart)
 	assert.deepEqual(
-		[...toolGaps, ...approvalGaps].sort(),
+		[...toolGaps, ...approvalGaps, ...steppedResult.gaps].sort(),
 		knownGaps.map(({ harness, capability }) => `${harness}.${capability}`).sort(),
 		"The executed conformance gaps changed.",
 	)
 	await conformance.limits.verify(send, restart)
+	assert.ok(
+		steppedResult.passed >= baseline.steppedPassed,
+		`Stepped conformance pass count regressed: ${steppedResult.passed} < ${baseline.steppedPassed}`,
+	)
+	assert.ok(
+		knownGaps.length <= baseline.maxKnownGaps,
+		`Conformance known gaps increased: ${knownGaps.length} > ${baseline.maxKnownGaps}`,
+	)
 	await verifyNativeStepReceipts({
 		dispatch: (path, options) => worker.dispatchFetch("http://standalone.test" + path, options),
 		send,
