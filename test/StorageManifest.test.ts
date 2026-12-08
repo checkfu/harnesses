@@ -42,6 +42,71 @@ it("lists each declared Pi document once", () => {
 	expect(Object.isFrozen(harnessStorageManifest)).toBe(true)
 })
 
+it("round-trips tool receipts and parked custom steps written by Harnesses 0.0.32", () => {
+	const call = {
+		type: "tool_call",
+		id: "existing_tool",
+		name: "lookup_file",
+		arguments: { path: "retained.txt" },
+	}
+	const records = [
+		{
+			id: "harness-record:native-step-receipt",
+			stored: {
+				id: "117bd72b-dc39-42d7-917a-277756a9e0c0",
+				result: { ...call, thinking: "Context from the previous worker" },
+			},
+		},
+		{
+			id: "harness-record:custom-step-v2",
+			stored: {
+				status: "started",
+				v2: {
+					status: "paused",
+					progress: {
+						prompt: {
+							session_id: "old_session",
+							operation_id: "old_operation",
+							model: "scripted",
+							system: null,
+							input: "Look up my file",
+							history: [],
+							tools: [{ name: "lookup_file", description: "Read a file.", parameters: {} }],
+						},
+						protocol: { version: 2, endpointDigest: "1".repeat(64) },
+						results: [
+							{
+								wire: {
+									id: "previous_call",
+									name: "read_context",
+									arguments: {},
+									text: "Existing context.",
+									is_error: false,
+								},
+							},
+						],
+					},
+					call,
+					action: {
+						tool_use_id: call.id,
+						awaits: "confirmation",
+						name: call.name,
+						mcp_server_name: "",
+						input: call.arguments,
+					},
+				},
+			},
+		},
+	]
+	for (const { id, stored } of records) {
+		const shape = harnessStorageManifest.find((entry) => entry.id === id)
+		if (shape === undefined) throw new Error(`Missing persisted ${id} schema`)
+		const codec = Schema.toCodecJson(shape.schema)
+		const decoded = Schema.decodeUnknownSync(codec, { onExcessProperty: "error" })(stored)
+		expect(Schema.encodeUnknownSync(codec)(decoded), id).toEqual(stored)
+	}
+})
+
 it.effect(
 	"round-trips the current Pi document envelopes and rejects invalid metadata and values",
 	() =>
