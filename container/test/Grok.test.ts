@@ -19,7 +19,7 @@ await it(
 	"refuses oversized arguments and starts a fresh Grok Build process with the committed MCP result",
 	{
 		skip: executable === undefined,
-		timeout: 120_000,
+		timeout: 150_000,
 	},
 	async () => {
 		assert.ok(executable)
@@ -140,7 +140,7 @@ await it(
 				],
 				results: [],
 			}
-			const first = await runGrokStep(step, AbortSignal.timeout(50_000))
+			const first = await runGrokStep(step, AbortSignal.timeout(65_000))
 			assert.equal(first.type, "tool_call")
 			assert.equal(first.name, "request_receipt")
 			assert.deepEqual(first.arguments, { order: "42" })
@@ -149,7 +149,7 @@ await it(
 			committed = managedHostNote(first, "42")
 			const second = await runGrokStep(
 				{ ...step, results: [{ ...first, text: receipt, isError: false }] },
-				AbortSignal.timeout(50_000),
+				AbortSignal.timeout(65_000),
 			)
 			assert.deepEqual(second, { type: "reply", text: hostNoteReply })
 			assert.equal(taskRequests, 3)

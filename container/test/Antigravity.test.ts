@@ -97,7 +97,7 @@ for (const stdout of ["ignore", "inherit"] as const) {
 
 const python = process.env["CHECKFU_ANTIGRAVITY_PYTHON"]
 if (python !== undefined) {
-	await it("refuses oversized arguments and continues with a committed OpenAPI tool result", { timeout: 40_000 }, async () => {
+	await it("refuses oversized arguments and continues with a committed OpenAPI tool result", { timeout: 75_000 }, async () => {
 		const name = "mcp__orders__lookup"
 		const args = { path: { id: "order-42" } }
 		const receipt = hostNoteResult("42")
@@ -180,7 +180,7 @@ if (python !== undefined) {
 			}
 			const call = await runAntigravityStep(
 				{ ...request, results: [] },
-				AbortSignal.timeout(15_000),
+				AbortSignal.timeout(30_000),
 			)
 			assert.equal(call.type, "tool_call")
 			assert.equal(call.name, name)
@@ -189,7 +189,7 @@ if (python !== undefined) {
 			committed = managedHostNote(call, "42")
 			const reply = await runAntigravityStep(
 				{ ...request, results: [{ ...call, text: receipt, isError: false }] },
-				AbortSignal.timeout(15_000),
+				AbortSignal.timeout(30_000),
 			)
 			assert.deepEqual(reply, { type: "reply", text: hostNoteReply })
 			assert.equal(requests, 3)

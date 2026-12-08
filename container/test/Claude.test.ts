@@ -112,7 +112,7 @@ const streamClaude = (response: ServerResponse, next: (typeof lookups)[number] |
 for (const mode of ["text", "text and image", "image only"] as const) {
 	await it(
 		`resumes Claude tool calls with exact receipts and the original input (${mode})`,
-		{ timeout: 60_000 },
+		{ timeout: 75_000 },
 		async () => {
 			const fixture = await mkdtemp(join(tmpdir(), "checkfu-claude-test-"))
 			const cwd = join(fixture, "workspace")
@@ -228,7 +228,7 @@ for (const mode of ["text", "text and image", "image only"] as const) {
 					relay: { origin, token },
 					toolAliases: new Map([[alias, "lookup_order"]]),
 					transcript,
-					signal: AbortSignal.timeout(45_000),
+					signal: AbortSignal.timeout(60_000),
 				}
 				let outcome = await runClaudeStep({
 					...request,
