@@ -7,7 +7,7 @@ export const PROVIDER_FAILURE_MESSAGE = "The model provider returned an error."
 
 export const MAX_PROVIDER_FAILURE_TEXT_LENGTH = 500
 
-export type ProviderFailureType =
+type ProviderFailureType =
 	| "model_rate_limited_error"
 	| "model_overloaded_error"
 	| "model_request_failed_error"
@@ -137,8 +137,8 @@ export const classifyProviderFailure = (input: ProviderFailureInput): ProviderFa
 	return { ...kind, message: text.length === 0 ? `${head}.` : `${head}: ${text}` }
 }
 
-export const PROVIDER_STATUS_DIAGNOSTIC = "checkfu.provider_status"
-export const PROVIDER_FAILURE_DIAGNOSTIC = "checkfu.provider_failure"
+const PROVIDER_STATUS_DIAGNOSTIC = "checkfu.provider_status"
+const PROVIDER_FAILURE_DIAGNOSTIC = "checkfu.provider_failure"
 
 const FAILURE_TYPES: ReadonlySet<string> = new Set<ProviderFailureType>([
 	"model_rate_limited_error",

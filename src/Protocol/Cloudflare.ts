@@ -1,7 +1,5 @@
 import type * as Workers from "@cloudflare/workers-types"
 
-export type { AlarmInvocationInfo } from "@cloudflare/workers-types"
-
 declare global {
 	interface DurableObjectState<Props = unknown> {}
 }

@@ -59,11 +59,7 @@ export type { ModelPriceEvidence } from "./Pricing.ts"
 export { observeProviderRequests } from "./RequestObserver.ts"
 export type { ProviderRequestObserver } from "./RequestObserver.ts"
 
-export {
-	CUSTOM_PROVIDERS_ENV,
-	parseCustomProvidersManifest,
-	utf8ByteLength,
-} from "./CustomProviders.ts"
+export { parseCustomProvidersManifest } from "./CustomProviders.ts"
 
 export {
 	createNoRedirectProviderFetch,
@@ -76,7 +72,6 @@ export {
 	createOpenAIResponsesWire,
 	createWireFormatStreams,
 } from "./WireFormats.ts"
-export type { WireFormatOptions } from "./WireFormats.ts"
 
 const isWireFormatModel = (model: Model<Api>): model is Model<WireFormat> =>
 	hasApi(model, "anthropic-messages") ||

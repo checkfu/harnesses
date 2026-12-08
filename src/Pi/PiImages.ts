@@ -12,7 +12,7 @@ export interface ImageRefusal {
 
 type ImageBytes = Pick<HarnessImage, "data"> & { readonly media_type: string }
 
-export const imageContent = (images: ReadonlyArray<ImageBytes>): Array<ImageContent> =>
+const imageContent = (images: ReadonlyArray<ImageBytes>): Array<ImageContent> =>
 	images.map(({ media_type, data }) => ({ type: "image", data, mimeType: media_type }))
 
 export const contentWithImages = (

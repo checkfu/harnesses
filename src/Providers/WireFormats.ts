@@ -17,7 +17,7 @@ import {
 	ANTHROPIC_SENSITIVE_ERROR,
 	OPENAI_COMPLETIONS_CONTENT_FILTER_ERROR,
 	OPENAI_INCOMPLETE_CONTENT_FILTER_ERROR,
-	OPENAI_REFUSAL_ERROR,
+	DEFAULT_REFUSAL_TEXT,
 	isRefusalAssistantMessage,
 } from "./Refusals.ts"
 import { orderedResponsesToolContent } from "./ResponsesToolContent.ts"
@@ -326,7 +326,7 @@ const runOpenAIResponsesRefusalGuard = (
 							content: refusalText.length > 0 ? [{ type: "text", text: refusalText }] : [],
 							stopReason: "error",
 							rawStopReason: "refusal",
-							errorMessage: OPENAI_REFUSAL_ERROR,
+							errorMessage: DEFAULT_REFUSAL_TEXT,
 						},
 					})
 				} else if (event.type === "done" && isRefusalAssistantMessage(event.message)) {
@@ -489,7 +489,7 @@ const runOpenAICompletionsRefusalGuard = (
 							content: refusalText.length > 0 ? [{ type: "text", text: refusalText }] : [],
 							stopReason: "error",
 							rawStopReason: "refusal",
-							errorMessage: OPENAI_REFUSAL_ERROR,
+							errorMessage: DEFAULT_REFUSAL_TEXT,
 						},
 					})
 				} else if (event.type === "done" && isRefusalAssistantMessage(event.message)) {

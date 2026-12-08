@@ -16,7 +16,7 @@ import { truncateText } from "../../Protocol/TextBounds.ts"
 const UNCONFIRMED_CRASH_TEXT =
 	"The harness container ended before reporting a result for this tool call."
 
-export const ObservedToolRecord = Schema.Struct({
+const ObservedToolRecord = Schema.Struct({
 	taskId: Schema.Int.check(Schema.isGreaterThan(0)),
 	rawId: Schema.String,
 	name: Schema.String,
@@ -33,7 +33,7 @@ export const ObservedToolRecord = Schema.Struct({
 		}),
 	),
 })
-export type ObservedToolRecord = typeof ObservedToolRecord.Type
+type ObservedToolRecord = typeof ObservedToolRecord.Type
 
 export const ObservedToolLedgerSnapshot = Schema.Struct({
 	turn: Schema.Int.check(Schema.isGreaterThan(0)),
@@ -43,14 +43,14 @@ export const ObservedToolLedgerSnapshot = Schema.Struct({
 })
 export type ObservedToolLedgerSnapshot = typeof ObservedToolLedgerSnapshot.Type
 
-export interface ObservedToolStartInput {
+interface ObservedToolStartInput {
 	readonly rawId: string
 	readonly name: string
 	readonly input: Schema.JsonObject
 	readonly subagentId?: string
 }
 
-export interface ObservedToolResultInput {
+interface ObservedToolResultInput {
 	readonly rawId: string
 	readonly text: string
 	readonly isError: boolean
@@ -59,7 +59,7 @@ export interface ObservedToolResultInput {
 	readonly usePublished?: true
 }
 
-export type ObservedToolAdmission =
+type ObservedToolAdmission =
 	| { readonly allowed: true; readonly taskId: number; readonly toolUseId: string }
 	| { readonly allowed: false; readonly reason: "tool_limit_exceeded" }
 

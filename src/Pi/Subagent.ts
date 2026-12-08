@@ -33,9 +33,7 @@ import type { SubagentAgent, Subagents } from "../Protocol/Subagents.ts"
 import { toolUseId } from "../Protocol/ToolEventBounds.ts"
 import type { McpToolOf } from "../Protocol/ToolEventBounds.ts"
 
-export { SUBAGENT_TOOL_NAME, SubagentDoc }
-
-export const SUBAGENT_EXTENSION = "checkfu.subagent"
+const SUBAGENT_EXTENSION = "checkfu.subagent"
 export const SUBAGENT_MEMO = "checkfu.subagent"
 
 const SUBAGENT_NOTE =

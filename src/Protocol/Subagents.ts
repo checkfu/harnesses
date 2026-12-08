@@ -6,8 +6,8 @@ import { AgentEffort } from "./ModelEffort.ts"
 export const SUBAGENT_TOOL_NAME = "subagent"
 export const MAX_CONCURRENT_SUBAGENTS = 8
 export const MAX_SUBAGENT_AGENTS = 8
-export const MAX_SUBAGENT_NAME_LENGTH = 64
-export const MAX_SUBAGENT_DESCRIPTION_LENGTH = 1024
+const MAX_SUBAGENT_NAME_LENGTH = 64
+const MAX_SUBAGENT_DESCRIPTION_LENGTH = 1024
 export const MAX_SUBAGENT_TOOL_ROUNDS = 32
 
 /** Another agent the model can delegate to: its own prompt, model, effort and built-in tools. */
