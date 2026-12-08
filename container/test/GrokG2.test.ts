@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { text } from "node:stream/consumers"
 import { it } from "node:test"
 import type * as Schema from "effect/Schema"
+import { GROK_NATIVE_TOOL_NAMES } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { runGrokStep } from "../src/Grok.ts"
 import { decodeChatRequest } from "./ManagedHostNote.ts"
 
@@ -56,6 +57,12 @@ await it(
 						toolNames.some((n) => n.toLowerCase().includes("websearch") || n === "web_search"),
 						false,
 						`Web search must be disabled when allowWebSearch is false: ${toolNames.join(",")}`,
+					)
+					const unlisted = toolNames.filter((name) => !GROK_NATIVE_TOOL_NAMES.has(name))
+					assert.deepEqual(
+						unlisted,
+						[],
+						`Every built-in Grok tool must be admitted by GROK_NATIVE_TOOL_NAMES: ${unlisted.join(",")}`,
 					)
 				}
 				const replyText = isTitle
