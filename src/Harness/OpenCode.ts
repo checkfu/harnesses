@@ -18,7 +18,8 @@ import type { HarnessTurnRequest } from "./TurnContract.ts"
 import type { StartRuntimePreview } from "./TurnPreviews.ts"
 import { watchOpenCodePreviews } from "./OpenCodePreviews.ts"
 import { modelToolText } from "./HarnessTools.ts"
-import type { HarnessToolHost } from "./HarnessTools.ts"
+import type { WorkspaceToolCall } from "../Workspace/Tools.ts"
+import type { HarnessToolHost, HarnessToolOutcome } from "./HarnessTools.ts"
 import { failedHarnessTurn, interruptedTurn, nativeOperationId } from "./HarnessTurn.ts"
 import type { HarnessTurnDriver } from "./HarnessTurn.ts"
 import { TOOL_LIMIT_MESSAGE, toolLimitFailure } from "./ToolLimit.ts"
@@ -26,6 +27,7 @@ import {
 	openCodeOperationOf,
 	openCodeToolContent,
 	openCodeToolPauses,
+	recoverOpenCodeTools,
 } from "./OpenCodeToolPauses.ts"
 
 const PROVIDER = "checkfu"
@@ -63,6 +65,12 @@ export const openOpenCode = async (options: {
 	readonly first: HarnessTurnRequest
 	readonly publishedSeed?: ReadonlyArray<PublishedTurn>
 	readonly tools: HarnessToolHost
+	readonly recoverTool: (
+		request: HarnessTurnRequest,
+		call: WorkspaceToolCall,
+		signal: AbortSignal,
+		scope?: "active" | "history",
+	) => Promise<Extract<HarnessToolOutcome, { kind: "result" }> | undefined>
 	readonly toolLimitReached: (operationId: string) => boolean
 	readonly startPreview?: StartRuntimePreview
 	readonly apiKey: string | null
@@ -102,6 +110,18 @@ export const openOpenCode = async (options: {
 		toolLimitReached: options.toolLimitReached,
 		scheduleRecovery: () => receiptRecovery.schedule(),
 	})
+	const recoverTools = async (request: SessionRequest, boundary: string | undefined) => {
+		const operation = openCodeOperationOf(boundary)
+		if (operation === undefined || boundary === undefined || !pauses.ownsRequest(operation, boundary)) return undefined
+		const signal = new AbortController().signal
+		return recoverOpenCodeTools(request, boundary, pauses.messageOwner, async (source, call) => {
+			const id = openCodeOperationOf(source)
+			const owner = id === undefined ? undefined : options.readRequest(id)
+			return owner === undefined
+				? undefined
+				: options.recoverTool(owner, call, signal, source === boundary ? "active" : "history")
+		})
+	}
 	const foregroundContext = async (request: SessionRequest) => {
 		if (request.sessionID !== ROOT_SESSION) {
 			return
@@ -109,11 +129,12 @@ export const openOpenCode = async (options: {
 		const boundary = pauses.requestMessageId(request)
 		const operation = openCodeOperationOf(boundary)
 		// Protect pending tool markers before deciding whether the model may continue.
-		const imageErrors = await pauses.protect(request)
+		const recovered = await recoverTools(request, boundary)
+		const imageErrors = await pauses.protect(request, recovered?.recovered)
 		if (operation !== undefined && options.toolLimitReached(operation)) {
 			throw new Error(TOOL_LIMIT_MESSAGE)
 		}
-		usage.mark(request, boundary, imageErrors)
+		usage.mark(request, boundary, imageErrors, recovered?.assistant)
 		const admitted = operation === undefined ? undefined : options.readRequest(operation)
 		if (admitted?.effort !== undefined) {
 			request.options.effort = admitted.effort
@@ -266,7 +287,10 @@ export const openOpenCode = async (options: {
 							await context.session.hook("context", foregroundContext)
 							await context.session.hook("compaction", async (request) => {
 								const boundary = pauses.requestMessageId(request)
-								const imageErrors = await pauses.protect(request)
+								const recovered = request.sessionID === ROOT_SESSION
+									? await recoverTools(request, boundary)
+									: undefined
+								const imageErrors = await pauses.protect(request, recovered?.recovered)
 								if (request.sessionID !== ROOT_SESSION || boundary === undefined) {
 									return
 								}
@@ -282,7 +306,8 @@ export const openOpenCode = async (options: {
 								// Compaction replaces the user message with its checkpoint. Preserve that
 								// checkpoint's exact turn segment for the foreground request and recovery.
 								pauses.recordCompactionOwner(checkpoint.id, boundary)
-								usage.mark(request, boundary, imageErrors)
+								usage.mark(request, boundary, imageErrors,
+									recovered?.assistant === undefined ? undefined : `compaction:${recovered.assistant}`)
 							})
 							currentRegistry.reload = () => context.tool.reload()
 							await context.tool.transform((editor) => {
@@ -561,6 +586,7 @@ export const openOpenCode = async (options: {
 				})
 				const message = `msg_${id}`
 				const ending = usage.endingOf(message)
+				if (ending?.type === "interrupted_recovery") return interruptedTurn
 				if (outcome.kind === "settled" && options.toolLimitReached(request.operationId)) {
 					const receipt = await receiptOf(message, signal)
 					signal.throwIfAborted()

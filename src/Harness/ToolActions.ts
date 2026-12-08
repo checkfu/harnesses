@@ -678,6 +678,7 @@ export const makeHarnessToolActions = (
 		request: HarnessTurnRequest,
 		call: WorkspaceToolCall,
 		signal: AbortSignal,
+		scope: "active" | "history" = "active",
 	): Promise<Extract<HarnessToolOutcome, { kind: "result" }> | undefined> => {
 		const serialized = JSON.stringify(call.arguments)
 		const inputHash = serialized.length > MAX_TOOL_INPUT_JSON_LENGTH ? await hashInput(serialized) : undefined
@@ -694,7 +695,7 @@ export const makeHarnessToolActions = (
 				(row.inputHash === undefined ? JSON.stringify(row.input) !== serialized : row.inputHash !== inputHash)
 			) return undefined
 			if (row.state === "finished") return toolResult(row.result, row.truncated)
-			if (row.state !== "running" || executing.has(id) || row.tool.resumable === true) return undefined
+			if (scope === "history" || row.state !== "running" || executing.has(id) || row.tool.resumable === true) return undefined
 			const { result, truncated } = finish(id, row, unknownResult(isMcpTool(row.tool)))
 			return toolResult(result, truncated)
 		})

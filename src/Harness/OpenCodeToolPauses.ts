@@ -1,10 +1,11 @@
+import * as Schema from "effect/Schema"
 import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
 import type { SessionRequest } from "@opencode/plugin/promise/session"
 import type { Result } from "@opencode/plugin/promise/tool"
 import type { HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import type { WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
 import { modelToolContent, modelToolText } from "./HarnessTools.ts"
-import type { HarnessToolHost } from "./HarnessTools.ts"
+import type { HarnessToolHost, HarnessToolOutcome } from "./HarnessTools.ts"
 import { nativeOperationId } from "./HarnessTurn.ts"
 import type { HarnessParkedOutcome } from "./HarnessTurn.ts"
 import { openCodeImageFingerprint, openCodeProviderToolId } from "./OpenCodeImageResults.ts"
@@ -79,6 +80,63 @@ const markerOf = ({ result }: OpenCodeToolResult): string | undefined => {
 	return value?.startsWith(markerPrefix) === true ? value : undefined
 }
 
+type RecoveredTool = Extract<HarnessToolOutcome, { kind: "result" }>
+const interruptedResult = Schema.is(Schema.Struct({
+	type: Schema.Literal("error"),
+	value: Schema.Struct({ error: Schema.Struct({ type: Schema.Literal("aborted") }) }),
+}))
+const hasToolInput = Schema.is(Schema.JsonObject)
+
+export const recoverOpenCodeTools = async (
+	request: Pick<SessionRequest, "messages">,
+	boundary: string,
+	messageOwner: (id: string | undefined) => string | undefined,
+	recover: (owner: string, call: WorkspaceToolCall) => Promise<RecoveredTool | undefined>,
+): Promise<{ assistant?: string; recovered: ReadonlyMap<OpenCodeToolResult, RecoveredTool> } | undefined> => {
+	let owner: string | undefined
+	let assistant: Extract<SessionRequest["messages"][number], { role: "assistant" }> | undefined
+	let lastToolAssistant: string | undefined
+	const activeRecoveries = new Set<string>()
+	const recovered = new Map<OpenCodeToolResult, RecoveredTool>()
+	for (const message of request.messages) {
+		if (message.role === "user") {
+			const origin = messageOwner(message.id)
+			if (origin !== undefined) {
+				owner = origin
+				assistant = undefined
+			}
+		} else if (message.role === "assistant") {
+			assistant = message
+		} else if (message.role === "tool" && owner !== undefined && assistant?.id !== undefined) {
+			if (owner === boundary) lastToolAssistant = assistant.id
+			for (const part of message.content) {
+				if (!interruptedResult(part.result)) continue
+				const calls = assistant.content.filter((entry) =>
+					entry.type === "tool-call" && entry.id === part.id && entry.name === part.name)
+				const call = calls[0]
+				if (calls.length !== 1 || call?.type !== "tool-call" || !hasToolInput(call.input)) {
+					if (owner !== boundary) continue
+					throw new Error("OpenCode could not identify the interrupted tool call.")
+				}
+				const outcome = await recover(owner, { id: `${assistant.id}:${part.id}`, name: part.name, arguments: call.input })
+				if (outcome === undefined) {
+					if (owner !== boundary) continue
+					throw new Error("OpenCode could not recover the interrupted tool receipt.")
+				}
+				recovered.set(part, outcome)
+				if (owner === boundary) activeRecoveries.add(assistant.id)
+			}
+		}
+	}
+	if (recovered.size === 0) return undefined
+	return {
+		recovered,
+		...(lastToolAssistant !== undefined && activeRecoveries.has(lastToolAssistant)
+			? { assistant: lastToolAssistant }
+			: {}),
+	}
+}
+
 export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => {
 	const gates = new Map<string, PromiseWithResolvers<ReadonlyArray<string>>>()
 	const segment = (operation: string) => storage.kv.get<Segment>(segmentKey(operation))
@@ -110,7 +168,10 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 		}
 		return gate
 	}
-	const protect = async (request: Pick<SessionRequest, "messages">) => {
+	const protect = async (
+		request: Pick<SessionRequest, "messages">,
+		recovered?: ReadonlyMap<OpenCodeToolResult, RecoveredTool>,
+	) => {
 		const operation = active()
 		const origin = openCodeOperationOf(requestMessageId(request))
 		const owner = origin ?? operation
@@ -137,26 +198,22 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 				return [message]
 			}
 			const content = message.content.map((part): OpenCodeToolResult => {
+				const repair = recovered?.get(part)
 				const marker = markerOf(part)
-				if (marker === undefined) {
-					return part
-				}
-				const saved = checkpoint(marker)
-				if (saved === undefined) {
-					return part
-				}
-				if (saved.nativeId !== part.id) {
+				const saved = marker === undefined ? undefined : checkpoint(marker)
+				if (saved !== undefined && saved.nativeId !== part.id) {
 					throw new Error("OpenCode managed tool checkpoint has a mismatched native tool ID.")
 				}
-				if (saved.result === undefined) {
+				if (marker !== undefined && saved !== undefined && saved.result === undefined) {
 					if (operation === undefined || saved.operation !== operation) {
 						throw new Error("An unresolved OpenCode tool belongs to another turn.")
 					}
 					pending.add(marker)
 					return part
 				}
-				const result = saved.result
-				const content = openCodeToolContent(result)
+				const result = repair?.result ?? saved?.result
+				if (result === undefined) return part
+				const content = openCodeToolContent(result, repair?.truncated)
 				const restored: OpenCodeToolResult = {
 					...part,
 					result: typeof content === "string"

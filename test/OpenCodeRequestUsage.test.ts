@@ -136,6 +136,37 @@ it("restores only the matching image error and never forwards private request me
 	}
 })
 
+it("blocks a restarted tool continuation after its first network dispatch", async () => {
+	const storage = receiptStorage()
+	const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+	const entered = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+		entered.resolve()
+		await release.promise
+		return providerMessage("end_turn")
+	})
+	const metadata = JSON.stringify([message, [], "assistant-that-called-the-tool"])
+	const original = transport(record, storage)
+	const pending = original.fetch(request(undefined, metadata))
+	try {
+		await entered.promise
+		const reopened = transport(record, storage)
+		const duplicate = await reopened.fetch(request(undefined, metadata))
+		expect(duplicate.status).toBe(400)
+		const afterReceiptLoss = transport(record, storage)
+		expect(afterReceiptLoss.endingOf(message)).toEqual({ type: "interrupted_recovery" })
+		expect(afterReceiptLoss.endingOf("msg_turn-2")).toBeUndefined()
+		expect(record.begin).toHaveBeenCalledTimes(1)
+		expect(fetcher).toHaveBeenCalledTimes(1)
+	} finally {
+		release.resolve()
+		await (await pending).text()
+		fetcher.mockRestore()
+	}
+	expect(record.settle).toHaveBeenCalledTimes(1)
+})
+
 it("recovers a projected provider cap only for its completed segment", async () => {
 	const storage = receiptStorage()
 	const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
@@ -172,17 +203,19 @@ it("retains a confirmed provider refusal on reopen and only allows the next turn
 		.spyOn(globalThis, "fetch")
 		.mockResolvedValueOnce(providerMessage("refusal"))
 		.mockResolvedValueOnce(providerMessage("end_turn"))
+	const metadata = JSON.stringify([message, [], "assistant-that-called-the-tool"])
 	try {
 		const original = transport(record, storage)
-		expect(await (await original.fetch(request())).text()).toContain('"stop_reason":"refusal"')
+		expect(await (await original.fetch(request(undefined, metadata))).text()).toContain('"stop_reason":"refusal"')
 		const restarted = transport(record, storage, [owner, next])
 		expect(restarted.endingOf(message)).toEqual({
 			type: "refusal",
 			text: "The model refused to complete the request.",
 		})
-		const retried = await restarted.fetch(request())
+		const retried = await restarted.fetch(request(undefined, metadata))
 		expect(retried.status).toBe(400)
 		await retried.body?.cancel()
+		expect(restarted.endingOf(message)?.type).toBe("refusal")
 		expect(fetcher).toHaveBeenCalledTimes(1)
 		expect(record.settle).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({ usage_known: true, input_tokens: 19, output_tokens: 7 }),
