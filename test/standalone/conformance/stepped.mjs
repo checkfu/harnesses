@@ -8,7 +8,6 @@ import { modelResponse } from "../messages.mjs"
 import { conformancePath, steppedHarnesses } from "./fixture.mjs"
 import { hostNoteResult } from "./host-tool-result.ts"
 
-const notes = ["Vancouver", "Toronto"]
 const initialPrompt = "Read the Vancouver and Toronto host notes."
 const followUpPrompt = "Continue using those host notes."
 const completed = "Both host notes were read."

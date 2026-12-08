@@ -142,7 +142,8 @@
 		"check:consumer": "node scripts/check-consumer.mjs",
 		"format": "oxfmt .",
 		"format:check": "oxfmt --check .",
-		"verify": "bun run format:check && bun run build && bun run typecheck && bun run test",
+		"lint": "oxlint --deny-warnings --report-unused-disable-directives .",
+		"verify": "bun run format:check && bun run lint && bun run build && bun run typecheck && bun run test",
 		"prepack": "bun run build"
 	},
 	"dependencies": {
@@ -172,6 +173,7 @@
 		"effect": "4.2.1",
 		"fast-check": "4.9.0",
 		"oxfmt": "0.79.0",
+		"oxlint": "1.94.0",
 		"rolldown": "1.2.16",
 		"typescript": "7.0.2",
 		"undici": "8.14.0",
