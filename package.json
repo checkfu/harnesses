@@ -1,6 +1,6 @@
 {
 	"name": "@checkfu/harnesses",
-	"version": "0.0.40",
+	"version": "0.0.41",
 	"description": "Run Claude Code, Codex, OpenCode, DeepSeek, Pi, Antigravity, Grok Build, or your own agent harness on Cloudflare Workers with durable sessions.",
 	"keywords": [
 		"agent harness",
