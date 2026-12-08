@@ -145,6 +145,7 @@
 		"format:check": "oxfmt --check .",
 		"lint": "oxlint --deny-warnings --report-unused-disable-directives .",
 		"knip": "knip --no-progress",
+		"storage:cut": "CUT_STORAGE_LOCK=1 vitest run --pool=threads test/StorageManifest.lock.test.ts",
 		"verify": "bun run format:check && bun run lint && bun run knip && bun run build && bun run typecheck && bun run test",
 		"prepack": "bun run build"
 	},
