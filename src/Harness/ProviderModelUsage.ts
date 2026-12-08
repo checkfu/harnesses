@@ -10,7 +10,11 @@ import * as Sse from "effect/encoding/Sse"
 import { requestCost, snapshotRequestPricing } from "../Pi/PiRequestPricing.ts"
 
 export type MeteredProvider = "openai" | "anthropic"
-export type ProviderTokenCounts = { [K in keyof typeof emptyTokenCounts]: number }
+/** Provider search fee per server-side web search request ($0.01 = 10,000 micro-USD, C11). */
+export const WEB_SEARCH_REQUEST_MICRO_USD = 10_000
+export type ProviderTokenCounts = { [K in keyof typeof emptyTokenCounts]: number } & {
+	readonly web_search_requests?: number
+}
 type MeteredWire = MeteredProvider | "openai-completions"
 export type MeteredReplyEnding =
 	| { readonly type: "normal" | "output_limit" }
@@ -45,8 +49,8 @@ export const providerModelPrice = (provider: string, model: string): ModelPricin
 export const modelRequestCost = (
 	pricing: ModelPricingSnapshot,
 	counts: ProviderTokenCounts | undefined,
-) =>
-	requestCost(
+) => {
+	const base = requestCost(
 		pricing,
 		counts === undefined
 			? null
@@ -64,6 +68,18 @@ export const modelRequestCost = (
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 				},
 	)
+	const searchRequests = counts?.web_search_requests ?? 0
+	if (
+		searchRequests > 0 &&
+		(base.type === "catalog_estimate" || base.type === "provider_reported")
+	) {
+		return {
+			type: base.type,
+			micro_usd: base.micro_usd + searchRequests * WEB_SEARCH_REQUEST_MICRO_USD,
+		}
+	}
+	return base
+}
 
 const tokenCount = (value: unknown): number | undefined =>
 	typeof value === "number" &&
@@ -124,6 +140,10 @@ const anthropicCounts = (
 	) {
 		return undefined
 	}
+	const serverToolUse = usage["server_tool_use"]
+	const webSearchRequests = isObject(serverToolUse)
+		? optionalTokenCount(serverToolUse["web_search_requests"])
+		: 0
 	return {
 		...emptyTokenCounts,
 		input_tokens: input,
@@ -132,6 +152,9 @@ const anthropicCounts = (
 		cache_creation_input_tokens: totalWrite,
 		cache_creation_5m_input_tokens: totalWrite - longWrite,
 		cache_creation_1h_input_tokens: longWrite,
+		...(webSearchRequests !== undefined && webSearchRequests > 0
+			? { web_search_requests: webSearchRequests }
+			: {}),
 	}
 }
 

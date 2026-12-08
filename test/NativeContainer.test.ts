@@ -20,6 +20,7 @@ import {
 	NATIVE_STEP_RECEIPTS,
 	NATIVE_CODEX_USER_IMAGES,
 	NATIVE_MANAGED_USER_IMAGES,
+	NATIVE_CLAUDE_G2,
 	NATIVE_CLAUDE_USER_IMAGES,
 	NativeStepRequest,
 	NativeStepResult,
@@ -234,6 +235,7 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 			NATIVE_CODEX_USER_IMAGES,
 			NATIVE_MANAGED_USER_IMAGES,
 			NATIVE_CLAUDE_USER_IMAGES,
+			NATIVE_CLAUDE_G2,
 			NATIVE_STEP_RECEIPTS,
 		],
 	})

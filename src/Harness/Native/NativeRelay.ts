@@ -28,6 +28,7 @@ import { makeModelReceiptCheckpoint } from "../ModelReceiptCheckpoint.ts"
 import type { ModelReceiptStorage } from "../ModelReceiptCheckpoint.ts"
 import { stoppedAfterProviderRefusal } from "../ProviderModelUsage.ts"
 import type { MeteredReplyEnding } from "../ProviderModelUsage.ts"
+import type { createCheckfuMcpHandler } from "./CheckfuMcp.ts"
 import { makeNativeModel } from "./NativeModel.ts"
 import type { NativeModelBinding, NativeModelScope } from "./NativeModel.ts"
 import { makeNativeChat } from "./NativeChat.ts"
@@ -46,9 +47,14 @@ type RelayStorage = ModelReceiptStorage &
 const pendingModelReceipt = "native-pending-model-receipt"
 const MAX_STEP_RECEIPT_BYTES = 128 * 1024
 
+type LeaseStep = Omit<NativeStepRequest, "relayToken"> & {
+	readonly nativeTools?: boolean
+	readonly allowWebSearch?: boolean
+}
+
 interface Lease {
 	readonly token: string
-	readonly step: Omit<NativeStepRequest, "relayToken">
+	readonly step: LeaseStep
 	readonly storedSession: string | undefined
 	readonly binding: NativeModelBinding | NativeChatBinding
 	readonly fetchModel: ReturnType<typeof makeNativeModel>
@@ -62,6 +68,7 @@ interface Lease {
 		readonly token: string
 		readonly record: (result: NativeStepResult) => Promise<void>
 	}
+	readonly checkfuMcp?: ReturnType<typeof createCheckfuMcpHandler>
 	readonly tools: ReturnType<typeof nativeToolAliases>
 }
 
@@ -225,6 +232,7 @@ export const makeNativeRelay = (options: {
 			let thinking: string | undefined
 			let credentialRejected = false
 			let imagesRejected = false
+			const claudeG2 = lease.step.harness === "claude-code" && lease.step.nativeTools === true
 			const scope: NativeModelScope = {
 				session,
 				turn: lease.step.turn,
@@ -233,6 +241,12 @@ export const makeNativeRelay = (options: {
 				history: lease.step.history,
 				toolContent: lease.toolContent,
 				latestToolResultId: lease.step.results.at(-1)?.id,
+				...(claudeG2
+					? {
+							allowNativeTools: true,
+							allowWebSearch: lease.step.allowWebSearch === true,
+						}
+					: {}),
 				...(lease.inputImageCount === undefined
 					? {}
 					: {
@@ -349,6 +363,9 @@ export const makeNativeRelay = (options: {
 			}
 			try {
 				if (url.pathname === "/mcp" && lease.step.harness === "claude-code") {
+					if (lease.checkfuMcp !== undefined) {
+						return await lease.checkfuMcp.fetch(request)
+					}
 					return await mcp(request, lease, () => admitted === lease && !lease.signal.aborted)
 				}
 				if (request.method !== "POST") {

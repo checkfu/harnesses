@@ -24,6 +24,12 @@ import type { ModelPricingSnapshot } from "../../Protocol/Pricing.ts"
 import type { NativeModelBinding } from "./NativeModel.ts"
 import type { NativeChatBinding } from "./NativeChat.ts"
 import type { makeNativeRelay } from "./NativeRelay.ts"
+import { createCheckfuMcpHandler } from "./CheckfuMcp.ts"
+import { createObservedToolLedger } from "./ObservedTools.ts"
+import type { ObservedToolLedger } from "./ObservedTools.ts"
+
+const NATIVE_OBSERVED_TASK_ID_START = 100_001
+const PERSISTENT_CLAUDE_SESSION_KEY = "native-claude-session"
 
 type RawObject = WorkerObjectState
 type NativeLease = ReturnType<ReturnType<typeof makeNativeRelay>["open"]>
@@ -95,8 +101,32 @@ export const openNativeHarness = (options: {
 	readonly toolLimitReached?: SteppedHarnessContext["toolLimitReached"]
 	readonly restoreWorkspace: ReturnType<typeof makeHarnessToolActions>["restoreWorkspace"]
 	readonly stepToolImages?: ReturnType<typeof makeHarnessToolActions>["stepToolImages"]
+	/** Optional G2 native colocation settings (enabled for SandboxMachine-colocated turns). */
+	readonly g2Native?: {
+		readonly enabled: boolean
+		readonly workspaceDir?: string
+		readonly allowWebSearch?: boolean
+	}
 }): HarnessTurnDriver => {
 	const { storage } = options.ctx
+	const claudeG2Enabled =
+		options.harness === "claude-code" &&
+		options.g2Native?.enabled === true &&
+		options.first.repliesOnly !== true
+	const observedByOperation = new Map<string, ObservedToolLedger>()
+	const ledgerFor = (operation: string, turn: number): ObservedToolLedger => {
+		const existing = observedByOperation.get(operation)
+		if (existing !== undefined) return existing
+		const created = createObservedToolLedger(
+			turn,
+			undefined,
+			undefined,
+			NATIVE_OBSERVED_TASK_ID_START,
+		)
+		observedByOperation.set(operation, created)
+		return created
+	}
+	const persistentClaudeSession = () => storage.kv.get<string>(PERSISTENT_CLAUDE_SESSION_KEY)
 	const retainedSession = (operation: string) => storage.kv.get<string>(sessionKey(operation))
 	const usage = (operation: string, segment: number): ModelUsage =>
 		storage.kv.get<ModelUsage>(usageKey(operation, segment)) ?? zeroUsage
@@ -122,6 +152,9 @@ export const openNativeHarness = (options: {
 		return content
 	}
 	const closeTranscript = (operation: string) => {
+		if (claudeG2Enabled) {
+			return
+		}
 		const session = retainedSession(operation)
 		if (session !== undefined) {
 			options.relay.clear(session)
@@ -176,17 +209,36 @@ export const openNativeHarness = (options: {
 						isError: is_error,
 					})),
 				}
+				const existingPersistentSession = claudeG2Enabled ? persistentClaudeSession() : undefined
 				const engine =
 					options.harness === "claude-code"
-						? {
-								harness: options.harness,
-								nativeSession: retainedSession(turn.operationId) ?? crypto.randomUUID(),
-							}
+						? claudeG2Enabled
+							? {
+									harness: options.harness,
+									nativeSession: existingPersistentSession ?? crypto.randomUUID(),
+									nativeTools: true as const,
+									...(options.g2Native?.workspaceDir === undefined
+										? {}
+										: { workspaceDir: options.g2Native.workspaceDir }),
+									allowWebSearch: options.g2Native?.allowWebSearch === true,
+									...(existingPersistentSession !== undefined
+										? { resumeNativeSession: true as const }
+										: {}),
+								}
+							: {
+									harness: options.harness,
+									nativeSession: retainedSession(turn.operationId) ?? crypto.randomUUID(),
+								}
 						: { harness: options.harness }
 				if (engine.nativeSession !== undefined) {
-					storage.kv.put(sessionKey(turn.operationId), engine.nativeSession)
+					if (claudeG2Enabled) {
+						storage.kv.put(PERSISTENT_CLAUDE_SESSION_KEY, engine.nativeSession)
+					} else {
+						storage.kv.put(sessionKey(turn.operationId), engine.nativeSession)
+					}
 					await storage.sync()
 				}
+				const observedLedger = claudeG2Enabled ? ledgerFor(turn.operationId, turn.turn) : undefined
 				signal.throwIfAborted()
 				let completion: NativeStepReceipt | undefined
 				const receipt =
@@ -200,6 +252,19 @@ export const openNativeHarness = (options: {
 									completion = outcome
 								},
 							}
+				let leaseToken = ""
+				const checkfuMcp = claudeG2Enabled
+					? createCheckfuMcpHandler({
+							turn,
+							tools: options.tools,
+							signal,
+							authorize: (request) =>
+								request.headers.get("authorization") === `Bearer ${leaseToken}`,
+							active: () => !signal.aborted,
+							...(observedLedger === undefined ? {} : { observed: observedLedger }),
+							excludeNativeBuiltins: true,
+						})
+					: undefined
 				const lease: NativeLease = options.relay.open({
 					step: { ...common, ...engine },
 					storedSession: engine.nativeSession,
@@ -209,6 +274,7 @@ export const openNativeHarness = (options: {
 					...(images === undefined ? {} : { inputImageCount: images.length }),
 					signal,
 					...(receipt === undefined ? {} : { receipt }),
+					...(checkfuMcp === undefined ? {} : { checkfuMcp }),
 					startPreview: () => options.startPreview?.(turn.operationId),
 					observed: (count) =>
 						storage.kv.put(
@@ -216,6 +282,7 @@ export const openNativeHarness = (options: {
 							addModelUsage(usage(turn.operationId, segment), count),
 						),
 				})
+				leaseToken = lease.token
 				try {
 					const step: NativeStepDispatch = {
 						...common,
@@ -232,6 +299,22 @@ export const openNativeHarness = (options: {
 						return undefined
 					})
 					signal.throwIfAborted()
+					if (observedLedger !== undefined && response?.observedTools !== undefined) {
+						for (const tool of response.observedTools) {
+							const admitted = observedLedger.recordStart({
+								rawId: tool.id,
+								name: tool.name,
+								input: tool.input,
+							})
+							if (admitted.allowed) {
+								observedLedger.recordResult({
+									rawId: tool.id,
+									text: tool.output,
+									isError: tool.isError,
+								})
+							}
+						}
+					}
 					return response === undefined && completion !== undefined
 						? completion
 						: outcomeOf(response, lease)
@@ -263,13 +346,25 @@ export const openNativeHarness = (options: {
 				return null
 			}
 			const model_usage = usage(turn.operationId, segment)
+			const observedEvents = claudeG2Enabled
+				? observedByOperation.get(turn.operationId)?.flush({
+						crashed: result.ok === false && result.error._tag === "TurnInterrupted",
+					})
+				: undefined
+			if (result.ok !== "paused") {
+				observedByOperation.delete(turn.operationId)
+			}
+			const withObserved =
+				observedEvents === undefined || observedEvents.length === 0
+					? {}
+					: { tool_events: [...observedEvents] }
 			if (result.ok === "paused") {
-				return { ...result, model_usage }
+				return { ...result, model_usage, ...withObserved }
 			}
 			closeTranscript(turn.operationId)
 			return result.ok
-				? { ...result, reply: { ...result.reply, ...model_usage } }
-				: { ...result, error: { ...result.error, model_usage } }
+				? { ...result, reply: { ...result.reply, ...model_usage }, ...withObserved }
+				: { ...result, error: { ...result.error, model_usage }, ...withObserved }
 		},
 		abort: async (operation) => {
 			const closed = await driver.abort(operation)
