@@ -8,6 +8,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import { once } from "node:events"
 import { createServer, type Server } from "node:http"
 import { afterEach, expect, it, vi } from "vitest"
+import { forwardedHarnessEnv } from "../container/src/HarnessEnv.ts"
 import { createNativeStepServer } from "../container/src/StepServer.ts"
 import { makeCloudflareNativeContainer } from "../src/Harness/Native/CloudflareNativeContainer.ts"
 import { makeNativeContainer } from "../src/Harness/Native/NativeContainer.ts"
@@ -531,3 +532,57 @@ it.each([
 		expect(bodies).toEqual([{ ...base, protocol: 1 }])
 	},
 )
+
+it("applies per-step environment additions, updates, and revocations across turns on one warm server", async () => {
+	const observedEnvs: Array<Record<string, string>> = []
+	const engine = vi.fn(async (step: NativeStepRequest) => {
+		observedEnvs.push(forwardedHarnessEnv(step.env))
+		return reply
+	})
+	const origin = await listen(createNativeStepServer(controlToken, engine))
+	const turn1 = await post(
+		origin,
+		{
+			...request,
+			turn: 1,
+			nativeTools: true,
+			env: {
+				VAULT_TOKEN: "placeholder-v1",
+				REVOKED_KEY: "should-disappear",
+				CHECKFU_NATIVE_CONTROL_TOKEN: "must-not-forward",
+			},
+		},
+		1,
+	)
+	expect(turn1.status).toBe(200)
+	const turn2 = await post(
+		origin,
+		{
+			...request,
+			turn: 2,
+			nativeTools: true,
+			env: {
+				VAULT_TOKEN: "placeholder-v2",
+				ADDED_KEY: "newly-added",
+			},
+		},
+		1,
+	)
+	expect(turn2.status).toBe(200)
+	const turn3 = await post(
+		origin,
+		{
+			...request,
+			turn: 3,
+			nativeTools: true,
+			env: {},
+		},
+		1,
+	)
+	expect(turn3.status).toBe(200)
+	expect(observedEnvs).toEqual([
+		{ VAULT_TOKEN: "placeholder-v1", REVOKED_KEY: "should-disappear" },
+		{ VAULT_TOKEN: "placeholder-v2", ADDED_KEY: "newly-added" },
+		{},
+	])
+})

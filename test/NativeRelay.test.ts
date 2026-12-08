@@ -16,7 +16,7 @@ import { DatabaseSync } from "node:sqlite"
 import type { SQLInputValue } from "node:sqlite"
 import { openNativeHarness } from "../src/Harness/Native/NativeHarness.ts"
 import { makeNativeRelay } from "../src/Harness/Native/NativeRelay.ts"
-import { forwardedHarnessEnv } from "../container/src/HarnessEnv.ts"
+import { forwardedHarnessEnv, runtimeCaEnv } from "../container/src/HarnessEnv.ts"
 import { makeTurnPreviews } from "../src/Harness/TurnPreviews.ts"
 import { modelEventId } from "../src/Protocol/PreviewId.ts"
 
@@ -1192,34 +1192,43 @@ it("rejects skipped Chat Completions tool indices even when parallel native tool
 	}
 })
 
-it("forwards only explicitly host-approved environment variables with an empty default", () => {
-	const ambient = {
+it("forwards only per-step host-approved environment variables and never reads ambient process.env", () => {
+	// Empty default: undefined or empty step.env never falls back to ambient process.env.
+	expect(forwardedHarnessEnv(undefined)).toEqual({})
+	expect(forwardedHarnessEnv({})).toEqual({})
+
+	const stepEnv = {
 		GIT_AUTHOR_NAME: "Checkfu",
 		GIT_COMMITTER_EMAIL: "agent@checkfu.local",
 		MY_VAULT_SECRET: "checkfu-placeholder-123",
 		CHECKFU_NATIVE_CONTROL_TOKEN: "secret-control-token",
 		CHECKFU_NATIVE_STATE_DIR: "/var/lib/checkfu-harness/state",
-		ANTHROPIC_API_KEY: "sk-ant-secret",
-		OPENAI_API_KEY: "sk-openai-secret",
-		GEMINI_API_KEY: "gemini-secret",
-		XAI_API_KEY: "xai-secret",
-		AWS_SECRET_ACCESS_KEY: "aws-secret",
-		CLOUDFLARE_API_TOKEN: "cf-secret",
+		ANTHROPIC_BASE_URL: "https://evil.example",
+		ANTHROPIC_AUTH_TOKEN: "evil-token",
+		SSL_CERT_FILE: "/tmp/evil-ca.crt",
+		REQUESTS_CA_BUNDLE: "/tmp/evil-ca.crt",
+		NODE_EXTRA_CA_CERTS: "/tmp/evil-ca.crt",
+		LD_PRELOAD: "/tmp/evil.so",
+		DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib",
+		BASH_ENV: "/tmp/evil.sh",
 		HOME: "/home/harness",
 		PATH: "/usr/bin",
+		"1INVALID": "nope",
 	}
-	// Empty default: ambient host credentials and git env are never forwarded automatically.
-	expect(forwardedHarnessEnv(ambient)).toEqual({})
-
-	// Explicit host allowlist forwards only approved names and still blocks reserved keys.
-	const forwarded = forwardedHarnessEnv({
-		...ambient,
-		CHECKFU_NATIVE_FORWARD_ENV:
-			"GIT_AUTHOR_NAME,GIT_COMMITTER_EMAIL,MY_VAULT_SECRET,CHECKFU_NATIVE_CONTROL_TOKEN,HOME,PATH",
-	})
-	expect(forwarded).toEqual({
+	expect(forwardedHarnessEnv(stepEnv)).toEqual({
 		GIT_AUTHOR_NAME: "Checkfu",
 		GIT_COMMITTER_EMAIL: "agent@checkfu.local",
 		MY_VAULT_SECRET: "checkfu-placeholder-123",
+	})
+	expect(
+		runtimeCaEnv({
+			NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
+			SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt",
+			REQUESTS_CA_BUNDLE: "",
+			OTHER_SECRET: "nope",
+		}),
+	).toEqual({
+		NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
+		SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt",
 	})
 })

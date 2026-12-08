@@ -21,7 +21,7 @@ import {
 import type { NativeStepResult } from "../../src/Protocol/Native.ts"
 import { antigravityDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { antigravityToolSchema } from "./AntigravityToolSchema.ts"
-import { forwardedHarnessEnv } from "./HarnessEnv.ts"
+import { forwardedHarnessEnv, runtimeCaEnv } from "./HarnessEnv.ts"
 
 const processLayer = NodeChildProcessSpawner.layer.pipe(
 	Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
@@ -72,9 +72,11 @@ const runSdk = async (
 	cwd: string,
 	input: AntigravityInput,
 	signal: AbortSignal,
+	stepEnv?: Readonly<Record<string, string>>,
 ) => {
 	const env = {
-		...(input.native_mode === true ? forwardedHarnessEnv() : {}),
+		...(input.native_mode === true ? forwardedHarnessEnv(stepEnv) : {}),
+		...runtimeCaEnv(),
 		HOME: home,
 		PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
 	}
@@ -127,6 +129,7 @@ export const runAntigravityStep = async (
 		readonly model: string
 		readonly modelUrl: URL
 		readonly lazyTools?: boolean
+		readonly env?: Readonly<Record<string, string>>
 		readonly nativeMode?: {
 			readonly workspaceDir: string
 			readonly allowWebSearch: boolean
@@ -198,6 +201,7 @@ export const runAntigravityStep = async (
 					...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),
 				},
 				signal,
+				step.env,
 			)
 			return {
 				type: "reply",
@@ -259,6 +263,7 @@ export const runAntigravityStep = async (
 						...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),
 					},
 					signal,
+					step.env,
 				)
 				completedConversationId =
 					ran.conversation_id !== undefined && ran.conversation_id !== ""

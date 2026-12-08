@@ -112,6 +112,7 @@ const runStep = (
 		toolAliases: new Map(tools.map(({ alias, name }) => [alias, name])),
 		transcript: remoteTranscript(relay.origin, relay.token, signal),
 		signal,
+		...(step.env === undefined ? {} : { env: step.env }),
 		...(step.nativeTools === true
 			? {
 					nativeMode: {

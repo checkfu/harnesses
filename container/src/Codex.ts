@@ -9,7 +9,12 @@ import { nativeToolAliases } from "../../src/Protocol/Native.ts"
 import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
 import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
-import { forwardedHarnessEnv, linkHarnessSkills, reportObservedTool } from "./HarnessEnv.ts"
+import {
+	forwardedHarnessEnv,
+	linkHarnessSkills,
+	reportObservedTool,
+	runtimeCaEnv,
+} from "./HarnessEnv.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const provider = "checkfu"
@@ -67,6 +72,7 @@ export interface CodexStepRequest {
 	}>
 	readonly relay: { readonly origin: string; readonly token: string }
 	readonly signal: AbortSignal
+	readonly env?: Readonly<Record<string, string>>
 	/** When set, runs Codex in G2 native mode with persistent thread, workspace-write, and native tools. */
 	readonly nativeMode?: {
 		readonly workspaceDir: string
@@ -189,7 +195,8 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		],
 		env: {
 			...environment,
-			...(isG2Native ? forwardedHarnessEnv() : {}),
+			...(isG2Native ? forwardedHarnessEnv(request.env) : {}),
+			...runtimeCaEnv(),
 			HOME: codexHome,
 			PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
 			CODEX_HOME: codexHome,

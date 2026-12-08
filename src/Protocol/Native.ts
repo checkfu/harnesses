@@ -123,6 +123,7 @@ const NativeStepFields = {
 	tools: Schema.Array(NativeTool),
 	results: Schema.Array(NativeToolResult),
 	disabledBuiltins: Schema.optionalKey(Schema.Array(NonEmpty)),
+	env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 }
 
 export const VendorHarness = Schema.Literals(["antigravity", "grok-build"])
