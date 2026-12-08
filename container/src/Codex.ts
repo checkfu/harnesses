@@ -180,7 +180,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				? 'shell_environment_policy.inherit="all"'
 				: 'shell_environment_policy.inherit="core"',
 			...(isG2Native
-				? ['shell_environment_policy.exclude=["CHECKFU_NATIVE_*","CHECKFU_CODEX_*","*_API_KEY"]']
+				? ['shell_environment_policy.exclude=["CHECKFU_NATIVE_*","CHECKFU_CODEX_*","CODEX_*"]']
 				: []),
 			// App Server warms up plugins before opening a thread.
 			"features.plugins=false",

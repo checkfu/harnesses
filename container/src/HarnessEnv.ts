@@ -1,14 +1,12 @@
 import { access, symlink } from "node:fs/promises"
 import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
 
-const BLOCKED_ENV_PREFIXES = [
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u
+
+const RESERVED_ENV_PREFIXES = [
 	"CHECKFU_NATIVE_",
 	"CHECKFU_CODEX_",
 	"CHECKFU_GROK_",
-	"ANTHROPIC_",
-	"OPENAI_",
-	"DEEPSEEK_",
-	"OPENROUTER_",
 	"CLAUDE_",
 	"CODEX_",
 	"GROK_",
@@ -19,25 +17,36 @@ const BLOCKED_ENV_PREFIXES = [
 	"npm_",
 ] as const
 
-const BLOCKED_ENV_KEYS = new Set(["HOME", "PATH", "PWD", "OLDPWD", "SHLVL", "VIRTUAL_ENV", "_"])
+const RESERVED_ENV_KEYS = new Set(["HOME", "PATH", "PWD", "OLDPWD", "SHLVL", "VIRTUAL_ENV", "_"])
 
 /**
- * Forward safe container environment variables (git identity and user-configured
- * vault credential placeholders) into child harness processes while stripping
- * internal control tokens, provider credentials, and runtime knobs.
+ * Forward only host-approved environment variable names explicitly listed in
+ * `CHECKFU_NATIVE_FORWARD_ENV` (comma-separated). Defaults to an empty object
+ * so ambient host credentials and runtime settings are never forwarded unless
+ * explicitly allowed by the host.
  */
 export const forwardedHarnessEnv = (
 	source: NodeJS.ProcessEnv = process.env,
+	explicitAllowlist?: ReadonlyArray<string>,
 ): Record<string, string> => {
+	const rawNames =
+		explicitAllowlist ??
+		(source["CHECKFU_NATIVE_FORWARD_ENV"] ?? "")
+			.split(",")
+			.map((name) => name.trim())
+			.filter((name) => name.length > 0)
 	const forwarded: Record<string, string> = {}
-	for (const [key, value] of Object.entries(source)) {
-		if (value === undefined || BLOCKED_ENV_KEYS.has(key)) {
+	for (const key of rawNames) {
+		if (!ENV_NAME_PATTERN.test(key) || RESERVED_ENV_KEYS.has(key)) {
 			continue
 		}
-		if (BLOCKED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+		if (RESERVED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) {
 			continue
 		}
-		forwarded[key] = value
+		const value = source[key]
+		if (value !== undefined) {
+			forwarded[key] = value
+		}
 	}
 	return forwarded
 }
