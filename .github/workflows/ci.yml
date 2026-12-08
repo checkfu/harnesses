@@ -52,10 +52,52 @@ jobs:
           path: ${{ runner.temp }}/package/
           if-no-files-found: error
 
+  downstream:
+    name: Checkfu against this commit
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BUN_CONFIG_HTTP_IDLE_TIMEOUT: "30"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: checkfu/checkfu
+          path: checkfu
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: checkfu/package.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: checkfu/.node-version
+          package-manager-cache: false
+      - name: Pack the candidate
+        working-directory: candidate
+        run: |
+          bun install --frozen-lockfile
+          bun install --cwd container --frozen-lockfile
+          bun run build
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pack" --silent
+      - name: Run Checkfu's typecheck and API tests on it
+        working-directory: checkfu
+        run: |
+          tarball="$(ls "$RUNNER_TEMP"/pack/*.tgz)"
+          jq --arg pin "file:$tarball" '.workspaces.catalog["@checkfu/harnesses"] = $pin' package.json > package.next.json
+          mv package.next.json package.json
+          bun install
+          bun run typecheck
+          bun x turbo run test --filter=@checkfu/api
+
   publish:
     name: Publish verified release
     if: github.ref_type == 'tag' && github.event_name == 'push'
-    needs: verify
+    needs: [verify, downstream]
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
