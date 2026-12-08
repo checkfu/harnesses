@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ContentBlock, McpServerHttp } from "@agentclientprotocol/sdk"
-import type { NativeStepResult } from "../../src/Protocol/Native.ts"
+import type { NativeObservedTool, NativeStepResult } from "../../src/Protocol/Native.ts"
+import { grokDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { runAcpSession } from "./AcpSession.ts"
 import { runManagedStep } from "./ManagedStep.ts"
 
@@ -44,6 +45,7 @@ interface GrokSessionOptions {
 	readonly nativeMode?: {
 		readonly allowWebSearch: boolean
 		readonly sessionId?: string
+		readonly disabledBuiltins?: ReadonlyArray<string>
 	}
 }
 
@@ -51,6 +53,9 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 	const { cwd, home, model, relay, mcp, signal, nativeMode } = options
 	const isG2Native = nativeMode !== undefined
 	const allowWebSearch = nativeMode?.allowWebSearch === true
+	const disabledNativeTools = isG2Native
+		? grokDisabledNativeTools(nativeMode.disabledBuiltins)
+		: new Set<string>()
 	const profile = join(home, ".grok")
 	await mkdir(profile, { recursive: true, mode: 0o700 })
 	await writeFile(
@@ -125,6 +130,9 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 				if (!allowWebSearch && isWebSearchTitle(title)) {
 					return false
 				}
+				if (title !== undefined && disabledNativeTools.has(title)) {
+					return false
+				}
 				return true
 			}
 			return (
@@ -147,53 +155,110 @@ export const runGrokStep = async (
 			readonly allowWebSearch: boolean
 			readonly homeDir?: string
 			readonly sessionId?: string
+			readonly disabledBuiltins?: ReadonlyArray<string>
 		}
 	},
 	signal: AbortSignal,
 ): Promise<NativeStepResult> => {
 	if (step.nativeMode !== undefined) {
-		const { workspaceDir, allowWebSearch, homeDir, sessionId } = step.nativeMode
+		const { workspaceDir, allowWebSearch, homeDir, sessionId, disabledBuiltins } = step.nativeMode
 		const persistentHome = homeDir ?? join(workspaceDir, "..", ".checkfu-grok-home")
 		await mkdir(workspaceDir, { recursive: true })
 		await mkdir(persistentHome, { recursive: true, mode: 0o700 })
-		const promptText =
-			step.instructions !== "" && sessionId === undefined
-				? `${step.instructions}\n\n${step.input}`
-				: step.input
-		const result = await runGrokSession({
-			executable: step.executable,
-			cwd: workspaceDir,
-			home: persistentHome,
-			model: step.model,
-			relay: step.relay,
-			mcp: {
-				url: new URL("/mcp", step.relay.baseUrl.origin).href,
-				headers: [{ name: "Authorization", value: `Bearer ${step.relay.token}` }],
-			},
-			toolNames: new Set(step.tools.map((tool) => tool.name)),
-			prompt: [
-				{ type: "text", text: promptText },
-				...(step.images ?? []).map(({ data, media_type }) => ({
-					type: "image" as const,
-					data,
-					mimeType: media_type,
-				})),
-			],
+		const imageBlocks = (step.images ?? []).map(({ data, media_type }) => ({
+			type: "image" as const,
+			data,
+			mimeType: media_type,
+		}))
+		const disabledOption = disabledBuiltins === undefined ? {} : { disabledBuiltins }
+		if (step.tools.length === 0) {
+			const promptText =
+				step.instructions !== "" && sessionId === undefined
+					? `${step.instructions}\n\n${step.input}`
+					: step.input
+			const result = await runGrokSession({
+				executable: step.executable,
+				cwd: workspaceDir,
+				home: persistentHome,
+				model: step.model,
+				relay: step.relay,
+				mcp: {
+					url: new URL("/mcp", step.relay.baseUrl.origin).href,
+					headers: [{ name: "Authorization", value: `Bearer ${step.relay.token}` }],
+				},
+				toolNames: new Set(),
+				prompt: [{ type: "text", text: promptText }, ...imageBlocks],
+				signal,
+				nativeMode: {
+					allowWebSearch,
+					...disabledOption,
+					...(sessionId === undefined ? {} : { sessionId }),
+				},
+			})
+			if (result.stopReason !== "end_turn") {
+				throw new Error("Grok Build did not finish the Checkfu step.")
+			}
+			return {
+				type: "reply",
+				text: result.text,
+				grokSessionId: result.sessionId,
+				...(result.observedTools.length > 0 ? { observedTools: result.observedTools } : {}),
+			}
+		}
+
+		let completedSessionId: string | undefined
+		let observedTools: ReadonlyArray<NativeObservedTool> = []
+		const canResume = step.results.length === 0 && sessionId !== undefined
+		const outcome = await runManagedStep(
+			step,
 			signal,
-			nativeMode: {
-				allowWebSearch,
-				...(sessionId === undefined ? {} : { sessionId }),
+			async ({ instructions, prompt, mcp, toolNames, signal }) => {
+				const result = await runGrokSession({
+					executable: step.executable,
+					cwd: workspaceDir,
+					home: persistentHome,
+					model: step.model,
+					relay: step.relay,
+					mcp: {
+						url: mcp.url,
+						headers: [{ name: "Authorization", value: `Bearer ${mcp.token}` }],
+					},
+					toolNames,
+					instructions: [
+						instructions,
+						"Use GetMcpTools to discover tools on the checkfu server, then CallMcpTool to call them.",
+						...(step.results.length > 0
+							? [
+									"The supplied completed tool calls are authoritative. Continue the task using those results.",
+								]
+							: []),
+					]
+						.filter(Boolean)
+						.join("\n\n"),
+					prompt: [{ type: "text", text: prompt }, ...imageBlocks],
+					signal,
+					nativeMode: {
+						allowWebSearch,
+						...disabledOption,
+						...(canResume ? { sessionId } : {}),
+					},
+				})
+				if (result.stopReason !== "end_turn") {
+					throw new Error("Grok Build did not finish the Checkfu step.")
+				}
+				completedSessionId = result.sessionId
+				observedTools = result.observedTools
+				return result.text
 			},
-		})
-		if (result.stopReason !== "end_turn") {
-			throw new Error("Grok Build did not finish the Checkfu step.")
+		)
+		if (outcome.type === "reply") {
+			return {
+				...outcome,
+				...(completedSessionId === undefined ? {} : { grokSessionId: completedSessionId }),
+				...(observedTools.length > 0 ? { observedTools } : {}),
+			}
 		}
-		return {
-			type: "reply",
-			text: result.text,
-			grokSessionId: result.sessionId,
-			...(result.observedTools.length > 0 ? { observedTools: result.observedTools } : {}),
-		}
+		return outcome
 	}
 
 	const home = await mkdtemp(join(tmpdir(), "checkfu-grok-"))

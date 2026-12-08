@@ -1,7 +1,7 @@
 import { CodexAppServerClient } from "@jaminzhou/codex-app-server-client"
 import type { v2 } from "@jaminzhou/codex-app-server-client/protocol"
 import * as Schema from "effect/Schema"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -10,7 +10,6 @@ import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
 import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
-import { mkdir } from "node:fs/promises"
 
 const provider = "checkfu"
 const routeToken = "CHECKFU_CODEX_ROUTE_TOKEN"
@@ -73,6 +72,7 @@ export interface CodexStepRequest {
 		readonly allowWebSearch: boolean
 		readonly codexHome?: string
 		readonly threadId?: string
+		readonly disabledBuiltins?: ReadonlyArray<string>
 	}
 }
 
@@ -233,7 +233,6 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			name,
 			arguments: arguments_,
 			...(observedTools.length === 0 ? {} : { observedTools }),
-			...(isG2Native && threadId !== undefined ? { codexThreadId: threadId } : {}),
 		})
 		return closeTool.promise
 	})
@@ -323,6 +322,10 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		}))
 		let resumedExistingThread = false
 		if (isG2Native) {
+			const disabledBuiltins = new Set(nativeMode.disabledBuiltins ?? [])
+			const shellDisabled = disabledBuiltins.has("bash")
+			const writeDisabled = disabledBuiltins.has("write") || disabledBuiltins.has("edit")
+			const sandbox = writeDisabled ? ("read-only" as const) : ("workspace-write" as const)
 			const g2Config = {
 				web_search: nativeMode.allowWebSearch ? ("live" as const) : ("disabled" as const),
 				features: {
@@ -333,10 +336,41 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 					browser_use: false,
 					computer_use: false,
 					image_generation: false,
+					...(shellDisabled ? { shell_tool: false } : {}),
 				},
 			}
+			const metaPath = join(codexHome, ".checkfu-thread-meta.json")
+			const toolSignature = JSON.stringify(catalog.map(({ name, alias }) => [name, alias]))
+			const readThreadMeta = async (): Promise<Record<string, string>> => {
+				try {
+					const raw = await readFile(metaPath, "utf8")
+					const parsed: unknown = JSON.parse(raw)
+					if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+						return Object.fromEntries(
+							Object.entries(parsed).filter(
+								(entry): entry is [string, string] => typeof entry[1] === "string",
+							),
+						)
+					}
+				} catch {
+					// Ignore absent or unreadable metadata.
+				}
+				return {}
+			}
+			const writeThreadMeta = async (id: string) => {
+				const meta = await readThreadMeta()
+				meta[id] = toolSignature
+				await writeFile(metaPath, JSON.stringify(meta), { mode: 0o600 }).catch(() => undefined)
+			}
+			const threadMeta = await readThreadMeta()
+			const savedSignature =
+				nativeMode.threadId === undefined ? undefined : threadMeta[nativeMode.threadId]
+			const canResume =
+				nativeMode.threadId !== undefined &&
+				results.length === 0 &&
+				(savedSignature === undefined || savedSignature === toolSignature)
 			let thread: typeof decodeNativeThread extends (x: unknown) => infer R ? R : never
-			if (nativeMode.threadId !== undefined) {
+			if (canResume && nativeMode.threadId !== undefined) {
 				try {
 					thread = decodeNativeThread(
 						await native.request(
@@ -346,7 +380,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 								cwd,
 								model,
 								modelProvider: provider,
-								sandbox: "workspace-write",
+								sandbox,
 								approvalPolicy: "never",
 								developerInstructions: instructions,
 								config: g2Config,
@@ -363,7 +397,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 								cwd,
 								model,
 								modelProvider: provider,
-								sandbox: "workspace-write",
+								sandbox,
 								approvalPolicy: "never",
 								ephemeral: false,
 								developerInstructions: instructions,
@@ -382,7 +416,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 							cwd,
 							model,
 							modelProvider: provider,
-							sandbox: "workspace-write",
+							sandbox,
 							approvalPolicy: "never",
 							ephemeral: false,
 							developerInstructions: instructions,
@@ -401,6 +435,9 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				throw new Error("Codex returned an unexpected model, path, or runtime version.")
 			}
 			threadId = thread.thread.id
+			if (!resumedExistingThread) {
+				await writeThreadMeta(threadId)
+			}
 		} else {
 			const thread = decodeThread(
 				await native.request(
@@ -442,20 +479,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			}
 			threadId = thread.thread.id
 		}
-		const items = resumedExistingThread
-			? results.flatMap(({ id, name, arguments: input, text, isError }) => {
-					const alias = aliases.get(name)
-					if (alias === undefined) return []
-					return [
-						{ type: "function_call", call_id: id, name: alias, arguments: JSON.stringify(input) },
-						{
-							type: "function_call_output",
-							call_id: id,
-							output: isError ? `Tool error: ${text}` : text,
-						},
-					]
-				})
-			: historyItems(request, aliases)
+		const items = resumedExistingThread ? [] : historyItems(request, aliases)
 		if (items.length > 0) {
 			await native.request("thread/inject_items", { threadId, items }, options)
 		}

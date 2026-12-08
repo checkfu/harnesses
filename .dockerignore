@@ -2,6 +2,7 @@
 !container/
 container/*
 !container/Dockerfile
+!container/Sandbox.Dockerfile
 !container/package.json
 !container/bun.lock
 !container/antigravity-requirements.txt

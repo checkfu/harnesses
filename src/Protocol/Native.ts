@@ -1,5 +1,5 @@
-import { MAX_MESSAGE_TEXT_LENGTH } from "./Limits.ts"
-import { MAX_TOOL_INPUT_JSON_LENGTH } from "./Limits.ts"
+import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_INPUT_JSON_LENGTH } from "./Limits.ts"
+export { toolDeclarationsExceedBudget } from "./Limits.ts"
 import { HarnessImages } from "./ImageInput.ts"
 import { AgentEffort } from "./ModelEffort.ts"
 import * as Schema from "effect/Schema"
@@ -122,6 +122,7 @@ const NativeStepFields = {
 	),
 	tools: Schema.Array(NativeTool),
 	results: Schema.Array(NativeToolResult),
+	disabledBuiltins: Schema.optionalKey(Schema.Array(NonEmpty)),
 }
 
 export const VendorHarness = Schema.Literals(["antigravity", "grok-build"])

@@ -29,6 +29,8 @@ import {
 	openCodeToolPauses,
 	recoverOpenCodeTools,
 } from "./OpenCodeToolPauses.ts"
+import { builtinPermission } from "../Protocol/BuiltinTools.ts"
+import type { BuiltinTools } from "../Protocol/BuiltinTools.ts"
 import { NATIVE_BUILTIN_WORKSPACE_TOOLS } from "./Native/CheckfuMcp.ts"
 import { createObservedToolLedger } from "./Native/ObservedTools.ts"
 import type { ObservedToolLedger } from "./Native/ObservedTools.ts"
@@ -41,6 +43,24 @@ import type { HarnessWorkspaceNative } from "../Workspace/Host.ts"
 
 const NATIVE_OBSERVED_TASK_ID_START = 100_001
 const isJsonObject = Schema.is(Schema.JsonObject)
+
+const OPENCODE_NATIVE_TO_BUILTIN: Readonly<Record<string, string>> = {
+	read: "read",
+	write: "write",
+	edit: "edit",
+	patch: "edit",
+	glob: "find",
+	grep: "grep",
+	shell: "bash",
+}
+
+const isOpenCodeNativeToolAllowed = (
+	builtins: BuiltinTools | undefined,
+	toolName: string,
+): boolean => {
+	const mapped = OPENCODE_NATIVE_TO_BUILTIN[toolName]
+	return mapped === undefined || builtinPermission(builtins, mapped) === "allow"
+}
 
 const PROVIDER = "checkfu"
 const PROVIDER_PACKAGE = "@opencode/ai/providers/anthropic"
@@ -202,6 +222,7 @@ export const openOpenCode = async (options: {
 		}
 	}
 	let tools: Awaited<ReturnType<HarnessToolHost["list"]>> = []
+	let activeBuiltins: BuiltinTools | undefined = options.first.builtins
 	let catalogOperation: string | undefined
 	const loadTools = async (
 		request: HarnessTurnRequest,
@@ -210,6 +231,7 @@ export const openOpenCode = async (options: {
 	) => {
 		const declarations = await options.tools.list(request, signal)
 		assertCurrent()
+		activeBuiltins = request.builtins
 		tools = declarations
 	}
 	let registry: OpenCodeToolRegistry = {}
@@ -444,15 +466,21 @@ export const openOpenCode = async (options: {
 										editor.remove(existing.id)
 									}
 								}
+								const activeNativeNames = new Set<string>()
 								if (nativeEnabled) {
 									for (const nativeTool of nativeTools) {
-										editor.add(nativeTool)
+										if (isOpenCodeNativeToolAllowed(activeBuiltins, nativeTool.name)) {
+											activeNativeNames.add(nativeTool.name)
+											editor.add(nativeTool)
+										}
 									}
 								}
 								for (const tool of tools) {
 									if (
 										nativeEnabled &&
+										builtinPermission(activeBuiltins, tool.name) !== "ask" &&
 										(NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name) ||
+											activeNativeNames.has(tool.name) ||
 											nativeToolNames.has(tool.name))
 									) {
 										continue

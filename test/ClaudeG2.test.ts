@@ -171,7 +171,7 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 		)
 	})
 
-	it("persists Claude G2 nativeSession across turns, routes /mcp via CheckfuMcp, and records observedTools", async () => {
+	it("persists Claude native session across turns, aliases non-workspace Checkfu tools on /mcp, and records observedTools", async () => {
 		const storage = makeStorage()
 		const relay = makeNativeRelay({
 			session: "ses_g2",
@@ -231,7 +231,7 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 			},
 			send: async (step) => {
 				sentSteps.push(step)
-				// Verify live Checkfu MCP endpoint excludes native built-ins (`read`) and serves `deploy_app`
+				// Verify Checkfu MCP endpoint excludes native built-ins (`read`) and serves aliased `deploy_app`
 				const listRes = await relay.fetch(
 					new Request(`${NATIVE_RELAY_ORIGIN}/mcp`, {
 						method: "POST",
@@ -299,6 +299,166 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 			expect(step2.nativeSession).toBe(step1.nativeSession)
 			expect(step2.resumeNativeSession).toBe(true)
 		}
-		expect(mcpListedTools).toEqual([["deploy_app"], ["deploy_app"]])
+		expect(mcpListedTools).toEqual([["cf0_deploy_app"], ["cf0_deploy_app"]])
+	})
+
+	it("enforces agent_toolset disabled and always_ask built-ins, resets persistent sessions on unpublished turns, and deduplicates resumed history", async () => {
+		const storage = makeStorage()
+		const relay = makeNativeRelay({
+			session: "ses_policy",
+			storage,
+			record: { begin: async () => {}, settle: async () => {} },
+		})
+		const sentSteps: Array<NativeStepDispatch> = []
+		const tools: HarnessToolHost = {
+			list: async () => [
+				{ name: "read", description: "read", parameters: { type: "object" } },
+				{ name: "write", description: "write", parameters: { type: "object" } },
+				{ name: "save_artifact", description: "save", parameters: { type: "object" } },
+			],
+			call: async (_turn, call) => ({
+				kind: "result",
+				result: { isError: false, content: [{ type: "text", text: `ok:${call.name}` }] },
+			}),
+		}
+		const firstTurn: HarnessTurnRequest = {
+			harness: "claude-code",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "anthropic",
+			modelId: "claude-sonnet-4-6",
+			system: "Policy test.",
+			text: "First turn.",
+			builtins: {
+				tools: {
+					bash: { enabled: false },
+					write: { policy: "always_ask" },
+				},
+			},
+			unpublishedOperationIds: [],
+		}
+		const driver = openNativeHarness({
+			harness: "claude-code",
+			binding: {
+				format: "anthropic-messages",
+				provider: "anthropic",
+				endpoint: new URL("https://api.anthropic.test/v1/messages"),
+				model: "claude-sonnet-4-6",
+				headers: {},
+			},
+			pricing,
+			ctx: {
+				storage,
+				id: { name: "ses_policy" },
+				abort: () => {},
+				waitUntil: () => {},
+			} as unknown as WorkerObjectState,
+			first: firstTurn,
+			tools,
+			relay,
+			history: () => [],
+			restoreWorkspace: async () => true,
+			g2Native: {
+				enabled: true,
+				workspaceDir: "/workspace",
+				allowWebSearch: false,
+			},
+			send: async (step) => {
+				sentSteps.push(step)
+				return { type: "reply", text: `Turn ${step.turn} done` }
+			},
+		})
+		const signal = new AbortController().signal
+		await driver.submit(firstTurn, signal)
+		await driver.settle(firstTurn, signal)
+
+		expect(sentSteps[0]?.disabledBuiltins).toEqual(["write", "bash"])
+		expect(sentSteps[0]?.tools.map((t) => t.name)).toEqual(["write", "save_artifact"])
+
+		// An unpublished prior turn must reset the persistent Claude session UUID
+		const afterUnpublished: HarnessTurnRequest = {
+			...firstTurn,
+			operationId: "turn:2",
+			turn: 2,
+			text: "Fresh after abort.",
+			unpublishedOperationIds: ["turn:1"],
+		}
+		await driver.submit(afterUnpublished, signal)
+		await driver.settle(afterUnpublished, signal)
+		if (sentSteps[0]?.harness === "claude-code" && sentSteps[1]?.harness === "claude-code") {
+			expect(sentSteps[1].nativeSession).not.toBe(sentSteps[0].nativeSession)
+			expect(sentSteps[1].resumeNativeSession).toBeUndefined()
+		}
+
+		// Deduplicate resumed history while keeping switched-harness turns before Claude started
+		const forwarded: Array<Schema.JsonObject> = []
+		const dispatch = makeNativeModel(
+			{
+				format: "anthropic-messages",
+				provider: "anthropic",
+				endpoint: new URL("https://api.anthropic.test/v1/messages"),
+				model: "claude-sonnet-4-6",
+				headers: { "x-api-key": "test" },
+				fetch: async (input, init) => {
+					forwarded.push((await new Request(input, init).json()) as Schema.JsonObject)
+					return sseAnthropic(0)
+				},
+			},
+			{
+				session: "ses_dedup",
+				turn: 3,
+				model: "claude-sonnet-4-6",
+				pricing,
+				history: [
+					{ role: "user", text: "From Pi turn 1" },
+					{ role: "assistant", text: "Pi reply 1" },
+					{ role: "user", text: "Claude turn 2" },
+					{ role: "assistant", text: "Claude reply 2" },
+				],
+				names: new Set(),
+				allowNativeTools: true,
+				allowWebSearch: false,
+				disabledNativeTools: new Set(["Bash", "Write"]),
+				deduplicateResumedHistory: true,
+				active: () => true,
+				signal,
+				record: { begin: async () => {}, settle: async () => {} },
+				checkpoint: async () => {},
+				observed: () => {},
+			},
+		)
+		const response = await dispatch(
+			new Request(`${NATIVE_RELAY_ORIGIN}/v1/messages`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					model: "claude-sonnet-4-6",
+					stream: true,
+					max_tokens: 1024,
+					messages: [
+						{ role: "user", content: "Claude turn 2" },
+						{ role: "assistant", content: "Claude reply 2" },
+						{ role: "user", content: "Claude turn 3" },
+					],
+					tools: [
+						{ name: "Read", input_schema: { type: "object" } },
+						{ name: "Write", input_schema: { type: "object" } },
+						{ name: "Bash", input_schema: { type: "object" } },
+					],
+				}),
+			}),
+		)
+		expect(response.status).toBe(200)
+		await response.text()
+		expect(forwarded[0]?.["messages"]).toEqual([
+			{ role: "user", content: "From Pi turn 1" },
+			{ role: "assistant", content: "Pi reply 1" },
+			{ role: "user", content: "Claude turn 2" },
+			{ role: "assistant", content: "Claude reply 2" },
+			{ role: "user", content: "Claude turn 3" },
+		])
+		expect(
+			(forwarded[0]!["tools"] as ReadonlyArray<Schema.JsonObject>).map((t) => t["name"]),
+		).toEqual(["Read"])
 	})
 })

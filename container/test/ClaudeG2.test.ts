@@ -252,3 +252,184 @@ await it(
 		}
 	},
 )
+
+await it(
+	"Claude Code native defer mode runs native Read inline, defers Checkfu MCP calls, respects disabledBuiltins, and replays deferred results",
+	{ timeout: 90_000 },
+	async () => {
+		const model = "claude-sonnet-4-6"
+		const token = "g2-claude-defer-token"
+		const sessionId = randomUUID()
+		const fixture = await mkdtemp(join(tmpdir(), "checkfu-claude-defer-"))
+		const workspaceDir = join(fixture, "workspace")
+		const homeDir = join(fixture, "home")
+		await mkdir(workspaceDir, { recursive: true })
+		await mkdir(homeDir, { recursive: true })
+		const targetFile = join(workspaceDir, "note.txt")
+		await writeFile(targetFile, "defer-workspace-data\n", "utf8")
+
+		const entries = new Map<string, Array<SessionStoreEntry>>()
+		const keyOf = (key: SessionKey) => JSON.stringify(key)
+		const transcript: SessionStore = {
+			append: async (key, batch) => {
+				entries.set(keyOf(key), [...(entries.get(keyOf(key)) ?? []), ...batch])
+			},
+			load: async (key) => entries.get(keyOf(key)) ?? null,
+		}
+
+		let modelTurn = 0
+		const server = createServer((request, response) => {
+			void (async () => {
+				assert.equal(request.headers.authorization, `Bearer ${token}`)
+				const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+				if (pathname === "/mcp" && request.method === "GET") {
+					response.writeHead(405).end()
+					return
+				}
+				const raw = await text(request)
+				const body = decodeJson(raw)
+				if (pathname === "/mcp") {
+					if (body["id"] === undefined) {
+						response.writeHead(202).end()
+						return
+					}
+					const method = body["method"]
+					if (method === "initialize") {
+						sendJson(response, {
+							jsonrpc: "2.0",
+							id: body["id"],
+							result: {
+								protocolVersion: "2025-03-26",
+								capabilities: { tools: {} },
+								serverInfo: { name: "checkfu", version: "1" },
+							},
+						})
+						return
+					}
+					if (method === "tools/list") {
+						sendJson(response, {
+							jsonrpc: "2.0",
+							id: body["id"],
+							result: {
+								tools: [
+									{
+										name: "cf0_confirm_order",
+										description: "Checkfu tool confirm_order.",
+										inputSchema: { type: "object", properties: {} },
+									},
+								],
+							},
+						})
+						return
+					}
+					if (method === "tools/call") {
+						sendJson(response, {
+							jsonrpc: "2.0",
+							id: body["id"],
+							result: { content: [{ type: "text", text: "confirmed:ok" }], isError: false },
+						})
+						return
+					}
+					sendJson(response, { jsonrpc: "2.0", id: body["id"], result: {} })
+					return
+				}
+				assert.equal(pathname, "/v1/messages")
+				const tools = Array.isArray(body["tools"])
+					? (body["tools"] as ReadonlyArray<Schema.JsonObject>).map((t) => String(t["name"] ?? ""))
+					: []
+				assert.equal(tools.includes("Read"), true)
+				assert.equal(tools.includes("Bash"), false)
+
+				modelTurn += 1
+				if (modelTurn === 1) {
+					streamAnthropic(response, model, {
+						kind: "tool_use",
+						id: "toolu_defer_read",
+						name: "Read",
+						input: { file_path: targetFile },
+					})
+					return
+				}
+				if (modelTurn === 2) {
+					assert.ok(raw.includes("defer-workspace-data"))
+					streamAnthropic(response, model, {
+						kind: "tool_use",
+						id: "toolu_defer_mcp",
+						name: "mcp__checkfu__cf0_confirm_order",
+						input: {},
+					})
+					return
+				}
+				assert.ok(raw.includes("confirmed:ok"))
+				streamAnthropic(response, model, { kind: "text", text: "Deferred order complete." })
+			})()
+		})
+
+		server.listen(0, "127.0.0.1")
+		await once(server, "listening")
+		const address = server.address()
+		assert.ok(address !== null && typeof address !== "string")
+		const relay = { origin: `http://127.0.0.1:${address.port}`, token }
+		const toolAliases = new Map([["cf0_confirm_order", "confirm_order"]])
+
+		try {
+			const step1 = await runClaudeStep({
+				cwd: workspaceDir,
+				model,
+				instructions: "Confirm after reading note.",
+				sessionId,
+				resume: false,
+				input: { type: "prompt", text: "Read note.txt and confirm." },
+				relay,
+				toolAliases,
+				transcript,
+				signal: AbortSignal.timeout(60_000),
+				nativeMode: {
+					workspaceDir,
+					allowWebSearch: false,
+					homeDir,
+					mcpMode: "defer",
+					disabledBuiltins: ["bash"],
+				},
+			})
+			assert.equal(step1.type, "tool_call")
+			assert.equal(step1.name, "confirm_order")
+			assert.equal(step1.id, "toolu_defer_mcp")
+			assert.ok(
+				step1.observedTools?.some(
+					(t) => t.name === "Read" && t.output.includes("defer-workspace-data"),
+				),
+			)
+
+			const step2 = await runClaudeStep({
+				cwd: workspaceDir,
+				model,
+				instructions: "Confirm after reading note.",
+				sessionId,
+				resume: true,
+				input: {
+					type: "tool_result",
+					id: "toolu_defer_mcp",
+					alias: "cf0_confirm_order",
+					arguments: {},
+				},
+				relay,
+				toolAliases,
+				transcript,
+				signal: AbortSignal.timeout(60_000),
+				nativeMode: {
+					workspaceDir,
+					allowWebSearch: false,
+					homeDir,
+					mcpMode: "defer",
+					disabledBuiltins: ["bash"],
+				},
+			})
+			assert.equal(step2.type, "reply")
+			assert.equal(step2.text, "Deferred order complete.")
+		} finally {
+			server.close()
+			await rm(fixture, { recursive: true, force: true })
+		}
+	},
+)

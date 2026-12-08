@@ -1,5 +1,6 @@
 import { isNativeEngineFailure, NativeEngineFailure } from "../../src/Protocol/Native.ts"
 import type { NativeFailureReason, NativeObservedTool } from "../../src/Protocol/Native.ts"
+import { claudeDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { query } from "@anthropic-ai/claude-agent-sdk"
 import type {
 	HookCallback,
@@ -67,6 +68,7 @@ export interface ClaudeStepRequest {
 		readonly allowWebSearch: boolean
 		readonly homeDir?: string
 		readonly mcpMode?: "live" | "defer"
+		readonly disabledBuiltins?: ReadonlyArray<string>
 	}
 }
 
@@ -116,6 +118,9 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 	const isG2Native = nativeMode !== undefined
 	const effectiveCwd = nativeMode?.workspaceDir ?? cwd
 	const mcpMode = nativeMode?.mcpMode ?? (isG2Native ? "live" : "defer")
+	const disabledNativeTools = isG2Native
+		? claudeDisabledNativeTools(nativeMode.disabledBuiltins)
+		: new Set<string>()
 	signal.throwIfAborted()
 	// A deferred resume has no new user message. Keep stdin open for the SDK
 	// to answer hook requests while Claude restores the earlier turn.
@@ -172,6 +177,15 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 						permissionDecision: "deny",
 						permissionDecisionReason:
 							"WebSearch is disabled under limited session networking (C15).",
+					},
+				}
+			}
+			if (disabledNativeTools.has(input.tool_name)) {
+				return {
+					hookSpecificOutput: {
+						hookEventName: "PreToolUse",
+						permissionDecision: "deny",
+						permissionDecisionReason: `Tool ${input.tool_name} is disabled by agent_toolset policy.`,
 					},
 				}
 			}
@@ -268,7 +282,10 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 						},
 						settingSources: ["user" as const, "project" as const],
 						tools: { type: "preset" as const, preset: "claude_code" as const },
-						disallowedTools: nativeMode.allowWebSearch ? [] : ["WebSearch"],
+						disallowedTools: [
+							...(nativeMode.allowWebSearch ? [] : ["WebSearch"]),
+							...disabledNativeTools,
+						],
 						permissionMode: "bypassPermissions" as const,
 						allowDangerouslySkipPermissions: true,
 					}
@@ -286,7 +303,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 			sessionStore: transcript,
 			sessionStoreFlush: "eager",
 			mcpServers:
-				toolAliases.size === 0 && !isG2Native
+				toolAliases.size === 0 && (!isG2Native || mcpMode === "defer")
 					? {}
 					: {
 							checkfu: {

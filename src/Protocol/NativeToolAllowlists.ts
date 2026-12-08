@@ -117,3 +117,85 @@ export const ANTIGRAVITY_WEB_SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"web_search",
 	"WebSearch",
 ])
+
+const expandBuiltinMap = (
+	disabledBuiltins: ReadonlyArray<string> | undefined,
+	mapping: Readonly<Record<string, ReadonlyArray<string>>>,
+): ReadonlySet<string> => {
+	const result = new Set<string>()
+	if (disabledBuiltins === undefined) return result
+	for (const builtin of disabledBuiltins) {
+		for (const tool of mapping[builtin] ?? []) {
+			result.add(tool)
+		}
+	}
+	return result
+}
+
+const CLAUDE_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
+	bash: ["Bash", "BashOutput", "KillShell"],
+	read: ["Read"],
+	write: ["Write"],
+	edit: ["Edit", "MultiEdit", "NotebookEdit"],
+	find: ["Glob"],
+	grep: ["Grep"],
+	ls: ["LS"],
+}
+
+const CODEX_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
+	bash: ["exec_command", "local_shell", "shell", "shell_command", "write_stdin"],
+	read: ["read_file"],
+	write: ["apply_patch"],
+	edit: ["apply_patch"],
+	grep: ["grep_files"],
+	ls: ["list_dir"],
+}
+
+const GROK_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
+	bash: ["Bash", "Shell", "Execute", "RunCommand", "ExecuteShell", "bash", "shell", "run_command"],
+	read: ["Read", "ReadFile", "ViewFile", "ViewImage", "view_file", "view_image", "read_file"],
+	write: ["Write", "WriteFile", "CreateFile", "write_file", "create_file"],
+	edit: [
+		"Edit",
+		"EditFile",
+		"EditNotebook",
+		"MultiEdit",
+		"StrReplace",
+		"ApplyPatch",
+		"NotebookEdit",
+		"edit_file",
+		"str_replace",
+		"apply_patch",
+	],
+	delete: ["Delete", "DeleteFile", "delete_file"],
+	find: ["Glob", "GlobSearch", "FindFiles", "SearchFiles", "glob", "search_files", "find_files"],
+	grep: ["Grep", "GrepSearch", "grep"],
+	ls: ["LS", "ListDir", "ListDirectory", "list_dir"],
+}
+
+const ANTIGRAVITY_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
+	bash: ["run_command", "command_status", "send_command_input", "read_terminal", "bash", "shell"],
+	read: ["view_file", "view_file_outline", "view_code_item", "read_file"],
+	write: ["write_to_file", "write_file"],
+	edit: ["replace_file_content", "multi_replace_file_content", "edit_file", "apply_patch"],
+	delete: ["delete_file"],
+	find: ["find_by_name", "glob"],
+	grep: ["grep_search", "grep"],
+	ls: ["list_dir"],
+}
+
+export const claudeDisabledNativeTools = (
+	disabledBuiltins: ReadonlyArray<string> | undefined,
+): ReadonlySet<string> => expandBuiltinMap(disabledBuiltins, CLAUDE_BUILTIN_MAP)
+
+export const codexDisabledNativeTools = (
+	disabledBuiltins: ReadonlyArray<string> | undefined,
+): ReadonlySet<string> => expandBuiltinMap(disabledBuiltins, CODEX_BUILTIN_MAP)
+
+export const grokDisabledNativeTools = (
+	disabledBuiltins: ReadonlyArray<string> | undefined,
+): ReadonlySet<string> => expandBuiltinMap(disabledBuiltins, GROK_BUILTIN_MAP)
+
+export const antigravityDisabledNativeTools = (
+	disabledBuiltins: ReadonlyArray<string> | undefined,
+): ReadonlySet<string> => expandBuiltinMap(disabledBuiltins, ANTIGRAVITY_BUILTIN_MAP)

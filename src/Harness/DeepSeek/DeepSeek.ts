@@ -29,6 +29,7 @@ import { modelRequestsForTurn } from "./RequestUsage.ts"
 import type { makeDeepSeekReceipts } from "./RequestUsage.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import { toolLimitFailure } from "../ToolLimit.ts"
+import { builtinPermission } from "../../Protocol/BuiltinTools.ts"
 import { NATIVE_BUILTIN_WORKSPACE_TOOLS } from "../Native/CheckfuMcp.ts"
 import { createObservedToolLedger } from "../Native/ObservedTools.ts"
 import type { ObservedToolLedger } from "../Native/ObservedTools.ts"
@@ -133,11 +134,26 @@ export const openDeepSeek = async (options: {
 		observedByOperation.set(operationId, created)
 		return created
 	}
+	const allowBuiltin = (name: string) => builtinPermission(first.builtins, name) === "allow"
 	const nativeTools = nativeEnabled
 		? (await import("@checkfu/deepseek-durable-objects/native-tools")).createDeepSeekNativeTools({
 				...(options.native?.cwd === undefined ? {} : { cwd: options.native.cwd }),
-				...(options.native?.fs === undefined ? {} : { fs: options.native.fs }),
-				...(options.native?.shell === undefined ? {} : { shell: options.native.shell }),
+				...(options.native?.fs === undefined
+					? {}
+					: {
+							fs: options.native.fs,
+							fsTools: {
+								read: allowBuiltin("read"),
+								write: allowBuiltin("write"),
+								edit: allowBuiltin("edit"),
+								applyPatch: allowBuiltin("edit"),
+								glob: allowBuiltin("find"),
+								grep: allowBuiltin("grep"),
+							},
+						}),
+				...(options.native?.shell === undefined || !allowBuiltin("bash")
+					? {}
+					: { shell: options.native.shell }),
 				...(options.native?.skills === undefined ? {} : { skills: options.native.skills }),
 				...(options.native?.web === undefined ? {} : { web: options.native.web }),
 				todo: { allowParallelInProgress: true },
@@ -173,7 +189,11 @@ export const openDeepSeek = async (options: {
 			list: async (request, signal) => {
 				const listed = await tools.list(request, signal)
 				if (!nativeEnabled) return listed
-				return listed.filter((tool) => !NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name))
+				return listed.filter(
+					(tool) =>
+						!NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name) ||
+						builtinPermission(request.builtins, tool.name) === "ask",
+				)
 			},
 			call: async (request, call, signal) => {
 				const outcome = await tools.call(request, call, signal)

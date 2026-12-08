@@ -15,6 +15,7 @@ import { runManagedStep } from "./ManagedStep.ts"
 import { toolSchemaUri } from "./StepMcp.ts"
 import { antigravityToolAliases, NativeObservedTool } from "../../src/Protocol/Native.ts"
 import type { NativeStepResult } from "../../src/Protocol/Native.ts"
+import { antigravityDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { antigravityToolSchema } from "./AntigravityToolSchema.ts"
 
 const processLayer = NodeChildProcessSpawner.layer.pipe(
@@ -52,6 +53,7 @@ interface AntigravityInput {
 	readonly max_mcp_output_bytes: number | null
 	readonly native_mode?: boolean
 	readonly allow_web_search?: boolean
+	readonly disabled_tools_extra?: ReadonlyArray<string>
 	readonly workspace_dir?: string
 	readonly conversation_id?: string
 	readonly skills_paths?: ReadonlyArray<string>
@@ -122,6 +124,7 @@ export const runAntigravityStep = async (
 			readonly mcpUrl?: string
 			readonly mcpToken?: string
 			readonly skillsPaths?: ReadonlyArray<string>
+			readonly disabledBuiltins?: ReadonlyArray<string>
 		}
 	},
 	signal: AbortSignal,
@@ -135,6 +138,7 @@ export const runAntigravityStep = async (
 			mcpUrl,
 			mcpToken,
 			skillsPaths,
+			disabledBuiltins,
 		} = step.nativeMode
 		const persistentState = stateDir ?? join(workspaceDir, "..", ".checkfu-antigravity-state")
 		const saveDir = join(persistentState, "saves")
@@ -142,40 +146,115 @@ export const runAntigravityStep = async (
 		await mkdir(persistentState, { recursive: true, mode: 0o700 })
 		await mkdir(saveDir, { recursive: true, mode: 0o700 })
 		const lazyTools = step.lazyTools === true
-		const hasCheckfuTools = step.tools.length > 0 && mcpUrl !== undefined && mcpToken !== undefined
-		const outcome = await runSdk(
-			step.python,
-			persistentState,
-			workspaceDir,
-			{
-				model: step.model,
-				model_url: step.modelUrl.href,
-				state_directory: persistentState,
-				save_directory: saveDir,
-				instructions: step.instructions,
-				prompt: step.input,
-				...(step.images === undefined ? {} : { images: step.images }),
-				...(hasCheckfuTools ? { mcp_url: mcpUrl, mcp_token: mcpToken } : {}),
-				lazy_tools: lazyTools,
-				max_mcp_output_bytes: lazyTools ? 32_768 : null,
-				native_mode: true,
-				allow_web_search: allowWebSearch,
-				workspace_dir: workspaceDir,
-				...(conversationId === undefined ? {} : { conversation_id: conversationId }),
-				...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),
-			},
-			signal,
-		)
-		return {
-			type: "reply",
-			text: outcome.text,
-			...(outcome.conversation_id !== undefined && outcome.conversation_id !== ""
-				? { antigravityConversationId: outcome.conversation_id }
-				: {}),
-			...(outcome.observed_tools !== undefined && outcome.observed_tools.length > 0
-				? { observedTools: outcome.observed_tools }
-				: {}),
+		const disabledExtra = [...antigravityDisabledNativeTools(disabledBuiltins)]
+		const disabledField = disabledExtra.length === 0 ? {} : { disabled_tools_extra: disabledExtra }
+
+		if (step.tools.length === 0) {
+			const hasCheckfuTools = mcpUrl !== undefined && mcpToken !== undefined
+			const outcome = await runSdk(
+				step.python,
+				persistentState,
+				workspaceDir,
+				{
+					model: step.model,
+					model_url: step.modelUrl.href,
+					state_directory: persistentState,
+					save_directory: saveDir,
+					instructions: step.instructions,
+					prompt: step.input,
+					...(step.images === undefined ? {} : { images: step.images }),
+					...(hasCheckfuTools ? { mcp_url: mcpUrl, mcp_token: mcpToken } : {}),
+					lazy_tools: lazyTools,
+					max_mcp_output_bytes: lazyTools ? 32_768 : null,
+					native_mode: true,
+					allow_web_search: allowWebSearch,
+					...disabledField,
+					workspace_dir: workspaceDir,
+					...(conversationId === undefined ? {} : { conversation_id: conversationId }),
+					...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),
+				},
+				signal,
+			)
+			return {
+				type: "reply",
+				text: outcome.text,
+				...(outcome.conversation_id !== undefined && outcome.conversation_id !== ""
+					? { antigravityConversationId: outcome.conversation_id }
+					: {}),
+				...(outcome.observed_tools !== undefined && outcome.observed_tools.length > 0
+					? { observedTools: outcome.observed_tools }
+					: {}),
+			}
 		}
+
+		const tools = antigravityToolAliases(step.tools).map((tool) => ({
+			...tool,
+			parameters: antigravityToolSchema(tool.parameters),
+		}))
+		let completedConversationId: string | undefined
+		let observedTools: ReadonlyArray<typeof NativeObservedTool.Type> = []
+		const canResume = step.results.length === 0 && conversationId !== undefined
+		const outcome = await runManagedStep(
+			step,
+			signal,
+			async ({ instructions, prompt, mcp, signal }) => {
+				const ran = await runSdk(
+					step.python,
+					persistentState,
+					workspaceDir,
+					{
+						model: step.model,
+						model_url: step.modelUrl.href,
+						state_directory: persistentState,
+						save_directory: saveDir,
+						instructions: [
+							instructions,
+							lazyTools
+								? `Read a tool's input schema with read_resource on the checkfu server at ${toolSchemaUri}<tool-name>. If it returns schema_chunk, follow next_uri while needed. Then call it with call_mcp_tool.`
+								: undefined,
+							...(step.results.length > 0
+								? [
+										"The supplied completed tool calls are authoritative. Continue the task using those results.",
+									]
+								: []),
+						]
+							.filter(Boolean)
+							.join("\n\n"),
+						prompt,
+						...(step.images === undefined ? {} : { images: step.images }),
+						mcp_url: mcp.url,
+						mcp_token: mcp.token,
+						lazy_tools: lazyTools,
+						max_mcp_output_bytes: lazyTools ? 32_768 : null,
+						native_mode: true,
+						allow_web_search: allowWebSearch,
+						...disabledField,
+						workspace_dir: workspaceDir,
+						...(canResume ? { conversation_id: conversationId } : {}),
+						...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),
+					},
+					signal,
+				)
+				completedConversationId =
+					ran.conversation_id !== undefined && ran.conversation_id !== ""
+						? ran.conversation_id
+						: undefined
+				observedTools = ran.observed_tools ?? []
+				return ran.text
+			},
+			tools,
+			lazyTools,
+		)
+		if (outcome.type === "reply") {
+			return {
+				...outcome,
+				...(completedConversationId === undefined
+					? {}
+					: { antigravityConversationId: completedConversationId }),
+				...(observedTools.length > 0 ? { observedTools } : {}),
+			}
+		}
+		return outcome
 	}
 
 	const home = await mkdtemp(join(tmpdir(), "checkfu-antigravity-"))
