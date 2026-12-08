@@ -201,7 +201,7 @@ const respondForHarness = async (harness, request, decide) => {
 
 const wireContainsToolHistory = (harness, payload) => {
 	const raw = JSON.stringify(payload)
-	return raw.includes("read_host_note") || raw.includes(hostNoteResult("Vancouver")) || raw.includes(hostNoteResult("Toronto"))
+	return raw.includes(hostNoteResult("Vancouver")) || raw.includes(hostNoteResult("Toronto"))
 }
 
 const wireContainsImage = (payload) => JSON.stringify(payload).includes(fixtureImage.data)
