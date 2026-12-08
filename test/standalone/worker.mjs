@@ -22,6 +22,7 @@ import {
 	conformanceWorkspace,
 	readToolEvents,
 } from "./conformance/fixture.mjs"
+import { conformanceSteppedSessionOptions } from "./conformance/stepped-fixture.mjs"
 import { hostNoteResult } from "./conformance/host-tool-result.ts"
 import { OpenCodeReceiptProbe, receiptPath } from "./opencode-receipt.mjs"
 import { nativeReceiptCases, nativeReceiptFixture } from "./native-step-receipt.mjs"
@@ -271,6 +272,8 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 				}
 			case "opencode":
 				return { ...host, harness: "opencode", providerConfig: config }
+			default:
+				return conformanceSteppedSessionOptions(host, conformance.harness, baseUrl, relay)
 		}
 	}
 	switch (name) {

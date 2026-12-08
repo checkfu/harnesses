@@ -1,0 +1,48 @@
+import assert from "node:assert/strict"
+import { once } from "node:events"
+import type { AddressInfo } from "node:net"
+import { it } from "node:test"
+import {
+	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
+	NATIVE_CLAUDE_USER_IMAGES,
+	NATIVE_CODEX_USER_IMAGES,
+	NATIVE_MANAGED_USER_IMAGES,
+	NATIVE_STEP_PROTOCOL,
+	NATIVE_STEP_RECEIPTS,
+} from "../../src/Protocol/Native.ts"
+import { createNativeStepServer } from "../src/StepServer.ts"
+
+it("advertises all container engine capabilities expected by harnessCapabilities", async () => {
+	const token = "capabilities-conformance-token"
+	const server = createNativeStepServer(
+		token,
+		async () => ({ type: "reply", text: "ok" }),
+		async () => undefined,
+	)
+	server.listen(0, "127.0.0.1")
+	await once(server, "listening")
+	try {
+		const { port } = server.address() as AddressInfo
+		const response = await fetch(`http://127.0.0.1:${port}/capabilities`, {
+			headers: { authorization: `Bearer ${token}` },
+		})
+		assert.equal(response.status, 200)
+		const payload = (await response.json()) as {
+			protocol: [number, number]
+			features: string[]
+		}
+		assert.deepEqual(payload.protocol, [NATIVE_STEP_PROTOCOL, NATIVE_STEP_PROTOCOL])
+		assert.deepEqual(
+			[...payload.features].sort(),
+			[
+				NATIVE_ANTIGRAVITY_LAZY_TOOLS,
+				NATIVE_CLAUDE_USER_IMAGES,
+				NATIVE_CODEX_USER_IMAGES,
+				NATIVE_MANAGED_USER_IMAGES,
+				NATIVE_STEP_RECEIPTS,
+			].sort(),
+		)
+	} finally {
+		server.close()
+	}
+})
