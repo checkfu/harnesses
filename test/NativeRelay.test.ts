@@ -1192,8 +1192,8 @@ it("rejects skipped Chat Completions tool indices even when parallel native tool
 	}
 })
 
-it("forwards safe git and user vault environment variables while stripping internal secrets", () => {
-	const forwarded = forwardedHarnessEnv({
+it("forwards only explicitly host-approved environment variables with an empty default", () => {
+	const ambient = {
 		GIT_AUTHOR_NAME: "Checkfu",
 		GIT_COMMITTER_EMAIL: "agent@checkfu.local",
 		MY_VAULT_SECRET: "checkfu-placeholder-123",
@@ -1201,8 +1201,21 @@ it("forwards safe git and user vault environment variables while stripping inter
 		CHECKFU_NATIVE_STATE_DIR: "/var/lib/checkfu-harness/state",
 		ANTHROPIC_API_KEY: "sk-ant-secret",
 		OPENAI_API_KEY: "sk-openai-secret",
+		GEMINI_API_KEY: "gemini-secret",
+		XAI_API_KEY: "xai-secret",
+		AWS_SECRET_ACCESS_KEY: "aws-secret",
+		CLOUDFLARE_API_TOKEN: "cf-secret",
 		HOME: "/home/harness",
 		PATH: "/usr/bin",
+	}
+	// Empty default: ambient host credentials and git env are never forwarded automatically.
+	expect(forwardedHarnessEnv(ambient)).toEqual({})
+
+	// Explicit host allowlist forwards only approved names and still blocks reserved keys.
+	const forwarded = forwardedHarnessEnv({
+		...ambient,
+		CHECKFU_NATIVE_FORWARD_ENV:
+			"GIT_AUTHOR_NAME,GIT_COMMITTER_EMAIL,MY_VAULT_SECRET,CHECKFU_NATIVE_CONTROL_TOKEN,HOME,PATH",
 	})
 	expect(forwarded).toEqual({
 		GIT_AUTHOR_NAME: "Checkfu",
