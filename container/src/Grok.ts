@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -16,6 +17,21 @@ import { runManagedStep } from "./ManagedStep.ts"
 
 const profileModel = "checkfu"
 const routeTokenEnv = "CHECKFU_GROK_ROUTE_TOKEN"
+const PREBUILT_GROK_RUNTIME_DIR = "/opt/checkfu-grok/runtime"
+const EPHEMERAL_GROK_STATE_ENTRIES = ["docs", "logs", "runtime", "downloads", "README.md"] as const
+
+const grokRuntimeDir = (): string =>
+	existsSync(PREBUILT_GROK_RUNTIME_DIR)
+		? PREBUILT_GROK_RUNTIME_DIR
+		: join(tmpdir(), "checkfu-grok-runtime")
+
+const cleanEphemeralGrokState = async (profile: string): Promise<void> => {
+	await Promise.all(
+		EPHEMERAL_GROK_STATE_ENTRIES.map((entry) =>
+			rm(join(profile, entry), { recursive: true, force: true }).catch(() => undefined),
+		),
+	)
+}
 
 const isMcpCall = (input: unknown, title: string) =>
 	typeof input === "object" &&
@@ -117,54 +133,63 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 		profileModel,
 		"stdio",
 	]
-	return runAcpSession({
-		process: {
-			executable: options.executable,
-			args,
-			cwd,
-			env: {
-				...(isG2Native ? forwardedHarnessEnv(options.env) : {}),
-				...runtimeCaEnv(),
-				HOME: home,
-				GROK_HOME: profile,
-				PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
-				GROK_MEMORY: "0",
-				GROK_TITLE_REFRESH: "0",
-				[routeTokenEnv]: relay.token,
+	try {
+		return await runAcpSession({
+			process: {
+				executable: options.executable,
+				args,
+				cwd,
+				env: {
+					...(isG2Native ? forwardedHarnessEnv(options.env) : {}),
+					...runtimeCaEnv(),
+					HOME: home,
+					GROK_HOME: profile,
+					GROK_AGENT_HOST_RUNTIME_DIR: grokRuntimeDir(),
+					PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
+					GROK_MEMORY: "0",
+					GROK_TITLE_REFRESH: "0",
+					[routeTokenEnv]: relay.token,
+				},
+				signal,
 			},
-			signal,
-		},
-		mcpServers:
-			isG2Native && options.toolNames.size === 0 ? [] : [{ ...mcp, name: "checkfu", type: "http" }],
-		...(options.instructions === undefined ? {} : { systemPrompt: options.instructions }),
-		...(nativeMode?.sessionId === undefined ? {} : { resumeSessionId: nativeMode.sessionId }),
-		prompt: options.prompt,
-		observeNativeTools: isG2Native,
-		...(isG2Native
-			? {
-					onObservedTool: (tool: NativeObservedTool) =>
-						reportObservedTool(relay.baseUrl.origin, relay.token, tool, signal),
+			mcpServers:
+				isG2Native && options.toolNames.size === 0
+					? []
+					: [{ ...mcp, name: "checkfu", type: "http" }],
+			...(options.instructions === undefined ? {} : { systemPrompt: options.instructions }),
+			...(nativeMode?.sessionId === undefined ? {} : { resumeSessionId: nativeMode.sessionId }),
+			prompt: options.prompt,
+			observeNativeTools: isG2Native,
+			...(isG2Native
+				? {
+						onObservedTool: (tool: NativeObservedTool) =>
+							reportObservedTool(relay.baseUrl.origin, relay.token, tool, signal),
+					}
+				: {}),
+			allowTool: ({ toolCall }) => {
+				const title = typeof toolCall.title === "string" ? toolCall.title : undefined
+				if (isG2Native) {
+					if (!allowWebSearch && isWebSearchTitle(title)) {
+						return false
+					}
+					if (title !== undefined && disabledNativeTools.has(title)) {
+						return false
+					}
+					return true
 				}
-			: {}),
-		allowTool: ({ toolCall }) => {
-			const title = typeof toolCall.title === "string" ? toolCall.title : undefined
-			if (isG2Native) {
-				if (!allowWebSearch && isWebSearchTitle(title)) {
-					return false
-				}
-				if (title !== undefined && disabledNativeTools.has(title)) {
-					return false
-				}
-				return true
-			}
-			return (
-				toolCall.kind === "other" &&
-				title !== undefined &&
-				tools.has(title) &&
-				isMcpCall(toolCall.rawInput, title)
-			)
-		},
-	})
+				return (
+					toolCall.kind === "other" &&
+					title !== undefined &&
+					tools.has(title) &&
+					isMcpCall(toolCall.rawInput, title)
+				)
+			},
+		})
+	} finally {
+		if (isG2Native) {
+			await cleanEphemeralGrokState(profile)
+		}
+	}
 }
 
 export const runGrokStep = async (

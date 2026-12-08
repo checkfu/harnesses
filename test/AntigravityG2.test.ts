@@ -170,6 +170,10 @@ describe("Antigravity G2 model allowlist, C15 web_search gate, and persistent co
 		])
 		expect(forwardedPayloads[0]!["parallel_tool_calls"]).toBeUndefined()
 		expect(ANTIGRAVITY_NATIVE_TOOL_NAMES.has("view_file")).toBe(true)
+		expect(ANTIGRAVITY_NATIVE_TOOL_NAMES.has("create_file")).toBe(true)
+		expect(ANTIGRAVITY_NATIVE_TOOL_NAMES.has("list_directory")).toBe(true)
+		expect(ANTIGRAVITY_NATIVE_TOOL_NAMES.has("search_directory")).toBe(true)
+		expect(ANTIGRAVITY_NATIVE_TOOL_NAMES.has("find_file")).toBe(true)
 
 		// Unrestricted networking: search_web allowed
 		await runWith(true)

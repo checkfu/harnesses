@@ -7,6 +7,7 @@ import sys
 import urllib.request
 
 from google.antigravity import Agent, LocalOpenAIAgentConfig, types
+from google.antigravity.hooks import policy
 
 CHECKFU_MCP_TOOL_NAMES = {"call_mcp_tool", "read_resource", "list_resources"}
 WEB_SEARCH_TOOL_CANDIDATES = ("search_web", "web_search", "google_search")
@@ -129,6 +130,11 @@ def _build_config(request, conversation_id):
         "capabilities": capabilities,
         "mcp_servers": mcp_servers,
     }
+    if native_mode:
+        config_kwargs["policies"] = [
+            *(policy.deny(name) for name in disabled),
+            policy.allow_all(),
+        ]
     skills_paths = request.get("skills_paths")
     if native_mode and skills_paths:
         existing_skills = [p for p in skills_paths if os.path.isdir(p)]

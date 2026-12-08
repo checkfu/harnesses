@@ -33,7 +33,10 @@ RUN case "$TARGETARCH" in \
 	zstd -qd /tmp/checkfu-grok-build.zst -o /opt/checkfu-grok/grok && \
 	rm /tmp/checkfu-grok-build.zst && \
 	printf '%s  /opt/checkfu-grok/grok\n' "$digest" | sha256sum --check --strict && \
-	chmod 0755 /opt/checkfu-grok/grok
+	chmod 0755 /opt/checkfu-grok/grok && \
+	mkdir -p /opt/checkfu-grok/runtime && \
+	(GROK_AGENT_HOST_RUNTIME_DIR=/opt/checkfu-grok/runtime GROK_HOME=/tmp/grok-unpack /opt/checkfu-grok/grok local-admission unpack >/dev/null || true) && \
+	rm -rf /tmp/grok-unpack
 COPY --from=dependencies /claude-platform/ /srv/node_modules/.bun/
 COPY --from=dependencies /codex-platform/ /srv/node_modules/.bun/
 COPY --from=dependencies /srv /srv
@@ -46,6 +49,7 @@ RUN usermod --login harness --home /home/harness --move-home node && \
 	useradd --uid 1001 --gid 1001 --create-home --shell /bin/bash agent && \
 	usermod -aG agent harness && \
 	mkdir -p /run/checkfu-harness /var/lib/checkfu-harness/state /workspace /mnt/session/outputs && \
+	chown -R harness:harness /opt/checkfu-grok/runtime && \
 	chown harness:harness /run/checkfu-harness /var/lib/checkfu-harness/state && \
 	chmod 0700 /run/checkfu-harness /var/lib/checkfu-harness/state && \
 	chown harness:agent /workspace /mnt/session/outputs && \

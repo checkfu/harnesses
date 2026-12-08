@@ -182,8 +182,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 					hookSpecificOutput: {
 						hookEventName: "PreToolUse",
 						permissionDecision: "deny",
-						permissionDecisionReason:
-							"WebSearch is disabled under limited session networking (C15).",
+						permissionDecisionReason: "WebSearch is disabled under limited session networking.",
 					},
 				}
 			}
