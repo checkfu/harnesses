@@ -15,38 +15,65 @@ const RESERVED_ENV_PREFIXES = [
 	"PYTHON",
 	"NPM_",
 	"npm_",
+	"DYLD_",
 ] as const
 
-const RESERVED_ENV_KEYS = new Set(["HOME", "PATH", "PWD", "OLDPWD", "SHLVL", "VIRTUAL_ENV", "_"])
+const RESERVED_ENV_KEYS = new Set([
+	"HOME",
+	"PATH",
+	"PWD",
+	"OLDPWD",
+	"SHLVL",
+	"VIRTUAL_ENV",
+	"_",
+	"LD_PRELOAD",
+	"LD_LIBRARY_PATH",
+	"BASH_ENV",
+	"ANTHROPIC_BASE_URL",
+	"ANTHROPIC_AUTH_TOKEN",
+	"SSL_CERT_FILE",
+	"REQUESTS_CA_BUNDLE",
+])
+
+const RUNTIME_CA_ENV_KEYS = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"] as const
 
 /**
- * Forward only host-approved environment variable names explicitly listed in
- * `CHECKFU_NATIVE_FORWARD_ENV` (comma-separated). Defaults to an empty object
- * so ambient host credentials and runtime settings are never forwarded unless
- * explicitly allowed by the host.
+ * Propagate container-configured CA bundle paths (e.g. Cloudflare egress proxy CA)
+ * from the daemon environment so Node and Python tools inside the sandbox trust
+ * intercepted HTTPS egress without allowing step.env to override them.
+ */
+export const runtimeCaEnv = (source: NodeJS.ProcessEnv = process.env): Record<string, string> => {
+	const caEnv: Record<string, string> = {}
+	for (const key of RUNTIME_CA_ENV_KEYS) {
+		const value = source[key]
+		if (value !== undefined && value !== "") {
+			caEnv[key] = value
+		}
+	}
+	return caEnv
+}
+
+/**
+ * Build the per-step workspace environment strictly from the authenticated step
+ * request payload (`step.env`), rejecting invalid or reserved runtime/harness
+ * keys. Never reads ambient `process.env`, so additions, updates, and revocations
+ * take effect immediately across consecutive turns on a warm container.
  */
 export const forwardedHarnessEnv = (
-	source: NodeJS.ProcessEnv = process.env,
-	explicitAllowlist?: ReadonlyArray<string>,
+	stepEnv?: Readonly<Record<string, string>>,
 ): Record<string, string> => {
-	const rawNames =
-		explicitAllowlist ??
-		(source["CHECKFU_NATIVE_FORWARD_ENV"] ?? "")
-			.split(",")
-			.map((name) => name.trim())
-			.filter((name) => name.length > 0)
+	if (stepEnv === undefined) {
+		return {}
+	}
 	const forwarded: Record<string, string> = {}
-	for (const key of rawNames) {
+	for (const [key, value] of Object.entries(stepEnv)) {
 		if (!ENV_NAME_PATTERN.test(key) || RESERVED_ENV_KEYS.has(key)) {
 			continue
 		}
 		if (RESERVED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) {
 			continue
 		}
-		const value = source[key]
-		if (value !== undefined) {
-			forwarded[key] = value
-		}
+		forwarded[key] = value
 	}
 	return forwarded
 }

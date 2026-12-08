@@ -17,7 +17,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { forwardedHarnessEnv, linkHarnessSkills, reportObservedTool } from "./HarnessEnv.ts"
+import {
+	forwardedHarnessEnv,
+	linkHarnessSkills,
+	reportObservedTool,
+	runtimeCaEnv,
+} from "./HarnessEnv.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const claudeCodeVersion = "2.1.332"
@@ -63,6 +68,7 @@ export interface ClaudeStepRequest {
 	readonly toolAliases: ReadonlyMap<string, string>
 	readonly transcript: SessionStore
 	readonly signal: AbortSignal
+	readonly env?: Readonly<Record<string, string>>
 	/** When set, runs Claude Code in G2 native mode with built-in workspace tools & preset prompt. */
 	readonly nativeMode?: {
 		readonly workspaceDir: string
@@ -331,7 +337,8 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 					: {}),
 			},
 			env: {
-				...forwardedHarnessEnv(),
+				...(isG2Native ? forwardedHarnessEnv(request.env) : {}),
+				...runtimeCaEnv(),
 				HOME: homeDir,
 				PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
 				CLAUDE_CONFIG_DIR: configDir,

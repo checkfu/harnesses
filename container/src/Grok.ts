@@ -6,7 +6,12 @@ import { managedStepPrompt } from "../../src/Protocol/Native.ts"
 import type { NativeObservedTool, NativeStepResult } from "../../src/Protocol/Native.ts"
 import { grokDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { runAcpSession } from "./AcpSession.ts"
-import { forwardedHarnessEnv, linkHarnessSkills, reportObservedTool } from "./HarnessEnv.ts"
+import {
+	forwardedHarnessEnv,
+	linkHarnessSkills,
+	reportObservedTool,
+	runtimeCaEnv,
+} from "./HarnessEnv.ts"
 import { runManagedStep } from "./ManagedStep.ts"
 
 const profileModel = "checkfu"
@@ -43,6 +48,7 @@ interface GrokSessionOptions {
 	readonly toolNames: ReadonlySet<string>
 	readonly instructions?: string
 	readonly prompt: ReadonlyArray<ContentBlock>
+	readonly env?: Readonly<Record<string, string>>
 	readonly signal: AbortSignal
 	readonly nativeMode?: {
 		readonly allowWebSearch: boolean
@@ -117,7 +123,8 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 			args,
 			cwd,
 			env: {
-				...(isG2Native ? forwardedHarnessEnv() : {}),
+				...(isG2Native ? forwardedHarnessEnv(options.env) : {}),
+				...runtimeCaEnv(),
 				HOME: home,
 				GROK_HOME: profile,
 				PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
@@ -165,6 +172,7 @@ export const runGrokStep = async (
 		readonly executable: string
 		readonly model: string
 		readonly relay: GrokSessionOptions["relay"]
+		readonly env?: Readonly<Record<string, string>>
 		readonly nativeMode?: {
 			readonly workspaceDir: string
 			readonly allowWebSearch: boolean
@@ -205,6 +213,7 @@ export const runGrokStep = async (
 				},
 				toolNames: new Set(),
 				prompt: [{ type: "text", text: promptText }, ...imageBlocks],
+				...(step.env === undefined ? {} : { env: step.env }),
 				signal,
 				nativeMode: {
 					allowWebSearch,
@@ -253,6 +262,7 @@ export const runGrokStep = async (
 						.filter(Boolean)
 						.join("\n\n"),
 					prompt: [{ type: "text", text: prompt }, ...imageBlocks],
+					...(step.env === undefined ? {} : { env: step.env }),
 					signal,
 					nativeMode: {
 						allowWebSearch,
