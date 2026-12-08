@@ -139,13 +139,14 @@ export const openOpenCode = async (options: {
 		if (admitted?.effort !== undefined) {
 			request.options.effort = admitted.effort
 		}
-		const system = admitted?.systemContext
-		if (
-			system !== undefined &&
-			system !== "" &&
-			!request.system.some(({ text }) => text === system)
-		) {
-			request.system.push({ type: "text", text: system })
+		for (const text of [admitted?.system, admitted?.systemContext]) {
+			if (
+				typeof text === "string" &&
+				text !== "" &&
+				!request.system.some((part) => part.text === text)
+			) {
+				request.system.push({ type: "text", text })
+			}
 		}
 		if (options.publishedSeed !== undefined && operation !== undefined) {
 			request.messages.unshift(
@@ -228,7 +229,7 @@ export const openOpenCode = async (options: {
 					compaction: { background: false },
 					agents: {
 						build: {
-							system: options.first.system ?? "",
+							system: "",
 						},
 						plan: { disabled: true },
 						general: { disabled: true },

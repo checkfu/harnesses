@@ -133,6 +133,7 @@ const openCodeEfforts = []
 const openCodeReasoningPrompt = "Compare the two reasoning fixture choices."
 const openCodeThinking = "The first choice preserves the original document."
 const openCodeMessages = []
+const openCodeSystems = []
 const png =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 const deepSeekImagePrompt = "Read the attached image in DeepSeek."
@@ -245,6 +246,7 @@ const startWorker = (path = script, bindImages = true) =>
 					assert.ok(JSON.stringify(payload).includes(hostWorkspacePrompt))
 					openCodeEfforts.push(payload.output_config?.effort)
 					openCodeMessages.push(payload.messages)
+					openCodeSystems.push(payload.system)
 					const last = payload.messages?.at(-1)?.content
 					return modelResponse(
 						request, "Installed OpenCode reply.",
@@ -911,6 +913,17 @@ try {
 		...reasoningTurn, operationId: turnOperationId(6), turn: 6, text: "Reply normally.",
 	})
 	assert.equal(plainAfterReasoning.reply?.thinking, null, JSON.stringify(plainAfterReasoning))
+	const updatedOpenCodeSystem = "Updated OpenCode per-turn system prompt."
+	const updatedSystemTurn = await post(worker, "/opencode", {
+		...reasoningTurn,
+		operationId: turnOperationId(7),
+		turn: 7,
+		system: updatedOpenCodeSystem,
+		text: "Use the updated OpenCode system prompt.",
+	})
+	assert.equal(updatedSystemTurn.reply?.text, "Installed OpenCode reply.", JSON.stringify(updatedSystemTurn))
+	assert.ok(JSON.stringify(openCodeSystems.at(-1)).includes(updatedOpenCodeSystem))
+	assert.ok(!JSON.stringify(openCodeSystems.at(-2)).includes(updatedOpenCodeSystem))
 	const restart = async (version) => {
 		await worker.dispose()
 		worker = startWorker(version === "previous" ? previousScript : script)

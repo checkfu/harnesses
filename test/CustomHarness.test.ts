@@ -861,3 +861,17 @@ it("aborts transport at the step deadline and does not retry", async () => {
 		vi.useRealTimers()
 	}
 })
+
+it("sends each turn's updated system prompt instead of pinning the first turn's system", async () => {
+	const { open, send } = fixture()
+	send.mockResolvedValueOnce(Response.json({ version: 1, type: "reply", text: "Turn 1." }))
+	send.mockResolvedValueOnce(Response.json({ version: 1, type: "reply", text: "Turn 2." }))
+	const driver = open()
+	const signal = new AbortController().signal
+	const turn1 = { ...input, operationId: "turn:1", turn: 1, system: "Initial system prompt." }
+	const turn2 = { ...input, operationId: "turn:2", turn: 2, system: "Updated system prompt." }
+	await expect(driver.settle(turn1, signal)).resolves.toMatchObject({ ok: true })
+	await expect(driver.settle(turn2, signal)).resolves.toMatchObject({ ok: true })
+	expect(decodeRequest(send.mock.calls[0]?.[1]?.body).system).toBe("Initial system prompt.")
+	expect(decodeRequest(send.mock.calls[1]?.[1]?.body).system).toBe("Updated system prompt.")
+})
