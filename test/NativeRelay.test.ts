@@ -16,6 +16,7 @@ import { DatabaseSync } from "node:sqlite"
 import type { SQLInputValue } from "node:sqlite"
 import { openNativeHarness } from "../src/Harness/Native/NativeHarness.ts"
 import { makeNativeRelay } from "../src/Harness/Native/NativeRelay.ts"
+import { forwardedHarnessEnv } from "../container/src/HarnessEnv.ts"
 import { makeTurnPreviews } from "../src/Harness/TurnPreviews.ts"
 import { modelEventId } from "../src/Protocol/PreviewId.ts"
 
@@ -1038,4 +1039,174 @@ it("streams an ordered transcript snapshot and preserves scope, retries and clea
 	expect((await load()).status).toBe(502)
 	lease.close()
 	expect((await load()).status).toBe(404)
+})
+
+it("retains live-reported observed native tools across mid-step failures and deduplicates replays", async () => {
+	const session = "sess_00000000000000000000000000000000"
+	const first = {
+		operationId: "turn:1",
+		turn: 1,
+		provider: "anthropic",
+		modelId: "claude-sonnet-4-6",
+		system: null,
+		text: "Write before failing.",
+		unpublishedOperationIds: [],
+	}
+	const storage = {
+		kv: memoryKv(),
+		sql: { exec: () => [] },
+		transactionSync: <A>(action: () => A) => action(),
+		sync: async () => {},
+		setAlarm: async () => {},
+	}
+	const relay = makeNativeRelay({
+		session,
+		storage,
+		record: { begin: async () => {}, settle: async () => {} },
+	})
+	const reportedTool = {
+		id: "toolu_write_1",
+		name: "Write",
+		input: { file_path: "/mnt/session/outputs/report.txt", content: "ok" },
+		output: "wrote",
+		isError: false,
+	}
+	const send = vi.fn(async (step: NativeStepRequest) => {
+		const post = () =>
+			relay.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/observed-tool`, {
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${step.relayToken}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify(reportedTool),
+				}),
+			)
+		expect((await post()).status).toBe(204)
+		expect((await post()).status).toBe(204)
+		throw new Error("Simulated budget stop after native tool execution.")
+	})
+	const driver = openNativeHarness({
+		harness: "claude-code",
+		first,
+		g2Native: { enabled: true, workspaceDir: "/workspace" },
+		ctx: { id: { name: session }, storage } as unknown as Parameters<
+			typeof openNativeHarness
+		>[0]["ctx"],
+		relay,
+		binding: {
+			format: "anthropic-messages",
+			provider: "anthropic",
+			model: first.modelId,
+			endpoint: new URL("https://provider.test/v1/messages"),
+			headers: { "x-api-key": "test" },
+		},
+		pricing: providerModelPrice("anthropic", first.modelId),
+		history: () => [],
+		restoreWorkspace: () => {},
+		tools: { list: async () => [], call: vi.fn() },
+		send,
+	})
+	const outcome = await driver.settle(first, AbortSignal.timeout(10_000))
+	expect(outcome?.ok).toBe(false)
+	expect(outcome && "tool_events" in outcome ? outcome.tool_events : []).toMatchObject([
+		{ type: "tool_use", name: "Write", input: reportedTool.input },
+		{ type: "tool_result", is_error: false },
+	])
+	// Failed turn must clear the persistent Claude session so unpublished history never leaks.
+	expect(storage.kv.get("native-claude-session")).toBeUndefined()
+})
+
+it("rejects skipped Chat Completions tool indices even when parallel native tools are enabled", async () => {
+	const session = "sess_00000000000000000000000000000000"
+	const storage = {
+		kv: memoryKv(),
+		sql: { exec: () => [] },
+		transactionSync: <A>(action: () => A) => action(),
+		sync: async () => {},
+		setAlarm: async () => {},
+	}
+	const wire =
+		frame({
+			choices: [
+				{
+					index: 0,
+					delta: {
+						tool_calls: [
+							{ index: 1, id: "call_bad", function: { name: "ReadFile", arguments: "{}" } },
+						],
+					},
+					finish_reason: null,
+				},
+			],
+		}) +
+		frame({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }) +
+		"data: [DONE]\n\n"
+	const relay = makeNativeRelay({
+		session,
+		storage,
+		record: { begin: async () => {}, settle: async () => {} },
+	})
+	const lease = relay.open({
+		step: {
+			harness: "grok-build",
+			turn: 1,
+			model: "grok-code",
+			instructions: "",
+			input: "Test",
+			history: [],
+			tools: [],
+			results: [],
+			nativeTools: true,
+		},
+		storedSession: undefined,
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model: "grok-code",
+			endpoint: new URL("https://provider.test/v1/chat/completions"),
+			headers: {},
+			fetch: async () => new Response(wire, { headers: { "content-type": "text/event-stream" } }),
+		},
+		pricing: providerModelPrice("openrouter", "grok-code"),
+		signal: AbortSignal.timeout(10_000),
+		observed: () => {},
+	})
+	try {
+		const res = await relay.fetch(
+			new Request(`${NATIVE_RELAY_ORIGIN}/v1/chat/completions`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${lease.token}` },
+				body: JSON.stringify({
+					model: "grok-code",
+					messages: [{ role: "user", content: "Test" }],
+					tools: [{ type: "function", function: { name: "ReadFile", parameters: {} } }],
+					stream: true,
+				}),
+			}),
+		)
+		await expect(res.text()).rejects.toThrow()
+	} finally {
+		lease.close()
+	}
+})
+
+it("forwards safe git and user vault environment variables while stripping internal secrets", () => {
+	const forwarded = forwardedHarnessEnv({
+		GIT_AUTHOR_NAME: "Checkfu",
+		GIT_COMMITTER_EMAIL: "agent@checkfu.local",
+		MY_VAULT_SECRET: "checkfu-placeholder-123",
+		CHECKFU_NATIVE_CONTROL_TOKEN: "secret-control-token",
+		CHECKFU_NATIVE_STATE_DIR: "/var/lib/checkfu-harness/state",
+		ANTHROPIC_API_KEY: "sk-ant-secret",
+		OPENAI_API_KEY: "sk-openai-secret",
+		HOME: "/home/harness",
+		PATH: "/usr/bin",
+	})
+	expect(forwarded).toEqual({
+		GIT_AUTHOR_NAME: "Checkfu",
+		GIT_COMMITTER_EMAIL: "agent@checkfu.local",
+		MY_VAULT_SECRET: "checkfu-placeholder-123",
+	})
 })

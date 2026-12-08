@@ -2,9 +2,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ContentBlock, McpServerHttp } from "@agentclientprotocol/sdk"
+import { managedStepPrompt } from "../../src/Protocol/Native.ts"
 import type { NativeObservedTool, NativeStepResult } from "../../src/Protocol/Native.ts"
 import { grokDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { runAcpSession } from "./AcpSession.ts"
+import { forwardedHarnessEnv, linkHarnessSkills, reportObservedTool } from "./HarnessEnv.ts"
 import { runManagedStep } from "./ManagedStep.ts"
 
 const profileModel = "checkfu"
@@ -58,6 +60,12 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 		: new Set<string>()
 	const profile = join(home, ".grok")
 	await mkdir(profile, { recursive: true, mode: 0o700 })
+	if (isG2Native) {
+		await linkHarnessSkills(
+			join(process.env["HOME"] ?? "/home/harness", ".grok", "skills"),
+			join(profile, "skills"),
+		)
+	}
 	await writeFile(
 		join(profile, "config.toml"),
 		[
@@ -109,6 +117,7 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 			args,
 			cwd,
 			env: {
+				...(isG2Native ? forwardedHarnessEnv() : {}),
 				HOME: home,
 				GROK_HOME: profile,
 				PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
@@ -124,6 +133,12 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 		...(nativeMode?.sessionId === undefined ? {} : { resumeSessionId: nativeMode.sessionId }),
 		prompt: options.prompt,
 		observeNativeTools: isG2Native,
+		...(isG2Native
+			? {
+					onObservedTool: (tool: NativeObservedTool) =>
+						reportObservedTool(relay.baseUrl.origin, relay.token, tool, signal),
+				}
+			: {}),
 		allowTool: ({ toolCall }) => {
 			const title = typeof toolCall.title === "string" ? toolCall.title : undefined
 			if (isG2Native) {
@@ -172,10 +187,12 @@ export const runGrokStep = async (
 		}))
 		const disabledOption = disabledBuiltins === undefined ? {} : { disabledBuiltins }
 		if (step.tools.length === 0) {
+			const inputPrompt =
+				sessionId === undefined && step.history.length > 0 ? managedStepPrompt(step) : step.input
 			const promptText =
 				step.instructions !== "" && sessionId === undefined
-					? `${step.instructions}\n\n${step.input}`
-					: step.input
+					? `${step.instructions}\n\n${inputPrompt}`
+					: inputPrompt
 			const result = await runGrokSession({
 				executable: step.executable,
 				cwd: workspaceDir,

@@ -26,6 +26,7 @@ interface AcpSessionOptions {
 	readonly prompt: ReadonlyArray<ContentBlock>
 	readonly allowTool: (request: RequestPermissionRequest) => boolean
 	readonly observeNativeTools?: boolean
+	readonly onObservedTool?: (tool: NativeObservedTool) => void | Promise<void>
 }
 
 export interface AcpSessionResult {
@@ -54,6 +55,7 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 		resumeSessionId,
 		allowTool,
 		observeNativeTools = false,
+		onObservedTool,
 	} = options
 	let promptingSession: string | undefined
 	let text = ""
@@ -62,6 +64,7 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 		{ readonly name: string; readonly input: Schema.JsonObject }
 	>()
 	const observedTools: Array<NativeObservedTool> = []
+	const reporting: Array<Promise<void>> = []
 	const isCheckfuMcpTitle = (title: string): boolean => title.startsWith("checkfu__")
 	const app = client()
 		.onRequest("session/request_permission", ({ params }) => {
@@ -110,13 +113,17 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 					const output = serializeAcpOutput(
 						update.rawOutput !== undefined ? update.rawOutput : update.content,
 					)
-					observedTools.push({
+					const entry: NativeObservedTool = {
 						id: callId,
 						name,
 						input,
 						output,
 						isError: update.status === "failed",
-					})
+					}
+					observedTools.push(entry)
+					if (onObservedTool !== undefined) {
+						reporting.push(Promise.resolve(onObservedTool(entry)))
+					}
 				}
 			}
 			if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
@@ -124,40 +131,44 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 			}
 		})
 
-	return runAcpProcess(process, app, async (agent) => {
-		const init = await agent.request("initialize", {
-			protocolVersion: PROTOCOL_VERSION,
-			clientInfo: { name: "checkfu", version: "1" },
-		})
-		if (init.protocolVersion !== PROTOCOL_VERSION) {
-			throw new Error("The ACP engine did not negotiate the supported protocol version.")
-		}
-		let sessionId: string | undefined
-		if (resumeSessionId !== undefined && resumeSessionId !== "") {
-			try {
-				await agent.request<LoadSessionResponse, LoadSessionRequest>("session/load", {
-					sessionId: resumeSessionId,
+	try {
+		return await runAcpProcess(process, app, async (agent) => {
+			const init = await agent.request("initialize", {
+				protocolVersion: PROTOCOL_VERSION,
+				clientInfo: { name: "checkfu", version: "1" },
+			})
+			if (init.protocolVersion !== PROTOCOL_VERSION) {
+				throw new Error("The ACP engine did not negotiate the supported protocol version.")
+			}
+			let sessionId: string | undefined
+			if (resumeSessionId !== undefined && resumeSessionId !== "") {
+				try {
+					await agent.request<LoadSessionResponse, LoadSessionRequest>("session/load", {
+						sessionId: resumeSessionId,
+						cwd: process.cwd,
+						mcpServers: [...mcpServers],
+					})
+					sessionId = resumeSessionId
+				} catch {
+					sessionId = undefined
+				}
+			}
+			if (sessionId === undefined) {
+				const created = await agent.request<NewSessionResponse, NewSessionRequest>("session/new", {
 					cwd: process.cwd,
 					mcpServers: [...mcpServers],
+					...(systemPrompt === undefined ? {} : { _meta: { systemPromptOverride: systemPrompt } }),
 				})
-				sessionId = resumeSessionId
-			} catch {
-				sessionId = undefined
+				sessionId = created.sessionId
 			}
-		}
-		if (sessionId === undefined) {
-			const created = await agent.request<NewSessionResponse, NewSessionRequest>("session/new", {
-				cwd: process.cwd,
-				mcpServers: [...mcpServers],
-				...(systemPrompt === undefined ? {} : { _meta: { systemPromptOverride: systemPrompt } }),
+			promptingSession = sessionId
+			const { stopReason } = await agent.request<PromptResponse, PromptRequest>("session/prompt", {
+				sessionId,
+				prompt: [...prompt],
 			})
-			sessionId = created.sessionId
-		}
-		promptingSession = sessionId
-		const { stopReason } = await agent.request<PromptResponse, PromptRequest>("session/prompt", {
-			sessionId,
-			prompt: [...prompt],
+			return { sessionId, text, stopReason, observedTools }
 		})
-		return { sessionId, text, stopReason, observedTools }
-	})
+	} finally {
+		await Promise.allSettled(reporting)
+	}
 }

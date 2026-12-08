@@ -40,6 +40,10 @@ await it(
 					response.writeHead(405).end()
 					return
 				}
+				if (request.method === "POST" && request.url === "/observed-tool") {
+					response.writeHead(204).end()
+					return
+				}
 				assert.equal(request.method, "POST")
 				assert.equal(request.url, "/v1/chat/completions")
 				assert.equal(request.headers.authorization, `Bearer ${token}`)

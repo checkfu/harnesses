@@ -13,10 +13,15 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runManagedStep } from "./ManagedStep.ts"
 import { toolSchemaUri } from "./StepMcp.ts"
-import { antigravityToolAliases, NativeObservedTool } from "../../src/Protocol/Native.ts"
+import {
+	antigravityToolAliases,
+	managedStepPrompt,
+	NativeObservedTool,
+} from "../../src/Protocol/Native.ts"
 import type { NativeStepResult } from "../../src/Protocol/Native.ts"
 import { antigravityDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { antigravityToolSchema } from "./AntigravityToolSchema.ts"
+import { forwardedHarnessEnv } from "./HarnessEnv.ts"
 
 const processLayer = NodeChildProcessSpawner.layer.pipe(
 	Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
@@ -57,6 +62,8 @@ interface AntigravityInput {
 	readonly workspace_dir?: string
 	readonly conversation_id?: string
 	readonly skills_paths?: ReadonlyArray<string>
+	readonly observed_tool_url?: string
+	readonly observed_tool_token?: string
 }
 
 const runSdk = async (
@@ -66,7 +73,11 @@ const runSdk = async (
 	input: AntigravityInput,
 	signal: AbortSignal,
 ) => {
-	const env = { HOME: home, PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin" }
+	const env = {
+		...(input.native_mode === true ? forwardedHarnessEnv() : {}),
+		HOME: home,
+		PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
+	}
 	const readResponse = Effect.gen(function* () {
 		const child = yield* ChildProcess.make(python, [script], {
 			cwd,
@@ -125,6 +136,7 @@ export const runAntigravityStep = async (
 			readonly mcpToken?: string
 			readonly skillsPaths?: ReadonlyArray<string>
 			readonly disabledBuiltins?: ReadonlyArray<string>
+			readonly observedToolRelay?: { readonly origin: string; readonly token: string }
 		}
 	},
 	signal: AbortSignal,
@@ -139,7 +151,15 @@ export const runAntigravityStep = async (
 			mcpToken,
 			skillsPaths,
 			disabledBuiltins,
+			observedToolRelay,
 		} = step.nativeMode
+		const observedFields =
+			observedToolRelay === undefined
+				? {}
+				: {
+						observed_tool_url: new URL("/observed-tool", observedToolRelay.origin).href,
+						observed_tool_token: observedToolRelay.token,
+					}
 		const persistentState = stateDir ?? join(workspaceDir, "..", ".checkfu-antigravity-state")
 		const saveDir = join(persistentState, "saves")
 		await mkdir(workspaceDir, { recursive: true })
@@ -161,7 +181,10 @@ export const runAntigravityStep = async (
 					state_directory: persistentState,
 					save_directory: saveDir,
 					instructions: step.instructions,
-					prompt: step.input,
+					prompt:
+						conversationId === undefined && step.history.length > 0
+							? managedStepPrompt(step)
+							: step.input,
 					...(step.images === undefined ? {} : { images: step.images }),
 					...(hasCheckfuTools ? { mcp_url: mcpUrl, mcp_token: mcpToken } : {}),
 					lazy_tools: lazyTools,
@@ -169,6 +192,7 @@ export const runAntigravityStep = async (
 					native_mode: true,
 					allow_web_search: allowWebSearch,
 					...disabledField,
+					...observedFields,
 					workspace_dir: workspaceDir,
 					...(conversationId === undefined ? {} : { conversation_id: conversationId }),
 					...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),
@@ -229,6 +253,7 @@ export const runAntigravityStep = async (
 						native_mode: true,
 						allow_web_search: allowWebSearch,
 						...disabledField,
+						...observedFields,
 						workspace_dir: workspaceDir,
 						...(canResume ? { conversation_id: conversationId } : {}),
 						...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),

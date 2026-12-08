@@ -9,6 +9,7 @@ import { nativeToolAliases } from "../../src/Protocol/Native.ts"
 import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
 import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
+import { forwardedHarnessEnv, linkHarnessSkills, reportObservedTool } from "./HarnessEnv.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const provider = "checkfu"
@@ -151,6 +152,10 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 	if (isG2Native) {
 		await mkdir(cwd, { recursive: true })
 		await mkdir(codexHome, { recursive: true })
+		await linkHarnessSkills(
+			join(process.env["HOME"] ?? "/home/harness", ".codex", "skills"),
+			join(codexHome, "skills"),
+		)
 	}
 	const binding = `model_providers.${provider}`
 	const catalog = nativeToolAliases(tools)
@@ -171,7 +176,12 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			`${binding}.wire_api="responses"`,
 			`${binding}.env_key="${routeToken}"`,
 			`${binding}.requires_openai_auth=false`,
-			'shell_environment_policy.inherit="core"',
+			isG2Native
+				? 'shell_environment_policy.inherit="all"'
+				: 'shell_environment_policy.inherit="core"',
+			...(isG2Native
+				? ['shell_environment_policy.exclude=["CHECKFU_NATIVE_*","CHECKFU_CODEX_*","*_API_KEY"]']
+				: []),
 			// App Server warms up plugins before opening a thread.
 			"features.plugins=false",
 			"skills.bundled.enabled=false",
@@ -179,6 +189,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		],
 		env: {
 			...environment,
+			...(isG2Native ? forwardedHarnessEnv() : {}),
 			HOME: codexHome,
 			PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
 			CODEX_HOME: codexHome,
@@ -192,6 +203,11 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 	let requestedTurn: string | undefined
 	let waiting = false
 	const observedTools: Array<NativeObservedTool> = []
+	const reporting: Array<Promise<void>> = []
+	const recordObserved = (entry: NativeObservedTool) => {
+		observedTools.push(entry)
+		reporting.push(reportObservedTool(relay.origin, relay.token, entry, signal))
+	}
 	const messages = new Map<
 		string,
 		{ readonly text: string; readonly phase: "commentary" | "final_answer" | undefined }
@@ -253,7 +269,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			return
 		}
 		if (item.type === "commandExecution") {
-			observedTools.push({
+			recordObserved({
 				id: item.id,
 				name: "shell",
 				input: { command: item.command, cwd: item.cwd },
@@ -261,7 +277,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				isError: item.status === "failed" || (item.exitCode !== null && item.exitCode !== 0),
 			})
 		} else if (item.type === "fileChange") {
-			observedTools.push({
+			recordObserved({
 				id: item.id,
 				name: "apply_patch",
 				input: {
@@ -271,7 +287,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				isError: item.status === "failed",
 			})
 		} else if (item.type === "webSearch") {
-			observedTools.push({
+			recordObserved({
 				id: item.id,
 				name: "web_search",
 				input: { query: item.query },
@@ -279,7 +295,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				isError: false,
 			})
 		} else if (item.type === "mcpToolCall") {
-			observedTools.push({
+			recordObserved({
 				id: item.id,
 				name: `${item.server}:${item.tool}`,
 				input: toJsonObject(item.arguments),
@@ -514,6 +530,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		return result
 	} finally {
 		signal.removeEventListener("abort", abort)
+		await Promise.allSettled(reporting)
 		try {
 			await native.close()
 		} finally {
