@@ -56,7 +56,18 @@ export type { SessionKv, SessionVaults } from "./Pi/PiMcpSession.ts"
 export { resolveHarnessModel, supportsHarnessModel } from "./Harness/AgentHarnessAdmission.ts"
 export type { ProviderRuntimeConfig } from "./Providers/Types.ts"
 export type { ProviderCredentials } from "./Providers/Credentials.ts"
-export type { HarnessWorkspace } from "./Workspace/Host.ts"
+export type {
+	HarnessWorkspace,
+	HarnessWorkspaceNative,
+	HarnessWorkspaceNativeFs,
+	HarnessWorkspaceNativeFsEntry,
+	HarnessWorkspaceNativeFsStat,
+	HarnessWorkspaceNativeShell,
+	HarnessWorkspaceNativeShellResult,
+	HarnessWorkspaceNativeSkill,
+	HarnessWorkspaceNativeSkills,
+	HarnessWorkspaceNativeWeb,
+} from "./Workspace/Host.ts"
 export type { WorkspaceTool, WorkspaceToolCall, WorkspaceToolResult } from "./Workspace/Tools.ts"
 export type { ToolResultFile } from "./Workspace/ToolResultFiles.ts"
 export type { BeginUsageInput, ModelUsageRecorder, SettleUsageInput } from "./Pi/ModelUsageCalls.ts"

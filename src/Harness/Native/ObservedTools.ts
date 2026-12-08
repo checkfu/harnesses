@@ -98,8 +98,9 @@ export const createObservedToolLedger = (
 	turn: number,
 	initial?: ObservedToolLedgerSnapshot,
 	limit = MAX_TOOL_CALLS_PER_TURN,
+	startTaskId = 1,
 ): ObservedToolLedger => {
-	let nextTaskId = initial?.nextTaskId ?? 1
+	let nextTaskId = initial?.nextTaskId ?? startTaskId
 	let didOverflow = initial?.overflowed ?? false
 	const records: Array<ObservedToolRecord> = initial === undefined ? [] : [...initial.records]
 	const byRawId = new Map<string, number>()
