@@ -8,11 +8,11 @@ import type {
 	ProviderSpec,
 } from "./Types.ts"
 
-export const DEFAULT_OPENAI_BASE_URL = providers.openai.endpoints["openai-responses"]
-export const DEFAULT_ANTHROPIC_BASE_URL = providers.anthropic.endpoints["anthropic-messages"]
-export const DEFAULT_OPENROUTER_BASE_URL = providers.openrouter.endpoints["openai-completions"]
+export const DEFAULT_OPENAI_BASE_URL = providers.openai.routes["openai-responses"].base_url
+export const DEFAULT_ANTHROPIC_BASE_URL = providers.anthropic.routes["anthropic-messages"].base_url
+export const DEFAULT_OPENROUTER_BASE_URL = providers.openrouter.routes["openai-completions"].base_url
 export const DEFAULT_OPENROUTER_ANTHROPIC_BASE_URL =
-	providers.openrouter.endpoints["anthropic-messages"]
+	providers.openrouter.routes["anthropic-messages"].base_url
 export const DEFAULT_CLOUDFLARE_AI_GATEWAY_HTTPS_ROOT = "https://gateway.ai.cloudflare.com/v1"
 export const DEFAULT_CLOUDFLARE_AI_GATEWAY_BINDING_ROOT =
 	"https://workers-binding.ai/ai-gateway/gateways"
@@ -39,8 +39,8 @@ export const BUILTIN_PROVIDERS = [
 		formats: ["openai-responses"],
 		baseUrl: DEFAULT_OPENAI_BASE_URL,
 		auth: {
-			...providers.openai.auth,
-			env: "OPENAI_API_KEY",
+			kind: "bearer",
+			env: providers.openai.environment,
 			label: "OpenAI API key",
 			keyPrefixes: ["sk-proj-", "sk-"],
 		},
@@ -56,8 +56,9 @@ export const BUILTIN_PROVIDERS = [
 		formats: ["anthropic-messages"],
 		baseUrl: DEFAULT_ANTHROPIC_BASE_URL,
 		auth: {
-			...providers.anthropic.auth,
-			env: "ANTHROPIC_API_KEY",
+			kind: "api_key_header",
+			header: providers.anthropic.routes["anthropic-messages"].send.header,
+			env: providers.anthropic.environment,
 			label: "Anthropic API key",
 			keyPrefixes: ["sk-ant-"],
 		},
@@ -73,8 +74,8 @@ export const BUILTIN_PROVIDERS = [
 		formats: ["anthropic-messages", "openai-responses", "openai-completions"],
 		baseUrl: DEFAULT_OPENROUTER_BASE_URL,
 		auth: {
-			...providers.openrouter.auth,
-			env: "OPENROUTER_API_KEY",
+			kind: "bearer",
+			env: providers.openrouter.environment,
 			label: "OpenRouter API key",
 			keyPrefixes: ["sk-or-"],
 		},
