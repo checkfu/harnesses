@@ -78,8 +78,9 @@ export const makeCloudflareNativeContainer = (options: {
 	)
 	return {
 		step: async (request, signal) =>
-			Effect.runPromise((await transport).step(request), {
-				...(signal === undefined ? {} : { signal: signal as unknown as AbortSignal }),
-			}),
+			Effect.runPromise(
+				(await transport).step(request),
+				signal === undefined ? {} : { signal: signal as unknown as AbortSignal },
+			),
 	}
 }

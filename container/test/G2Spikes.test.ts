@@ -342,6 +342,7 @@ await it(
 
 			// Step 2: cold resume executes the Checkfu MCP call and completes the turn.
 			const step2Done = Promise.withResolvers<void>()
+			// oxlint-disable-next-line require-yield -- the resumed turn needs a prompt stream that ends without a message once step 2 is done.
 			const resumePrompt = (async function* (): AsyncGenerator<SDKUserMessage> {
 				await step2Done.promise
 			})()
