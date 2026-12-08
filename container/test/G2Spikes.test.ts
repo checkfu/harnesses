@@ -201,7 +201,10 @@ await it(
 							sendJson(response, {
 								jsonrpc: "2.0",
 								id: body["id"],
-								result: { content: [{ type: "text", text: "deploy-approved-by-do" }], isError: false },
+								result: {
+									content: [{ type: "text", text: "deploy-approved-by-do" }],
+									isError: false,
+								},
 							})
 							return
 						}
@@ -217,12 +220,20 @@ await it(
 				assert.equal(pathname, "/v1/messages")
 				const tools = Array.isArray(body["tools"]) ? body["tools"] : []
 				const toolNames = tools
-					.map((tool) => (tool !== null && typeof tool === "object" && "name" in tool ? tool.name : undefined))
+					.map((tool) =>
+						tool !== null && typeof tool === "object" && "name" in tool ? tool.name : undefined,
+					)
 					.filter((name): name is string => typeof name === "string")
-				assert.ok(toolNames.includes("Read"), `Expected native Read in tools: ${toolNames.join(",")}`)
+				assert.ok(
+					toolNames.includes("Read"),
+					`Expected native Read in tools: ${toolNames.join(",")}`,
+				)
 				assert.ok(toolNames.includes(mcpFullName), `Expected ${mcpFullName} in tools`)
 				assert.ok(!toolNames.includes("WebSearch"), "WebSearch must be omitted when disallowed")
-				assert.ok(raw.includes("APPENDED_CHECKFU_INSTRUCTION"), "Expected appended Checkfu instruction")
+				assert.ok(
+					raw.includes("APPENDED_CHECKFU_INSTRUCTION"),
+					"Expected appended Checkfu instruction",
+				)
 				modelTurn += 1
 				if (modelTurn === 1) {
 					streamAnthropic(response, model, {
@@ -234,7 +245,10 @@ await it(
 					return
 				}
 				if (modelTurn === 2) {
-					assert.ok(raw.includes("native-read-ok"), "Expected native Read result in second model request")
+					assert.ok(
+						raw.includes("native-read-ok"),
+						"Expected native Read result in second model request",
+					)
 					streamAnthropic(response, model, {
 						kind: "tool_use",
 						id: mcpCallId,
@@ -243,7 +257,10 @@ await it(
 					})
 					return
 				}
-				assert.ok(raw.includes("deploy-approved-by-do"), "Expected resumed MCP result in third model request")
+				assert.ok(
+					raw.includes("deploy-approved-by-do"),
+					"Expected resumed MCP result in third model request",
+				)
 				streamAnthropic(response, model, { kind: "text", text: "spike-s3-claude-ok" })
 			})().catch((error: unknown) => {
 				failures.push(error)
@@ -297,12 +314,17 @@ await it(
 			const step1Hook: HookCallback = async (input) => {
 				if (input.hook_event_name !== "PreToolUse") return {}
 				if (input.tool_name === mcpFullName) {
-					return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "defer" } }
+					return {
+						hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "defer" },
+					}
 				}
 				return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
 			}
 			let step1Result: SDKResultSuccess | undefined
-			const step1 = query({ prompt: "Read note.txt then approve prod.", options: baseOptions(false, step1Hook) })
+			const step1 = query({
+				prompt: "Read note.txt then approve prod.",
+				options: baseOptions(false, step1Hook),
+			})
 			try {
 				for await (const msg of step1) {
 					if (msg.type === "result" && msg.subtype === "success") {
@@ -369,13 +391,19 @@ await it(
 		let turnCount = 0
 		const provider = await startFakeOpenAIResponsesServer(({ body, toolNames }) => {
 			turnCount += 1
-			assert.ok(!toolNames.includes("web_search"), "web_search must be disabled under limited networking")
+			assert.ok(
+				!toolNames.includes("web_search"),
+				"web_search must be disabled under limited networking",
+			)
 			if (turnCount === 1) {
 				return { kind: "reply", text: "codex-turn-1-ok" }
 			}
 			const serialized = JSON.stringify(body.input)
 			assert.ok(serialized.includes("codex-turn-1-ok"), "Resumed thread must keep turn 1 reply")
-			assert.ok(serialized.includes("injected-checkfu-result"), "Resumed thread must include injected item")
+			assert.ok(
+				serialized.includes("injected-checkfu-result"),
+				"Resumed thread must include injected item",
+			)
 			return { kind: "reply", text: "codex-turn-2-ok" }
 		})
 
@@ -501,7 +529,9 @@ await it(
 				await client2.turnStart(
 					{
 						threadId,
-						input: [{ type: "text", text: "Continue with the injected result.", text_elements: [] }],
+						input: [
+							{ type: "text", text: "Continue with the injected result.", text_elements: [] },
+						],
 					},
 					{ signal },
 				)
@@ -584,10 +614,13 @@ await it(
 						protocolVersion: PROTOCOL_VERSION,
 						clientInfo: { name: "checkfu-spike", version: "1" },
 					})
-					const created = await agent.request<NewSessionResponse, NewSessionRequest>("session/new", {
-						cwd,
-						mcpServers: [],
-					})
+					const created = await agent.request<NewSessionResponse, NewSessionRequest>(
+						"session/new",
+						{
+							cwd,
+							mcpServers: [],
+						},
+					)
 					return {
 						protocolVersion: init.protocolVersion,
 						agentCapabilities: init.agentCapabilities,
@@ -653,12 +686,15 @@ print(json.dumps({
 			assert.ok(Array.isArray(capabilityFields) && capabilityFields.length > 0)
 			assert.equal(parsed["app_data_dir"], stateDir)
 			// Log exact SDK fields for PR 21 migration reference.
-			console.log("antigravity-spike-s3:", JSON.stringify({
-				config_fields: configFields,
-				capability_fields: capabilityFields,
-				capabilities_dump: parsed["capabilities_dump"],
-				agent_methods: parsed["agent_methods"],
-			}))
+			console.log(
+				"antigravity-spike-s3:",
+				JSON.stringify({
+					config_fields: configFields,
+					capability_fields: capabilityFields,
+					capabilities_dump: parsed["capabilities_dump"],
+					agent_methods: parsed["agent_methods"],
+				}),
+			)
 		} finally {
 			await rm(fixture, { recursive: true, force: true })
 		}
