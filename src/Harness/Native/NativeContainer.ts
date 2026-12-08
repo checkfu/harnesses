@@ -35,29 +35,31 @@ export const makeNativeContainer = (
 			running: machine.running,
 			destroy: () => machine.destroy(),
 			idle: (milliseconds) => machine.setInactivityTimeout(milliseconds),
-			start: (token) => Effect.gen(function* () {
-				const owner = state.exports.default
-				const session = state.raw.id.name
-				if (owner === undefined || session === undefined) {
-					return yield* new NativeContainerUnavailable({ reason: "relay_missing" })
-				}
-				const egress = yield* owner({ props: { sandbox: session } })
-				yield* machine.start({
-					enableInternet: false,
-					instance: "standard-1",
-					env: { CHECKFU_NATIVE_CONTROL_TOKEN: token },
-				})
-				yield* machine.interceptAllOutboundHttp(egress)
-			}),
+			start: (token) =>
+				Effect.gen(function* () {
+					const owner = state.exports.default
+					const session = state.raw.id.name
+					if (owner === undefined || session === undefined) {
+						return yield* new NativeContainerUnavailable({ reason: "relay_missing" })
+					}
+					const egress = yield* owner({ props: { sandbox: session } })
+					yield* machine.start({
+						enableInternet: false,
+						instance: "standard-1",
+						env: { CHECKFU_NATIVE_CONTROL_TOKEN: token },
+					})
+					yield* machine.interceptAllOutboundHttp(egress)
+				}),
 			// The Alchemy adapter already retries its read-only readiness probe.
-			capabilities: (token) => Effect.gen(function* () {
-				const response = yield* port.fetch(
-					HttpClientRequest.get("http://engine/capabilities").pipe(
-						HttpClientRequest.setHeader("authorization", `Bearer ${token}`),
-					),
-				)
-				const web = Option.getOrUndefined(HttpClientResponse.toWeb(response))
-				return web === undefined ? yield* protocolUnavailable() : web
-			}),
+			capabilities: (token) =>
+				Effect.gen(function* () {
+					const response = yield* port.fetch(
+						HttpClientRequest.get("http://engine/capabilities").pipe(
+							HttpClientRequest.setHeader("authorization", `Bearer ${token}`),
+						),
+					)
+					const web = Option.getOrUndefined(HttpClientResponse.toWeb(response))
+					return web === undefined ? yield* protocolUnavailable() : web
+				}),
 		})
 	})

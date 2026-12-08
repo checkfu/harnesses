@@ -657,7 +657,9 @@ describe("MCP tool registry", () => {
 			type: "text",
 			text: `Full tool result (${text.length} bytes): ${path}`,
 		})
-		expect(note?.type === "text" && note.text).toContain(`saved at ${path}; read it with read or jq`)
+		expect(note?.type === "text" && note.text).toContain(
+			`saved at ${path}; read it with read or jq`,
+		)
 	})
 
 	const before = { type: "text", text: "Before the report." } as const
@@ -742,10 +744,10 @@ describe("MCP tool registry", () => {
 				tool!.execute(
 					{},
 					{
-					taskId: 12,
-					getTask: async () => ({ input: { kind } }),
-					agent: async () => ({ model: { provider: "openai", modelId: "gpt-4o" } }),
-				} as never,
+						taskId: 12,
+						getTask: async () => ({ input: { kind } }),
+						agent: async () => ({ model: { provider: "openai", modelId: "gpt-4o" } }),
+					} as never,
 					{ abortSignal: signal } as never,
 				)
 			const references =

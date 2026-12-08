@@ -411,7 +411,11 @@ ${inputLimitsPalette.items.map((item) => `\t${JSON.stringify(item)},`).join("\n"
 ]
 `
 
-writeFileSync(resolve(ROOT_DIR, "src/Providers/CatalogIndex.generated.ts"), catalogIndexSource, "utf8")
+writeFileSync(
+	resolve(ROOT_DIR, "src/Providers/CatalogIndex.generated.ts"),
+	catalogIndexSource,
+	"utf8",
+)
 writeFileSync(
 	resolve(ROOT_DIR, "src/Providers/CatalogCapabilities.generated.ts"),
 	catalogCapabilitiesSource,

@@ -1,0 +1,13 @@
+{
+	"$schema": "./node_modules/oxfmt/configuration_schema.json",
+	"useTabs": true,
+	"semi": false,
+	"ignorePatterns": [
+		"node_modules",
+		"bun.lock",
+		"**/*.md",
+		"**/*.jsonc",
+		"dist",
+		"examples/**/dist"
+	]
+}

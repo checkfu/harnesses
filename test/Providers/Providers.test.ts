@@ -544,10 +544,9 @@ describe("harness providers catalog & registry", () => {
 						hasApi(model, "anthropic-messages") ||
 						hasApi(model, "openai-responses")),
 			)
-			expect(
-				index.size,
-				`${providerId}: run bun scripts/sync-catalog-index.ts`,
-			).toBe(chatModels.length)
+			expect(index.size, `${providerId}: run bun scripts/sync-catalog-index.ts`).toBe(
+				chatModels.length,
+			)
 			for (const model of chatModels) {
 				const entry = index.get(model.id)
 				expect(entry, `${providerId} missing ${model.id}`).toBeDefined()
@@ -881,13 +880,13 @@ describe("harness providers catalog & registry", () => {
 		expect(
 			resolveModelSpecifier("cloudflare-ai-gateway/openrouter/black-forest-labs/flux.2-pro"),
 		).toBeNull()
-		expect(resolveModelSpecifier("cloudflare-ai-gateway/openrouter/google/gemini-3.1-pro-preview")).toEqual(
-			{
-				provider: "cloudflare-ai-gateway",
-				modelId: "openrouter/google/gemini-3.1-pro-preview",
-				cataloged: true,
-			},
-		)
+		expect(
+			resolveModelSpecifier("cloudflare-ai-gateway/openrouter/google/gemini-3.1-pro-preview"),
+		).toEqual({
+			provider: "cloudflare-ai-gateway",
+			modelId: "openrouter/google/gemini-3.1-pro-preview",
+			cataloged: true,
+		})
 		expect(
 			resolveModelSpecifier(
 				"cloudflare-ai-gateway/workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017",
@@ -1404,7 +1403,10 @@ describe("harness providers runtime & wire-format hardening", () => {
 			"openrouter",
 			"anthropic/claude-sonnet-5.5",
 		)!
-		const retainedLocalOrGemini = localOrModels.getModel("openrouter", "google/gemini-3.1-pro-preview")!
+		const retainedLocalOrGemini = localOrModels.getModel(
+			"openrouter",
+			"google/gemini-3.1-pro-preview",
+		)!
 		let openRouterLeakedFetches = 0
 		const leakCountingFetch: typeof fetch = async () => {
 			openRouterLeakedFetches += 1
@@ -3019,9 +3021,18 @@ describe("harness providers runtime & wire-format hardening", () => {
 		// Unlisted OpenRouter :free variants zero out paid base-model pricing (including tiers)
 		// while preserving base capabilities across both direct OpenRouter and Gateway /compat.
 		expect(getOpenRouterCatalogEntry("google/gemini-3.1-pro-preview:free")).toBeUndefined()
-		const paidGemini = workersFallbackDefault.getModel("openrouter", "google/gemini-3.1-pro-preview")
-		const freeGemini = workersFallbackDefault.getModel("openrouter", "google/gemini-3.1-pro-preview:free")
-		const nitroGemini = workersFallbackDefault.getModel("openrouter", "google/gemini-3.1-pro-preview:nitro")
+		const paidGemini = workersFallbackDefault.getModel(
+			"openrouter",
+			"google/gemini-3.1-pro-preview",
+		)
+		const freeGemini = workersFallbackDefault.getModel(
+			"openrouter",
+			"google/gemini-3.1-pro-preview:free",
+		)
+		const nitroGemini = workersFallbackDefault.getModel(
+			"openrouter",
+			"google/gemini-3.1-pro-preview:nitro",
+		)
 		const gwFreeGemini = workersFallbackDefault.getModel(
 			"cloudflare-ai-gateway",
 			"openrouter/google/gemini-3.1-pro-preview:free",

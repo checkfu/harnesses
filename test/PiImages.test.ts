@@ -120,9 +120,9 @@ describe("images in a turn", () => {
 			})
 			expect(await Effect.runPromise(recoverPiDurableTurn(backend, "turn:1"))).toBeNull()
 			expect(seen).toEqual([])
-			expect(await Effect.runPromise(runPiDurableTurn(backend, turn(1, "text only")))).toMatchObject(
-				{ ok: true },
-			)
+			expect(
+				await Effect.runPromise(runPiDurableTurn(backend, turn(1, "text only"))),
+			).toMatchObject({ ok: true })
 		} finally {
 			await backend.close()
 		}
@@ -163,7 +163,9 @@ describe("images in a turn", () => {
 			expect(images(lastUserContent(seen[0]!))).toEqual([
 				{ type: "image", mimeType: png.media_type, data: png.data },
 			])
-			expect(await Effect.runPromise(runPiDurableTurn(second, turn(2, "describe this", [jpeg])))).toMatchObject({
+			expect(
+				await Effect.runPromise(runPiDurableTurn(second, turn(2, "describe this", [jpeg]))),
+			).toMatchObject({
 				ok: true,
 				reply: { text: "described" },
 			})

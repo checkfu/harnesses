@@ -665,10 +665,16 @@ it("refuses images it cannot pass to the model, before opening the runtime or wo
 		throw new Error("The harness driver must stay closed.")
 	})
 	const saveAnswer = vi.fn(() => "delivered" as const)
-	const answerCall: Parameters<typeof makeAlternateTurns>[4]["answerCall"] =
-		(_id, _answer, validate) => validate?.() ?? saveAnswer()
+	const answerCall: Parameters<typeof makeAlternateTurns>[4]["answerCall"] = (
+		_id,
+		_answer,
+		validate,
+	) => validate?.() ?? saveAnswer()
 	const { enter, turns } = fixture(open, values, {
-		ready: () => false, events: () => [], answerCall, awaitsResult: () => false,
+		ready: () => false,
+		events: () => [],
+		answerCall,
+		awaitsResult: () => false,
 	})
 	const image = { media_type: "image/png", data: "iVBORw0KGgo=" } as const
 	await expect(turns.run({ ...request, images: [image] })).resolves.toMatchObject({

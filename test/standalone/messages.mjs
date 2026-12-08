@@ -26,10 +26,16 @@ export const modelResponse = async (request, answer, thinking) => {
 				content: { type: "tool_use", id, name, input: {} },
 				delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
 			}))
-	const blocks = thinking === undefined ? contentBlocks : [
-		{ content: { type: "thinking", thinking: "" }, delta: { type: "thinking_delta", thinking } },
-		...contentBlocks,
-	]
+	const blocks =
+		thinking === undefined
+			? contentBlocks
+			: [
+					{
+						content: { type: "thinking", thinking: "" },
+						delta: { type: "thinking_delta", thinking },
+					},
+					...contentBlocks,
+				]
 	const frames = [
 		{
 			type: "message_start",
@@ -47,9 +53,15 @@ export const modelResponse = async (request, answer, thinking) => {
 		...blocks.flatMap(({ content, delta }, index) => [
 			{ type: "content_block_start", index, content_block: content },
 			{ type: "content_block_delta", index, delta },
-			...(content.type === "thinking" ? [{
-				type: "content_block_delta", index, delta: { type: "signature_delta", signature: "fixture-signature" },
-			}] : []),
+			...(content.type === "thinking"
+				? [
+						{
+							type: "content_block_delta",
+							index,
+							delta: { type: "signature_delta", signature: "fixture-signature" },
+						},
+					]
+				: []),
 			{ type: "content_block_stop", index },
 		]),
 		{

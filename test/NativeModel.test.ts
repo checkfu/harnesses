@@ -36,30 +36,40 @@ it("restores failed Messages tool images to the retained and current paired resu
 	const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }))
 	const image = { type: "image", mimeType: "image/png", data: "iVBORw==" } as const
 	const caption = { type: "text", text: "Tool failed." } as const
-	const relay = makeNativeModel({
-		endpoint: new URL("https://provider.test/v1/messages"),
-		headers: {},
-		format: "anthropic-messages",
-		model,
-		provider: "anthropic",
-		fetch: upstream,
-	}, {
-		session, turn: 1, model, pricing, history: [], names: new Set(),
-		latestToolResultId: "current",
-		toolContent: new Map([
-			["current", { content: [caption, image], isError: true }],
-			["retained", { content: [caption, image], isError: true }],
-		]),
-		active: () => true,
-		signal: AbortSignal.timeout(5_000),
-		record: { begin: async () => {}, settle: async () => {} },
-		checkpoint: async () => {},
-		observed: () => {},
-	})
-	await relay(new Request("http://engine/v1/messages", {
-		method: "POST",
-		body: JSON.stringify({ model, stream: true, max_tokens: 100, messages }),
-	}))
+	const relay = makeNativeModel(
+		{
+			endpoint: new URL("https://provider.test/v1/messages"),
+			headers: {},
+			format: "anthropic-messages",
+			model,
+			provider: "anthropic",
+			fetch: upstream,
+		},
+		{
+			session,
+			turn: 1,
+			model,
+			pricing,
+			history: [],
+			names: new Set(),
+			latestToolResultId: "current",
+			toolContent: new Map([
+				["current", { content: [caption, image], isError: true }],
+				["retained", { content: [caption, image], isError: true }],
+			]),
+			active: () => true,
+			signal: AbortSignal.timeout(5_000),
+			record: { begin: async () => {}, settle: async () => {} },
+			checkpoint: async () => {},
+			observed: () => {},
+		},
+	)
+	await relay(
+		new Request("http://engine/v1/messages", {
+			method: "POST",
+			body: JSON.stringify({ model, stream: true, max_tokens: 100, messages }),
+		}),
+	)
 	expect(upstream).toHaveBeenCalledOnce()
 	const [, init] = upstream.mock.calls[0]!
 	const forwardedImage = {
@@ -89,27 +99,41 @@ it.each([
 			{ type: "response.reasoning_text.delta", delta: "Private copy" },
 			{ type: "response.reasoning_summary_text.delta", delta: "summary." },
 			{ type: "response.reasoning_summary_text.done", text: "Visible summary." },
-			{ type: "response.completed", response: {
-				status: "completed",
-				usage: { input_tokens: 5, output_tokens: 3 },
-				output: [{ type: "reasoning", summary: [{ type: "summary_text", text: "Visible summary." }] }],
-			} },
+			{
+				type: "response.completed",
+				response: {
+					status: "completed",
+					usage: { input_tokens: 5, output_tokens: 3 },
+					output: [
+						{ type: "reasoning", summary: [{ type: "summary_text", text: "Visible summary." }] },
+					],
+				},
+			},
 		],
 	},
 	{
 		case: "Responses terminal summary",
 		format: "openai-responses",
 		request: { input: [{ role: "user", content: "Reply." }] },
-		frames: [{ type: "response.completed", response: {
-			status: "completed",
-			usage: { input_tokens: 5, output_tokens: 3 },
-			output: [
-				{ type: "reasoning", encrypted_content: "Opaque block", summary: [
-					{ type: "summary_text", text: "Visible " },
-					{ type: "summary_text", text: "summary." },
-				] },
-			],
-		} }],
+		frames: [
+			{
+				type: "response.completed",
+				response: {
+					status: "completed",
+					usage: { input_tokens: 5, output_tokens: 3 },
+					output: [
+						{
+							type: "reasoning",
+							encrypted_content: "Opaque block",
+							summary: [
+								{ type: "summary_text", text: "Visible " },
+								{ type: "summary_text", text: "summary." },
+							],
+						},
+					],
+				},
+			},
+		],
 	},
 	{
 		case: "Messages thinking",
@@ -117,53 +141,88 @@ it.each([
 		request: { messages: [{ role: "user", content: "Reply." }], max_tokens: 100 },
 		frames: [
 			{ type: "message_start", message: { content: [], usage: { input_tokens: 5 } } },
-			{ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "Visible " } },
-			{ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "summary." } },
-			{ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "Opaque signature" } },
+			{
+				type: "content_block_start",
+				index: 0,
+				content_block: { type: "thinking", thinking: "Visible " },
+			},
+			{
+				type: "content_block_delta",
+				index: 0,
+				delta: { type: "thinking_delta", thinking: "summary." },
+			},
+			{
+				type: "content_block_delta",
+				index: 0,
+				delta: { type: "signature_delta", signature: "Opaque signature" },
+			},
 			{ type: "content_block_stop", index: 0 },
-			{ type: "content_block_start", index: 1, content_block: { type: "redacted_thinking", data: "Opaque block" } },
+			{
+				type: "content_block_start",
+				index: 1,
+				content_block: { type: "redacted_thinking", data: "Opaque block" },
+			},
 			{ type: "content_block_stop", index: 1 },
 			{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
 			{ type: "message_stop" },
 		],
 	},
-] as const)("observes only visible reasoning without modifying the stream ($case)", async ({ format, request, frames }) => {
-	const stream = frames.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")
-	const reasoning = vi.fn()
-	const complete = vi.fn()
-	const settle = vi.fn(async () => {})
-	const relay = makeNativeModel({
-		endpoint: new URL("https://provider.test"),
-		headers: {},
-		format,
-		model,
-		provider: "fixture",
-		fetch: async () => new Response(stream, { headers: { "content-type": "text/event-stream" } }),
-	}, {
-		session, turn: 1, model, pricing, history: [], names: new Set(),
-		active: () => true,
-		signal: AbortSignal.timeout(5_000),
-		record: { begin: async () => {}, settle },
-		checkpoint: async () => {},
-		observed: () => {},
-		startResponse: () => ({ reasoning, complete }),
-	})
-	const response = await relay(new Request("http://engine/model", {
-		method: "POST",
-		body: JSON.stringify({ model, stream: true, ...request }),
-	}))
-	expect(response.status).toBe(200)
-	expect(await response.text()).toBe(stream)
-	expect(reasoning.mock.calls).toEqual([["Visible "], ["summary."]])
-	expect(complete).toHaveBeenCalledExactlyOnceWith({ type: "normal" })
-	expect(settle).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ input_tokens: 5, output_tokens: 3 }))
-})
+] as const)(
+	"observes only visible reasoning without modifying the stream ($case)",
+	async ({ format, request, frames }) => {
+		const stream = frames.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")
+		const reasoning = vi.fn()
+		const complete = vi.fn()
+		const settle = vi.fn(async () => {})
+		const relay = makeNativeModel(
+			{
+				endpoint: new URL("https://provider.test"),
+				headers: {},
+				format,
+				model,
+				provider: "fixture",
+				fetch: async () =>
+					new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+			},
+			{
+				session,
+				turn: 1,
+				model,
+				pricing,
+				history: [],
+				names: new Set(),
+				active: () => true,
+				signal: AbortSignal.timeout(5_000),
+				record: { begin: async () => {}, settle },
+				checkpoint: async () => {},
+				observed: () => {},
+				startResponse: () => ({ reasoning, complete }),
+			},
+		)
+		const response = await relay(
+			new Request("http://engine/model", {
+				method: "POST",
+				body: JSON.stringify({ model, stream: true, ...request }),
+			}),
+		)
+		expect(response.status).toBe(200)
+		expect(await response.text()).toBe(stream)
+		expect(reasoning.mock.calls).toEqual([["Visible "], ["summary."]])
+		expect(complete).toHaveBeenCalledExactlyOnceWith({ type: "normal" })
+		expect(settle).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ input_tokens: 5, output_tokens: 3 }),
+		)
+	},
+)
 
 it.each([
 	["chat", { type: "image_url", image_url: { url: "data:image/png" } }],
 	["chat", { type: "image_url", image_url: { url: "data:image/png;base64," } }],
 	["openai", { type: "input_image", image_url: "data:image/png;base64,iVBORw==\n" }],
-	["anthropic", { type: "image", source: { type: "base64", media_type: "image/png", data: "bad=base64" } }],
+	[
+		"anthropic",
+		{ type: "image", source: { type: "base64", media_type: "image/png", data: "bad=base64" } },
+	],
 ] as const)("rejects a malformed inline image in %s", (dialect, image) => {
 	const reject = vi.fn()
 	const guard = { count: 1, prompt: "", reject, rejected: () => false }
@@ -179,70 +238,104 @@ it.each([
 })
 
 it.each([
-	{ format: "anthropic-messages", field: "messages", text: "text", image: {
-		type: "image", source: { type: "base64", media_type: "image/png", data: "aW1hZ2U=" },
-	} },
-	{ format: "openai-responses", field: "input", text: "input_text", image: {
-		type: "input_image", image_url: "data:image/png;base64,aW1hZ2U=",
-	} },
-] as const)("fences a $format dispatch if the runner loses its admitted image", async ({ format, field, text, image }) => {
-	const held = Promise.withResolvers<void>()
-	const started = Promise.withResolvers<void>()
-	const begin = vi.fn(async () => {
-		started.resolve()
-		await held.promise
-	})
-	const settle = vi.fn(async () => {})
-	const fetchUpstream = vi.fn(async () => new Response())
-	let rejected = false
-	const relay = makeNativeModel(
-		{ endpoint: new URL("https://provider.test"), headers: {}, format, model, provider: "fixture", fetch: fetchUpstream },
-		{
-			session,
-			turn: 1,
-			model,
-			pricing,
-			history: [],
-			names: new Set(),
-			active: () => true,
-			signal: AbortSignal.timeout(10_000),
-			record: { begin, settle },
-			checkpoint: async () => {},
-			observed: () => {},
-			inputImages: {
-				count: 1,
-				prompt: "Check the screenshot.",
-				rejected: () => rejected,
-				reject: () => { rejected = true },
-			},
+	{
+		format: "anthropic-messages",
+		field: "messages",
+		text: "text",
+		image: {
+			type: "image",
+			source: { type: "base64", media_type: "image/png", data: "aW1hZ2U=" },
 		},
-	)
-	const send = (attached: boolean) => relay(new Request("http://engine/model", {
-		method: "POST",
-		body: JSON.stringify({
-			model,
-			stream: true,
-			[field]: [{ role: "user", content: [
-				{ type: text, text: "Check the screenshot." },
-				...(attached ? [image] : []),
-			] }],
-		}),
-	}))
-	const pending = send(true)
-	await started.promise
-	try {
-		expect((await send(false)).status).toBe(422)
-	} finally {
-		held.resolve()
-	}
-	expect((await pending).status).toBe(403)
-	expect((await send(true)).status).toBe(422)
-	expect(begin).toHaveBeenCalledOnce()
-	expect(settle).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-		cost: { type: "cancelled_before_dispatch", micro_usd: 0 },
-	}))
-	expect(fetchUpstream).not.toHaveBeenCalled()
-})
+	},
+	{
+		format: "openai-responses",
+		field: "input",
+		text: "input_text",
+		image: {
+			type: "input_image",
+			image_url: "data:image/png;base64,aW1hZ2U=",
+		},
+	},
+] as const)(
+	"fences a $format dispatch if the runner loses its admitted image",
+	async ({ format, field, text, image }) => {
+		const held = Promise.withResolvers<void>()
+		const started = Promise.withResolvers<void>()
+		const begin = vi.fn(async () => {
+			started.resolve()
+			await held.promise
+		})
+		const settle = vi.fn(async () => {})
+		const fetchUpstream = vi.fn(async () => new Response())
+		let rejected = false
+		const relay = makeNativeModel(
+			{
+				endpoint: new URL("https://provider.test"),
+				headers: {},
+				format,
+				model,
+				provider: "fixture",
+				fetch: fetchUpstream,
+			},
+			{
+				session,
+				turn: 1,
+				model,
+				pricing,
+				history: [],
+				names: new Set(),
+				active: () => true,
+				signal: AbortSignal.timeout(10_000),
+				record: { begin, settle },
+				checkpoint: async () => {},
+				observed: () => {},
+				inputImages: {
+					count: 1,
+					prompt: "Check the screenshot.",
+					rejected: () => rejected,
+					reject: () => {
+						rejected = true
+					},
+				},
+			},
+		)
+		const send = (attached: boolean) =>
+			relay(
+				new Request("http://engine/model", {
+					method: "POST",
+					body: JSON.stringify({
+						model,
+						stream: true,
+						[field]: [
+							{
+								role: "user",
+								content: [
+									{ type: text, text: "Check the screenshot." },
+									...(attached ? [image] : []),
+								],
+							},
+						],
+					}),
+				}),
+			)
+		const pending = send(true)
+		await started.promise
+		try {
+			expect((await send(false)).status).toBe(422)
+		} finally {
+			held.resolve()
+		}
+		expect((await pending).status).toBe(403)
+		expect((await send(true)).status).toBe(422)
+		expect(begin).toHaveBeenCalledOnce()
+		expect(settle).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				cost: { type: "cancelled_before_dispatch", micro_usd: 0 },
+			}),
+		)
+		expect(fetchUpstream).not.toHaveBeenCalled()
+	},
+)
 
 it("returns a terminal refusal to the native SDK when a Session cannot spend", async () => {
 	const signal = AbortSignal.timeout(5000)
@@ -288,8 +381,8 @@ it("settles one rejected provider credential without redispatching SDK retries",
 		observed: () => {},
 		rejectedCredential,
 	})
-	const fetchUpstream = vi.fn(async () =>
-		new Response("The provider's private credential diagnostics.", { status: 401 }),
+	const fetchUpstream = vi.fn(
+		async () => new Response("The provider's private credential diagnostics.", { status: 401 }),
 	)
 	const send = () => dispatch({ signal, fetchUpstream, stream: (body) => body })
 	const responses = [await send(), await send()]
@@ -1601,9 +1694,11 @@ it("preserves curated Anthropic context_management and cache_control while dropp
 		'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n',
 		'event: message_stop\ndata: {"type":"message_stop"}\n\n',
 	].join("")
-	const send = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-		new Response(received, { headers: { "content-type": "text/event-stream" } }),
-	)
+	const send = vi
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValueOnce(
+			new Response(received, { headers: { "content-type": "text/event-stream" } }),
+		)
 	try {
 		const relay = makeNativeModel(
 			{

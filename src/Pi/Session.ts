@@ -426,7 +426,9 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				}
 			},
 		})
-		const lifecycle = new LifecycleClass(new PiLifecycleHost(rawCtx)).use(harness).use(receiptRecovery)
+		const lifecycle = new LifecycleClass(new PiLifecycleHost(rawCtx))
+			.use(harness)
+			.use(receiptRecovery)
 		const fence = new SqliteTurnFence({
 			exec: (query, ...bindings) => rawCtx.storage.sql.exec(query, ...bindings),
 		})

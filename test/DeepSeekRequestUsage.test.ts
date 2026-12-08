@@ -1,9 +1,6 @@
 import { SessionId } from "@checkfu/sdk/Schemas"
 import { expect, it, vi } from "vitest"
-import {
-	makeDeepSeekReceipts,
-	modelRequestsForTurn,
-} from "../src/Harness/DeepSeek/RequestUsage.ts"
+import { makeDeepSeekReceipts, modelRequestsForTurn } from "../src/Harness/DeepSeek/RequestUsage.ts"
 import type { ModelUsageRecorder, SettleUsageInput } from "../src/Pi/ModelUsageCalls.ts"
 import { emptyTokenCounts } from "../src/Protocol/Usage.ts"
 

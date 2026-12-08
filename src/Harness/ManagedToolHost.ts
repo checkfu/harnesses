@@ -102,7 +102,10 @@ export interface ManagedConnectorSession {
 	readonly managedTools: () => ReadonlyArray<ManagedConnector>
 	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
 	readonly legacyDiscovery?: (turn: number) => boolean
-	readonly legacySearchableServers?: (turn: number, signal: AbortSignal) => Promise<ReadonlySet<string>>
+	readonly legacySearchableServers?: (
+		turn: number,
+		signal: AbortSignal,
+	) => Promise<ReadonlySet<string>>
 	readonly legacyDescribe?: (
 		turn: number,
 		name: string,
@@ -294,9 +297,10 @@ export const makeManagedToolHost = (options: {
 		if (kind === "describe") {
 			const name = legacyDescriptionName(args)
 			const connector = name === undefined ? undefined : catalog.tools.get(name)
-			const definition = name === undefined || connector === undefined || connector.policy.server === ""
-				? undefined
-				: await session.legacyDescribe?.(turn, name, signal)
+			const definition =
+				name === undefined || connector === undefined || connector.policy.server === ""
+					? undefined
+					: await session.legacyDescribe?.(turn, name, signal)
 			const text = definition === undefined ? undefined : legacyDescriptionText(definition)
 			return text === undefined
 				? toolError(LEGACY_DESCRIPTION_UNAVAILABLE)
@@ -310,7 +314,10 @@ export const makeManagedToolHost = (options: {
 			...declaration,
 			server: policy.server,
 		}))
-		const page = await legacySearchPage(savedSearchCatalog(tools, catalog.connections, allowed), args)
+		const page = await legacySearchPage(
+			savedSearchCatalog(tools, catalog.connections, allowed),
+			args,
+		)
 		signal.throwIfAborted()
 		if (!session.legacyDiscovery?.(turn)) {
 			return toolError("The connector catalog is unavailable.")
@@ -370,7 +377,8 @@ export const makeManagedToolHost = (options: {
 					name: call.name,
 					server: "",
 					awaits: null,
-					execute: (args, active) => legacyResult(session, registered, request.turn, legacy, args, active),
+					execute: (args, active) =>
+						legacyResult(session, registered, request.turn, legacy, args, active),
 				},
 				signal,
 				visibility,
@@ -388,5 +396,12 @@ export const makeManagedToolHost = (options: {
 		return options.actions.invoke(request, call, target.policy, signal, visibility)
 	}
 	const mcpErrors = (turn: number): ReadonlyArray<McpServerError> => mcp?.mcpErrors(turn) ?? []
-	return { call, list, listAutomaticallyAllowed, connectorCatalog, mcpErrors, projectLegacyDiscovery }
+	return {
+		call,
+		list,
+		listAutomaticallyAllowed,
+		connectorCatalog,
+		mcpErrors,
+		projectLegacyDiscovery,
+	}
 }

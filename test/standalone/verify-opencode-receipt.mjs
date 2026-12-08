@@ -18,7 +18,15 @@ async function expectEventually(snapshot, verify, timeout) {
 }
 
 export async function verifyOpenCodeReceipt(worker) {
-	for (const mode of ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog", "pi", "pi-priced"]) {
+	for (const mode of [
+		"cold",
+		"warm",
+		"idle-close",
+		"cold-catalog",
+		"persistent-catalog",
+		"pi",
+		"pi-priced",
+	]) {
 		const url = "http://standalone.test/opencode-receipt/" + mode
 		const started = await worker.dispatchFetch(url, { method: "POST" })
 		assert.equal(started.status, 200, await started.clone().text())

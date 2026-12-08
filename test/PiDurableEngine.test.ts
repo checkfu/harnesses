@@ -10,7 +10,11 @@ import * as Fiber from "effect/Fiber"
 import * as Logger from "effect/Logger"
 import * as References from "effect/References"
 import * as Schema from "effect/Schema"
-import { HarnessRecoveredTurn, HarnessTurnOutcome, HarnessTurnReply } from "../src/Harness/TurnContract.ts"
+import {
+	HarnessRecoveredTurn,
+	HarnessTurnOutcome,
+	HarnessTurnReply,
+} from "../src/Harness/TurnContract.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 import { PI_HARNESS_SETTINGS } from "../src/Pi/PiContextBudget.ts"
 import {
@@ -187,22 +191,30 @@ describe("turn engine", () => {
 
 	it("reports provider context overflow without sending a summary or a replacement request", async () => {
 		const requests: Array<string> = []
-		const backend = await createInMemoryPiDurableBackend(makeScriptedPiModels(async (model, context) => {
-			const prompt = extractLastUserText(context)
-			requests.push(prompt)
-			if (prompt === "Does this fit?" && requests.length === 3) {
-				return {
-					...makeAssistantReply(model, null, "", 0, 0),
-					stopReason: "error",
-					errorMessage: "400 Your input exceeds the context window of this model",
+		const backend = await createInMemoryPiDurableBackend(
+			makeScriptedPiModels(async (model, context) => {
+				const prompt = extractLastUserText(context)
+				requests.push(prompt)
+				if (prompt === "Does this fit?" && requests.length === 3) {
+					return {
+						...makeAssistantReply(model, null, "", 0, 0),
+						stopReason: "error",
+						errorMessage: "400 Your input exceeds the context window of this model",
+					}
 				}
-			}
-			return makeAssistantReply(model, null, "previous detail ".repeat(4500), 40_000, 10_000)
-		}))
+				return makeAssistantReply(model, null, "previous detail ".repeat(4500), 40_000, 10_000)
+			}),
+		)
 		try {
-			expect(await Effect.runPromise(runPiDurableTurn(backend, turnRequest(1, "First")))).toMatchObject({ ok: true })
-			expect(await Effect.runPromise(runPiDurableTurn(backend, turnRequest(2, "Second")))).toMatchObject({ ok: true })
-			const result = await Effect.runPromise(runPiDurableTurn(backend, turnRequest(3, "Does this fit?")))
+			expect(
+				await Effect.runPromise(runPiDurableTurn(backend, turnRequest(1, "First"))),
+			).toMatchObject({ ok: true })
+			expect(
+				await Effect.runPromise(runPiDurableTurn(backend, turnRequest(2, "Second"))),
+			).toMatchObject({ ok: true })
+			const result = await Effect.runPromise(
+				runPiDurableTurn(backend, turnRequest(3, "Does this fit?")),
+			)
 			expect(requests).toEqual(["First", "Second", "Does this fit?"])
 			expect(result).toMatchObject({
 				ok: false,
@@ -2059,7 +2071,11 @@ describe("turn engine", () => {
 			})
 			expect(failing.calls()).toBe(1)
 			const serialized = JSON.stringify([result, warnLogs])
-			for (const secret of ["SECRET98765abc", "SECRET_QUERY_98765", "SECRET_ECHOED_PAYLOAD_98765"]) {
+			for (const secret of [
+				"SECRET98765abc",
+				"SECRET_QUERY_98765",
+				"SECRET_ECHOED_PAYLOAD_98765",
+			]) {
 				expect(serialized).not.toContain(secret)
 			}
 			expect(warnLogs).toContainEqual({

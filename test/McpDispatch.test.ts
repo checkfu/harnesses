@@ -3,7 +3,12 @@ import * as Effect from "effect/Effect"
 import { openStepMcp } from "../container/src/StepMcp.ts"
 import { makeMcpCaller } from "../src/Pi/PiMcpCaller.ts"
 import { connectMcp, describeMcpFailure } from "../src/Pi/PiMcpClient.ts"
-import { MAX_MCP_RESPONSE_BYTES, McpCall, mcpCallScope, NO_CREDENTIAL } from "../src/Pi/PiMcpTypes.ts"
+import {
+	MAX_MCP_RESPONSE_BYTES,
+	McpCall,
+	mcpCallScope,
+	NO_CREDENTIAL,
+} from "../src/Pi/PiMcpTypes.ts"
 import type { McpExit } from "../src/Pi/PiMcpTypes.ts"
 
 const token = "mcp-test-token"
@@ -50,9 +55,12 @@ it.each(["lost", "invalid", "oversized"] as const)(
 					if (failure === "lost") {
 						throw new Error("private provider detail")
 					}
-					return new Response("private provider detail".repeat(failure === "invalid" ? 1 : 100_000), {
-						headers: { "content-type": "application/json" },
-					})
+					return new Response(
+						"private provider detail".repeat(failure === "invalid" ? 1 : 100_000),
+						{
+							headers: { "content-type": "application/json" },
+						},
+					)
 				},
 			})
 			await expect(caller.list("notes", peer, scope())).resolves.toMatchObject({ ok: true })
@@ -122,35 +130,38 @@ it.each([
 	{ code: -32603, writes: true },
 	{ code: -32000, writes: true },
 	{ code: -32602, writes: false },
-])("records whether a protocol error with code $code rules out a write", async ({ code, writes }) => {
-	const { server, peer, notes } = await start()
-	try {
-		const caller = makeMcpCaller({
-			capacity: 1,
-			fetch: async (input, init) => {
-				if (!isToolCall(init)) {
-					return fetch(input, init)
-				}
-				if (writes) {
-					await (await fetch(input, init)).text()
-				}
-				const { id } = JSON.parse(String(init?.body))
-				return Response.json({
-					jsonrpc: "2.0",
-					id,
-					error: { code, message: "MCP fixture rejected the tool request." },
-				})
-			},
-		})
-		await expect(caller.list("notes", peer, scope())).resolves.toMatchObject({ ok: true })
-		const result = await caller.call("notes", peer, scope(), tool, {})
-		expect(notes).toEqual(writes ? ["test note"] : [])
-		expect(result.ok).toBe(false)
-		expect("unconfirmed" in result && result.unconfirmed === true).toBe(writes)
-	} finally {
-		await server.close()
-	}
-})
+])(
+	"records whether a protocol error with code $code rules out a write",
+	async ({ code, writes }) => {
+		const { server, peer, notes } = await start()
+		try {
+			const caller = makeMcpCaller({
+				capacity: 1,
+				fetch: async (input, init) => {
+					if (!isToolCall(init)) {
+						return fetch(input, init)
+					}
+					if (writes) {
+						await (await fetch(input, init)).text()
+					}
+					const { id } = JSON.parse(String(init?.body))
+					return Response.json({
+						jsonrpc: "2.0",
+						id,
+						error: { code, message: "MCP fixture rejected the tool request." },
+					})
+				},
+			})
+			await expect(caller.list("notes", peer, scope())).resolves.toMatchObject({ ok: true })
+			const result = await caller.call("notes", peer, scope(), tool, {})
+			expect(notes).toEqual(writes ? ["test note"] : [])
+			expect(result.ok).toBe(false)
+			expect("unconfirmed" in result && result.unconfirmed === true).toBe(writes)
+		} finally {
+			await server.close()
+		}
+	},
+)
 
 it.effect("passes a rate limit through instead of trying the legacy protocol", () =>
 	Effect.gen(function* () {

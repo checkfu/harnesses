@@ -28,9 +28,13 @@ const base64Image = (data: unknown): boolean => {
 const inlineImage = (part: Schema.JsonObject, dialect: ImageDialect) => {
 	if (dialect === "anthropic") {
 		const source = part["source"]
-		return isObject(source) && source["type"] === "base64" &&
-			typeof source["media_type"] === "string" && imageType.test(source["media_type"]) &&
+		return (
+			isObject(source) &&
+			source["type"] === "base64" &&
+			typeof source["media_type"] === "string" &&
+			imageType.test(source["media_type"]) &&
 			base64Image(source["data"])
+		)
 	}
 	const source = part["image_url"]
 	const url = dialect === "chat" && isObject(source) ? source["url"] : source
@@ -50,11 +54,18 @@ const carriesImages = (request: unknown, guard: NativeInputImageGuard, dialect: 
 		const images = parts.filter((part) => part["type"] === shape.image)
 		if (images.length === 0) continue
 		if (attached || message["role"] !== "user" || images.length !== guard.count) return false
-		if (guard.prompt.length > 0 && !parts.some((part) => {
-			const text = part["text"]
-			return part["type"] === shape.text && typeof text === "string" &&
-				(dialect === "chat" ? text.split("\n").includes(guard.prompt) : text === guard.prompt)
-		})) return false
+		if (
+			guard.prompt.length > 0 &&
+			!parts.some((part) => {
+				const text = part["text"]
+				return (
+					part["type"] === shape.text &&
+					typeof text === "string" &&
+					(dialect === "chat" ? text.split("\n").includes(guard.prompt) : text === guard.prompt)
+				)
+			})
+		)
+			return false
 		if (!images.every((part) => inlineImage(part, dialect))) return false
 		// A native runner may normalize the admitted image before sending it.
 		attached = true

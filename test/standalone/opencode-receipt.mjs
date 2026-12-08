@@ -5,7 +5,15 @@ import * as Effect from "effect/Effect"
 import { Lifecycle, LifecycleCapability } from "agents/lifecycle"
 import { ROOT_SESSION } from "agents/harness/opencode"
 
-const receiptCases = ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog", "pi", "pi-priced"]
+const receiptCases = [
+	"cold",
+	"warm",
+	"idle-close",
+	"cold-catalog",
+	"persistent-catalog",
+	"pi",
+	"pi-priced",
+]
 export const receiptPath = "/opencode-receipt/"
 const recoveryJob = "checkfu-opencode-receipt-recovery"
 const piRecoveryJob = "checkfu-pi-receipt-recovery"
@@ -91,9 +99,10 @@ export class OpenCodeReceiptProbe extends DurableObject {
 	}
 
 	#jobs() {
-		const exists = this.#storage.sql.exec(
-			"SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cf_agents_jobs'",
-		).toArray().length > 0
+		const exists =
+			this.#storage.sql
+				.exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cf_agents_jobs'")
+				.toArray().length > 0
 		if (!exists) return []
 		return Array.from(this.#storage.sql.exec("SELECT id, running FROM cf_agents_jobs"))
 	}

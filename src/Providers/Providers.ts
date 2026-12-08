@@ -10,7 +10,8 @@ import type {
 
 export const DEFAULT_OPENAI_BASE_URL = providers.openai.routes["openai-responses"].base_url
 export const DEFAULT_ANTHROPIC_BASE_URL = providers.anthropic.routes["anthropic-messages"].base_url
-export const DEFAULT_OPENROUTER_BASE_URL = providers.openrouter.routes["openai-completions"].base_url
+export const DEFAULT_OPENROUTER_BASE_URL =
+	providers.openrouter.routes["openai-completions"].base_url
 export const DEFAULT_OPENROUTER_ANTHROPIC_BASE_URL =
 	providers.openrouter.routes["anthropic-messages"].base_url
 export const DEFAULT_CLOUDFLARE_AI_GATEWAY_HTTPS_ROOT = "https://gateway.ai.cloudflare.com/v1"

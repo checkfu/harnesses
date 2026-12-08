@@ -1,7 +1,10 @@
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type * as Schema from "effect/Schema"
-import type { LegacyConnectorDiscovery, SavedConnectorDiscovery } from "./LegacyConnectorDiscovery.ts"
+import type {
+	LegacyConnectorDiscovery,
+	SavedConnectorDiscovery,
+} from "./LegacyConnectorDiscovery.ts"
 import type { HarnessImage, HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import type { WorkspaceTool, WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
 import { TOOL_IMAGE_METADATA_CHARS } from "../Protocol/ImageInput.ts"
@@ -31,7 +34,9 @@ export type HarnessToolOutcome =
 
 export type HarnessToolImage = Extract<WorkspaceToolResult["content"][number], { type: "image" }>
 
-export const harnessToolImages = (images: ReadonlyArray<HarnessImage> = []): Array<HarnessToolImage> =>
+export const harnessToolImages = (
+	images: ReadonlyArray<HarnessImage> = [],
+): Array<HarnessToolImage> =>
 	images.map(({ data, media_type }) => ({ type: "image", data, mimeType: media_type }))
 
 export const boundedToolImages = (content: WorkspaceToolResult["content"], room: number) => {

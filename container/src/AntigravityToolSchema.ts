@@ -32,7 +32,11 @@ const isObject = (value: Schema.Json): value is Schema.JsonObject =>
 	value !== null && typeof value === "object" && !Array.isArray(value)
 
 const normalize = (value: Schema.Json): Schema.Json =>
-	isObject(value) ? antigravityToolSchema(value) : Array.isArray(value) ? value.map(normalize) : value
+	isObject(value)
+		? antigravityToolSchema(value)
+		: Array.isArray(value)
+			? value.map(normalize)
+			: value
 
 // The Antigravity SDK decodes each type as a string. Offer an equivalent union
 // while preserving the original schema used to validate the tool call.

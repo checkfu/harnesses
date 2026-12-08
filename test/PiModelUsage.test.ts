@@ -603,11 +603,13 @@ it("does not resend a started request when the provider SDK tries again", async 
 	expect(admittedAtDispatch).toEqual([1])
 	expect(message.stopReason).toBe("error")
 	expect(starts).toHaveLength(1)
-	expect(finishes).toMatchObject([{
-		request_id: starts[0]?.request_id,
-		usage_known: false,
-		cost: { type: "unknown", micro_usd: null },
-	}])
+	expect(finishes).toMatchObject([
+		{
+			request_id: starts[0]?.request_id,
+			usage_known: false,
+			cost: { type: "unknown", micro_usd: null },
+		},
+	])
 })
 
 it.each(["interrupted", "replaced"] as const)(

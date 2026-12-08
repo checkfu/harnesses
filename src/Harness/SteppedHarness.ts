@@ -100,7 +100,7 @@ type Settled = { readonly status: "settled"; readonly outcome: HarnessTurnOutcom
 type ActiveCursor = (
 	| { readonly status: "ready"; readonly progress: StepProgress }
 	| {
-		readonly status: "sending"
+			readonly status: "sending"
 			readonly progress: StepProgress
 			readonly nativeReceipt?: NativeStepCheckpoint
 	  }
@@ -116,16 +116,22 @@ type Cursor = ActiveCursor | { readonly status: "started" } | Settled
 const customV2Progress = Schema.Struct({
 	prompt: CustomHarnessRequest.mapFields(Struct.omit(["version", "step", "tool_results"])),
 	protocol: CustomStepProtocol,
-	results: Schema.Array(Schema.Struct({
-		wire: CustomHarnessToolResultV2.mapFields(Struct.omit(["content"])),
-	})),
+	results: Schema.Array(
+		Schema.Struct({
+			wire: CustomHarnessToolResultV2.mapFields(Struct.omit(["content"])),
+		}),
+	),
 })
 export const CustomStepV2Cursor = Schema.Struct({
 	status: Schema.Literal("started"),
 	v2: Schema.Union([
 		Schema.Struct({ status: Schema.Literal("ready"), progress: customV2Progress }),
 		Schema.Struct({ status: Schema.Literal("sending"), progress: customV2Progress }),
-		Schema.Struct({ status: Schema.Literal("tool"), progress: customV2Progress, call: NativeToolCall }),
+		Schema.Struct({
+			status: Schema.Literal("tool"),
+			progress: customV2Progress,
+			call: NativeToolCall,
+		}),
 		Schema.Struct({
 			status: Schema.Literal("paused"),
 			progress: customV2Progress,
@@ -154,10 +160,11 @@ const encoder = new TextEncoder()
 
 const combineThinking = (previous: string | undefined, next: string | null | undefined) =>
 	previous === undefined || next === null || next === undefined
-		? previous ?? next ?? undefined
+		? (previous ?? next ?? undefined)
 		: previous + truncateText("\n\n" + next, MAX_THINKING_TEXT_LENGTH - previous.length)
 
-const carriedThinking = (thinking: string | undefined) => thinking === undefined ? {} : { thinking }
+const carriedThinking = (thinking: string | undefined) =>
+	thinking === undefined ? {} : { thinking }
 
 const requestOf = ({ prompt, results }: StepProgress): StepRequest => ({
 	...prompt,
@@ -205,28 +212,53 @@ export const openSteppedHarness = (
 	}
 	const { storage } = ctx
 	const alarm = () => storage.setAlarm(Date.now() + RECOVERY_ALARM_DELAY_MS)
-	const projectStep = async (progress: StepProgress, turn: HarnessTurnRequest, signal: AbortSignal) => {
+	const projectStep = async (
+		progress: StepProgress,
+		turn: HarnessTurnRequest,
+		signal: AbortSignal,
+	) => {
 		const step = requestOf(progress)
 		const project = tools.projectLegacyDiscovery
 		const legacy = legacyConnectorDeclarations(progress.prompt.tools)
 		if (legacy.size === 0) {
 			return step
 		}
-		const tool_results = await Promise.all(step.tool_results.map(async (wire) => {
-			const kind = legacy.get(wire.name)
-			if (kind === undefined || wire.is_error) {
-				return wire
-			}
-			const call = { type: "tool_call" as const, id: wire.id, name: wire.name, arguments: wire.arguments }
-			if (project === undefined) {
-				return transport.toolResult(call, toolError(LEGACY_DISCLOSURE_UNAVAILABLE), undefined, progress.protocol)
-			}
-			const current = await project(turn, call, kind, signal)
-			if (current === undefined || (!current.isError && transport.toolResult(call, current, undefined, progress.protocol).text === wire.text)) {
-				return wire
-			}
-			return transport.toolResult(call, toolError(LEGACY_DISCLOSURE_UNAVAILABLE), undefined, progress.protocol)
-		}))
+		const tool_results = await Promise.all(
+			step.tool_results.map(async (wire) => {
+				const kind = legacy.get(wire.name)
+				if (kind === undefined || wire.is_error) {
+					return wire
+				}
+				const call = {
+					type: "tool_call" as const,
+					id: wire.id,
+					name: wire.name,
+					arguments: wire.arguments,
+				}
+				if (project === undefined) {
+					return transport.toolResult(
+						call,
+						toolError(LEGACY_DISCLOSURE_UNAVAILABLE),
+						undefined,
+						progress.protocol,
+					)
+				}
+				const current = await project(turn, call, kind, signal)
+				if (
+					current === undefined ||
+					(!current.isError &&
+						transport.toolResult(call, current, undefined, progress.protocol).text === wire.text)
+				) {
+					return wire
+				}
+				return transport.toolResult(
+					call,
+					toolError(LEGACY_DISCLOSURE_UNAVAILABLE),
+					undefined,
+					progress.protocol,
+				)
+			}),
+		)
 		return { ...step, tool_results }
 	}
 
@@ -238,9 +270,10 @@ export const openSteppedHarness = (
 			const read = () => storage.kv.get<StoredCursor>(key)
 			const write = <State extends Cursor>(state: State) => {
 				// Legacy hosts already interrupt "started" cursors without redispatching.
-				const stored = "progress" in state && state.progress.protocol !== undefined
-					? { status: "started" as const, v2: state }
-					: state
+				const stored =
+					"progress" in state && state.progress.protocol !== undefined
+						? { status: "started" as const, v2: state }
+						: state
 				storage.kv.put(key, stored)
 				return state
 			}
@@ -274,16 +307,20 @@ export const openSteppedHarness = (
 				return write({ status: "ready", progress, ...carriedThinking(thinking) })
 			}
 			const saved = read()
-			let cursor: Cursor | undefined = saved?.status === "started" && isCustomStepV2Cursor(saved) ? saved.v2 : saved
+			let cursor: Cursor | undefined =
+				saved?.status === "started" && isCustomStepV2Cursor(saved) ? saved.v2 : saved
 			try {
 				assertActive()
 				if (toolLimitReached()) return finish(toolLimitFailure())
-				const savedProtocol = cursor !== undefined && "progress" in cursor ? cursor.progress.protocol : undefined
+				const savedProtocol =
+					cursor !== undefined && "progress" in cursor ? cursor.progress.protocol : undefined
 				if (savedProtocol !== undefined) {
 					const valid = await transport.validateProtocol?.(savedProtocol)
 					assertActive()
 					if (valid !== true) {
-						return finish(error("unavailable", "The custom harness endpoint changed during this turn."))
+						return finish(
+							error("unavailable", "The custom harness endpoint changed during this turn."),
+						)
 					}
 				}
 				// Older custom cursors stored workspace results before the shared journal existed.
@@ -303,14 +340,26 @@ export const openSteppedHarness = (
 				if (cursor === undefined) {
 					await alarm()
 					assertActive()
-					const protocol = transport.prepareProtocol === undefined
-						? undefined : await transport.prepareProtocol(signal)
+					const protocol =
+						transport.prepareProtocol === undefined
+							? undefined
+							: await transport.prepareProtocol(signal)
 					assertActive()
 					if (protocol === null) {
-						return finish(error("protocol_unavailable", "The custom harness did not advertise protocol version 2."))
+						return finish(
+							error(
+								"protocol_unavailable",
+								"The custom harness did not advertise protocol version 2.",
+							),
+						)
 					}
 					if (protocol !== undefined && protocol.images !== true && hasImages(request.images)) {
-						return finish(error("images_unsupported", "The custom harness did not advertise image support for this model."))
+						return finish(
+							error(
+								"images_unsupported",
+								"The custom harness did not advertise image support for this model.",
+							),
+						)
 					}
 					const declarations = await tools.list(request, signal)
 					assertActive()
@@ -367,26 +416,44 @@ export const openSteppedHarness = (
 								assertActive()
 								const step = await projectStep(progress, request, signal)
 								assertActive()
-								const record = stepId === undefined ? undefined : async (receipt: NativeStepReceipt) => {
-									assertActive()
-									const current = read()
-									if (current?.status !== "sending" || current.nativeReceipt?.id !== stepId) {
-										throw new Error("The native step lost its saved request.")
-									}
-									if (current.nativeReceipt.result !== undefined && !sameReceipt(current.nativeReceipt.result, receipt)) {
-										throw new Error("The native step returned a different receipt.")
-									}
-									if (current.nativeReceipt.result === undefined) {
-										write({ ...current, nativeReceipt: { id: stepId, result: receipt } })
-									}
-									await storage.sync()
-								}
-								response = await transport.exchange(step, request, signal, segment, record, progress.protocol)
+								const record =
+									stepId === undefined
+										? undefined
+										: async (receipt: NativeStepReceipt) => {
+												assertActive()
+												const current = read()
+												if (current?.status !== "sending" || current.nativeReceipt?.id !== stepId) {
+													throw new Error("The native step lost its saved request.")
+												}
+												if (
+													current.nativeReceipt.result !== undefined &&
+													!sameReceipt(current.nativeReceipt.result, receipt)
+												) {
+													throw new Error("The native step returned a different receipt.")
+												}
+												if (current.nativeReceipt.result === undefined) {
+													write({ ...current, nativeReceipt: { id: stepId, result: receipt } })
+												}
+												await storage.sync()
+											}
+								response = await transport.exchange(
+									step,
+									request,
+									signal,
+									segment,
+									record,
+									progress.protocol,
+								)
 							}
 							assertActive()
 							if ("ok" in response) {
-								if (response.ok === true && previousThinking !== undefined && response.reply.stop_reason.type !== "refusal") {
-									const thinking = combineThinking(previousThinking, response.reply.thinking) ?? null
+								if (
+									response.ok === true &&
+									previousThinking !== undefined &&
+									response.reply.stop_reason.type !== "refusal"
+								) {
+									const thinking =
+										combineThinking(previousThinking, response.reply.thinking) ?? null
 									return finish({ ...response, reply: { ...response.reply, thinking } })
 								}
 								return finish(response)
@@ -421,7 +488,9 @@ export const openSteppedHarness = (
 							await alarm()
 							await storage.sync()
 							assertActive()
-							const savedDiscovery = legacyConnectorDeclarations(progress.prompt.tools).get(call.name)
+							const savedDiscovery = legacyConnectorDeclarations(progress.prompt.tools).get(
+								call.name,
+							)
 							const legacyDiscovery = savedDiscovery === "ambiguous" ? undefined : savedDiscovery
 							const resolution = await tools.call(
 								request,
@@ -455,13 +524,23 @@ export const openSteppedHarness = (
 								}
 								return paused
 							}
-							cursor = ready({
-								...progress,
-								results: [
-									...progress.results,
-									{ wire: transport.toolResult(call, resolution.result, resolution.truncated, progress.protocol) },
-								],
-								}, thinking)
+							cursor = ready(
+								{
+									...progress,
+									results: [
+										...progress.results,
+										{
+											wire: transport.toolResult(
+												call,
+												resolution.result,
+												resolution.truncated,
+												progress.protocol,
+											),
+										},
+									],
+								},
+								thinking,
+							)
 							break
 						}
 					}

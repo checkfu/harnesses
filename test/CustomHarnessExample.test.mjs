@@ -146,7 +146,11 @@ it.each([429, 500, 302])(
 it("advertises v2 only to the host and forwards both kinds of attachments to the model", async () => {
 	const { requests } = example(() => providerAnswer("stop", { content: "Read the attachments." }))
 	const url = "https://harness.example.test/step"
-	const env = { HARNESS_TOKEN: token, OPENAI_API_KEY: "fixture-provider-token", HARNESS_IMAGE_MODELS: "fixture-model" }
+	const env = {
+		HARNESS_TOKEN: token,
+		OPENAI_API_KEY: "fixture-provider-token",
+		HARNESS_IMAGE_MODELS: "fixture-model",
+	}
 	const headers = { authorization: `Bearer ${token}` }
 	expect((await worker.fetch(new Request(url), env)).status).toBe(401)
 	expect((await worker.fetch(new Request(url, { headers }), {})).status).toBe(401)
@@ -156,26 +160,47 @@ it("advertises v2 only to the host and forwards both kinds of attachments to the
 	const image = { media_type: "image/png", data: "iVBORw==" }
 	const attached = { media_type: "image/webp", data: "UklGRg==" }
 	const encode = Schema.encodeSync(Schema.fromJsonString(CustomHarnessRequestV2))
-	const response = await worker.fetch(new Request(url, {
-		method: "POST", headers,
-		body: encode({
-			version: 2, session_id: "session_fixture", operation_id: "turn:1", step: 2,
-			model: "fixture-model", system: null, input: "Read the report.", history: [],
-			images: [image], tools: [tool],
-			tool_results: [{ ...result, content: [{ type: "image", ...attached }] }],
+	const response = await worker.fetch(
+		new Request(url, {
+			method: "POST",
+			headers,
+			body: encode({
+				version: 2,
+				session_id: "session_fixture",
+				operation_id: "turn:1",
+				step: 2,
+				model: "fixture-model",
+				system: null,
+				input: "Read the report.",
+				history: [],
+				images: [image],
+				tools: [tool],
+				tool_results: [{ ...result, content: [{ type: "image", ...attached }] }],
+			}),
 		}),
-	}), env)
-	expect(await response.json()).toMatchObject({ version: 2, type: "reply", text: "Read the attachments." })
+		env,
+	)
+	expect(await response.json()).toMatchObject({
+		version: 2,
+		type: "reply",
+		text: "Read the attachments.",
+	})
 	expect(requests).toHaveLength(1)
 	expect(requests[0].messages.filter(({ role }) => role === "user")).toEqual([
-		{ role: "user", content: [
-			{ type: "text", text: "Read the report." },
-			{ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw==" } },
-		] },
-		{ role: "user", content: [
-			{ type: "text", text: "Attachments from the preceding tool result." },
-			{ type: "image_url", image_url: { url: "data:image/webp;base64,UklGRg==" } },
-		] },
+		{
+			role: "user",
+			content: [
+				{ type: "text", text: "Read the report." },
+				{ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw==" } },
+			],
+		},
+		{
+			role: "user",
+			content: [
+				{ type: "text", text: "Attachments from the preceding tool result." },
+				{ type: "image_url", image_url: { url: "data:image/webp;base64,UklGRg==" } },
+			],
+		},
 	])
 })
 
@@ -189,9 +214,15 @@ it("stops reading an oversized chunked request before forwarding anything", asyn
 		},
 		cancel,
 	})
-	const response = await worker.fetch(new Request("https://harness.example.test/step", {
-		method: "POST", body: stream, duplex: "half", headers: { authorization: `Bearer ${token}` },
-	}), { HARNESS_TOKEN: token, OPENAI_API_KEY: "fixture-provider-token" })
+	const response = await worker.fetch(
+		new Request("https://harness.example.test/step", {
+			method: "POST",
+			body: stream,
+			duplex: "half",
+			headers: { authorization: `Bearer ${token}` },
+		}),
+		{ HARNESS_TOKEN: token, OPENAI_API_KEY: "fixture-provider-token" },
+	)
 	expect(response.status).toBe(413)
 	expect(cancel).toHaveBeenCalledOnce()
 	expect(requests).toEqual([])

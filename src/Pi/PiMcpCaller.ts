@@ -234,9 +234,7 @@ export const makeMcpCaller = (options: {
 				return yield* bounded.pipe(
 					Effect.catch((error) =>
 						Effect.succeed<A | McpFailure>(
-							Cause.isExceededCapacityError(error)
-								? BUSY
-								: failedRequest(error, scope),
+							Cause.isExceededCapacityError(error) ? BUSY : failedRequest(error, scope),
 						),
 					),
 				)

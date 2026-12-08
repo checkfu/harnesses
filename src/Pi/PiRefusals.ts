@@ -17,7 +17,13 @@ import {
 } from "../Providers/ProviderFailures.ts"
 import type { Api, AssistantMessage } from "@earendil-works/pi-ai"
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow"
-import { CompactionTask, GenerationTask, createRegistry, defineExtension, hook } from "@earendil-works/pi-durable"
+import {
+	CompactionTask,
+	GenerationTask,
+	createRegistry,
+	defineExtension,
+	hook,
+} from "@earendil-works/pi-durable"
 
 import type { HarnessTurnOutcome } from "../Harness/TurnContract.ts"
 import { resultBoundsExtension } from "./PiResultBounds.ts"
@@ -118,7 +124,7 @@ export const createCheckfuRegistry = () => {
 			name: "checkfu-provider-failures",
 			hooks: [
 				hook(CompactionTask, {
-					beforeCompact: ({ reason }) => reason === "overflow" ? { kind: "decline" } : undefined,
+					beforeCompact: ({ reason }) => (reason === "overflow" ? { kind: "decline" } : undefined),
 				}),
 				hook(GenerationTask, {
 					afterResponse(message) {

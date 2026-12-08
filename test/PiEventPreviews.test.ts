@@ -94,11 +94,9 @@ it("leaves a subagent's model requests out of the turn's previews", async () => 
 		(providerSessionId) => providerSessionId === "child",
 	)
 	const drain = async (sessionId: string) => {
-		for await (const _event of models.streamSimple(
-			undefined as never,
-			undefined as never,
-			{ sessionId },
-		)) {
+		for await (const _event of models.streamSimple(undefined as never, undefined as never, {
+			sessionId,
+		})) {
 			// Draining runs the observer.
 		}
 	}

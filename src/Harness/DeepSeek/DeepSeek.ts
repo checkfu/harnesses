@@ -5,7 +5,10 @@ import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
-import { DeepSeekImageAdmissionError, openDeepSeekSession } from "@checkfu/deepseek-durable-objects/engine"
+import {
+	DeepSeekImageAdmissionError,
+	openDeepSeekSession,
+} from "@checkfu/deepseek-durable-objects/engine"
 import type {
 	DeepSeekImagesBinding,
 	DeepSeekReasoningEffort,
@@ -50,7 +53,10 @@ const fetchConfiguredMessages =
 		return (transport.fetch ?? fetch)(new Request(request, { headers, redirect: "manual" }))
 	}
 
-const deepSeekToolResult = ({ result, truncated }: Extract<HarnessToolOutcome, { kind: "result" }>) => {
+const deepSeekToolResult = ({
+	result,
+	truncated,
+}: Extract<HarnessToolOutcome, { kind: "result" }>) => {
 	const attachments = result.content.flatMap((part) =>
 		part.type === "image" ? [{ media_type: part.mimeType, data: part.data }] : [],
 	)
@@ -100,7 +106,10 @@ export const openDeepSeek = async (options: {
 	await usage.receipts.recover()
 	const baseUrl = gatewayBase ?? options.baseUrl
 	if (baseUrl === null && provider !== "deepseek" && provider !== "openrouter") {
-		return failedDriver("missing_credentials", "Configure the Messages gateway for this DeepSeek model.")
+		return failedDriver(
+			"missing_credentials",
+			"Configure the Messages gateway for this DeepSeek model.",
+		)
 	}
 	const session = await openDeepSeekSession({
 		storage: options.ctx.storage,
@@ -138,9 +147,10 @@ export const openDeepSeek = async (options: {
 	})
 	return {
 		submit: async (request, signal) => {
-			const turn = request.effort === undefined
-				? request
-				: { ...request, reasoningEffort: providerEffort[request.effort] }
+			const turn =
+				request.effort === undefined
+					? request
+					: { ...request, reasoningEffort: providerEffort[request.effort] }
 			try {
 				await session.submit(turn, signal)
 			} catch (error) {
@@ -171,9 +181,10 @@ export const openDeepSeek = async (options: {
 				case "failed": {
 					if (options.toolLimitReached(request.operationId)) return toolLimitFailure(result.usage)
 					if (result.error.code === "AUTH") return rejectedModelCredential(result.usage)
-					const message = result.error.code === "MODEL_ERROR"
-						? "DeepSeek could not complete the turn."
-						: result.error.message
+					const message =
+						result.error.code === "MODEL_ERROR"
+							? "DeepSeek could not complete the turn."
+							: result.error.message
 					return failedHarnessTurn("deepseek_turn_failed", message, false, result.usage)
 				}
 				case "paused":
@@ -195,7 +206,10 @@ export const openDeepSeek = async (options: {
 						ok: true,
 						reply: {
 							...(startedAt === undefined ? {} : { response_started_at: startedAt }),
-							thinking: reasoningText === undefined ? null : truncateText(reasoningText, MAX_THINKING_TEXT_LENGTH),
+							thinking:
+								reasoningText === undefined
+									? null
+									: truncateText(reasoningText, MAX_THINKING_TEXT_LENGTH),
 							text: bounded,
 							...(outputLimited || bounded !== text ? { truncated: true } : {}),
 							...result.usage,

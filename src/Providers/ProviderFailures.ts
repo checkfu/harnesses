@@ -124,7 +124,9 @@ const failureKind = (
 }
 
 export const classifyProviderFailure = (input: ProviderFailureInput): ProviderFailure => {
-	const status = isHttpStatus(input.status) ? input.status : statusFromErrorMessage(input.errorMessage)
+	const status = isHttpStatus(input.status)
+		? input.status
+		: statusFromErrorMessage(input.errorMessage)
 	const text = redactProviderErrorText(input.errorMessage)
 	const kind = failureKind(status, input.errorMessage ?? "")
 	if (status === undefined && text.length === 0) {

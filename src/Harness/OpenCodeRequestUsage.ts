@@ -45,10 +45,12 @@ export const OpenCodeProviderTerminal = Schema.Struct({
 	]),
 })
 const decodeMetadata = Schema.decodeUnknownSync(
-	Schema.fromJsonString(Schema.Union([
-		Schema.Tuple([Schema.String, Schema.Array(Schema.String)]),
-		Schema.Tuple([Schema.String, Schema.Array(Schema.String), Schema.String]),
-	])),
+	Schema.fromJsonString(
+		Schema.Union([
+			Schema.Tuple([Schema.String, Schema.Array(Schema.String)]),
+			Schema.Tuple([Schema.String, Schema.Array(Schema.String), Schema.String]),
+		]),
+	),
 )
 const recoveryDispatchKey = (message: string, assistant: string) =>
 	`checkfu/opencode/recovery-dispatch:${message}:${assistant}`
@@ -102,9 +104,12 @@ export const openCodeRequestUsage = (options: {
 				// Request options survive provider retries and compaction's transcript reduction.
 				// The transport removes the identifier before it sends the provider request.
 				request.options.metadata = {
-					user_id: recovery !== undefined
-						? JSON.stringify([boundary, imageErrors ?? [], recovery])
-						: imageErrors === undefined ? boundary : JSON.stringify([boundary, imageErrors]),
+					user_id:
+						recovery !== undefined
+							? JSON.stringify([boundary, imageErrors ?? [], recovery])
+							: imageErrors === undefined
+								? boundary
+								: JSON.stringify([boundary, imageErrors]),
 				}
 			}
 		},
@@ -124,7 +129,9 @@ export const openCodeRequestUsage = (options: {
 				model,
 				metadata: { user_id: metadata },
 			} = decodePayload(payload)
-			const [message, imageErrors, recovery] = metadata.startsWith("[") ? decodeMetadata(metadata) : [metadata, [], undefined] as const
+			const [message, imageErrors, recovery] = metadata.startsWith("[")
+				? decodeMetadata(metadata)
+				: ([metadata, [], undefined] as const)
 			const operation = openCodeOperationOf(message)
 			const owner = operation === undefined ? undefined : options.readRequest(operation)
 			if (owner === undefined || owner.modelId !== model) {
@@ -137,15 +144,24 @@ export const openCodeRequestUsage = (options: {
 			if (endingOf(message)?.type === "refusal") {
 				return stoppedAfterProviderRefusal()
 			}
-			const recoveryKey = recovery === undefined ? undefined : recoveryDispatchKey(message, recovery)
-			if (endingOf(message)?.type === "interrupted_recovery" ||
-				(recoveryKey !== undefined && storage.kv.get<boolean>(recoveryKey) === true)) {
+			const recoveryKey =
+				recovery === undefined ? undefined : recoveryDispatchKey(message, recovery)
+			if (
+				endingOf(message)?.type === "interrupted_recovery" ||
+				(recoveryKey !== undefined && storage.kv.get<boolean>(recoveryKey) === true)
+			) {
 				storage.kv.put(terminalKey, { message, ending: { type: "interrupted_recovery" } })
 				await storage.sync()
-				return Response.json({
-					type: "error",
-					error: { type: "invalid_request_error", message: "The interrupted tool continuation was already dispatched." },
-				}, { status: 400 })
+				return Response.json(
+					{
+						type: "error",
+						error: {
+							type: "invalid_request_error",
+							message: "The interrupted tool continuation was already dispatched.",
+						},
+					},
+					{ status: 400 },
+				)
 			}
 			const assertActive = () => {
 				if (!active()) {

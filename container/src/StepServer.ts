@@ -19,7 +19,11 @@ import {
 	NativeEngineFailure,
 	NativeStepWireRequest,
 } from "../../src/Protocol/Native.ts"
-import type { NativeCapabilities, NativeStepRequest, NativeStepResult } from "../../src/Protocol/Native.ts"
+import type {
+	NativeCapabilities,
+	NativeStepRequest,
+	NativeStepResult,
+} from "../../src/Protocol/Native.ts"
 
 const RECEIPT_TIMEOUT_MS = 3_000
 
@@ -43,8 +47,17 @@ const readRequest = async (request: IncomingMessage) => {
 
 export const createNativeStepServer = (
 	controlToken: string,
-	runStep: (step: NativeStepRequest, signal: AbortSignal, lazyAntigravity?: boolean) => Promise<NativeStepResult>,
-	complete?: (step: NativeStepRequest, body: string, token: string, signal: AbortSignal) => Promise<void>,
+	runStep: (
+		step: NativeStepRequest,
+		signal: AbortSignal,
+		lazyAntigravity?: boolean,
+	) => Promise<NativeStepResult>,
+	complete?: (
+		step: NativeStepRequest,
+		body: string,
+		token: string,
+		signal: AbortSignal,
+	) => Promise<void>,
 ) => {
 	const capabilities = JSON.stringify({
 		protocol: [NATIVE_STEP_PROTOCOL, NATIVE_STEP_PROTOCOL],
@@ -108,7 +121,8 @@ export const createNativeStepServer = (
 			}
 			lastTurn = step.turn
 			lastStep = step.results.length
-			const result = lazy === undefined ? await runStep(step, signal) : await runStep(step, signal, true)
+			const result =
+				lazy === undefined ? await runStep(step, signal) : await runStep(step, signal, true)
 			signal.throwIfAborted()
 			const encoding = encodeNativeStepResult(result, protocol)
 			if (encoding._tag === "Failure") {

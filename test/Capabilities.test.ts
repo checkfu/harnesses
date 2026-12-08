@@ -18,9 +18,9 @@ describe("harnessCapabilities", () => {
 	it("classifies chat-gateway effort formats consistently", () => {
 		expect(chatGatewayEffortFormat("openrouter", "https://openrouter.ai")).toBe("reasoning")
 		expect(chatGatewayEffortFormat("custom", "https://ai-gateway.vercel.sh")).toBe("reasoning")
-		expect(chatGatewayEffortFormat("cloudflare-ai-gateway", "https://gateway.ai.cloudflare.com")).toBe(
-			"reasoning_effort",
-		)
+		expect(
+			chatGatewayEffortFormat("cloudflare-ai-gateway", "https://gateway.ai.cloudflare.com"),
+		).toBe("reasoning_effort")
 		expect(chatGatewayEffortFormat("cloudflare-workers-ai", "https://api.cloudflare.com")).toBe(
 			"reasoning_effort",
 		)

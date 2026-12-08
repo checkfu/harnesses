@@ -2,4 +2,8 @@
 linker = "isolated"
 minimumReleaseAge = 86400
 # Exact Checkfu releases can be tested as soon as they are published.
-minimumReleaseAgeExcludes = ["@checkfu/deepseek-durable-objects", "@checkfu/integrations", "@checkfu/sdk"]
+minimumReleaseAgeExcludes = [
+	"@checkfu/deepseek-durable-objects",
+	"@checkfu/integrations",
+	"@checkfu/sdk",
+]

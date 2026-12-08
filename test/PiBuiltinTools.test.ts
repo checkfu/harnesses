@@ -73,9 +73,9 @@ describe("the built-in tool configuration", () => {
 			default: { enabled: true, policy: "always_allow" },
 			tools: { bash: { enabled: false }, write: { policy: "always_ask" } },
 		})
-		expect(() => decode({ ...request, builtins: { tools: { shell: { enabled: false } } } })).toThrow(
-			/Unknown built-in tools: shell/u,
-		)
+		expect(() =>
+			decode({ ...request, builtins: { tools: { shell: { enabled: false } } } }),
+		).toThrow(/Unknown built-in tools: shell/u)
 		expect(() => decode({ ...request, builtins: { default: { policy: "sometimes" } } })).toThrow()
 	})
 
@@ -179,9 +179,7 @@ describe("a built-in that always asks", () => {
 			expect(await Effect.runPromise(recoverPiDurableTurn(backend, "turn:1"))).toMatchObject({
 				ok: true,
 				reply: { text: "saw ran w1" },
-				tool_events: [
-					{ type: "tool_result", tool_use_id: id, is_error: false, mcp: true },
-				],
+				tool_events: [{ type: "tool_result", tool_use_id: id, is_error: false, mcp: true }],
 			})
 			expect(execute).toHaveBeenCalledTimes(1)
 		} finally {

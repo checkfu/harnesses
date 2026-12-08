@@ -136,13 +136,22 @@ const anthropicMessagesWithToolImages = (
 		const prior = messages[index - 1]
 		const calls = prior?.["content"]
 		const content = message["content"]
-		if (message["role"] !== "user" || prior?.["role"] !== "assistant" || !isJsonArray(calls) || !isJsonArray(content)) {
+		if (
+			message["role"] !== "user" ||
+			prior?.["role"] !== "assistant" ||
+			!isJsonArray(calls) ||
+			!isJsonArray(content)
+		) {
 			return message
 		}
 		const isLatestMessage = index === messages.length - 1
 		const parts = content.map((block): Schema.Json => {
 			const item: unknown = block
-			if (!isObject(item) || item["type"] !== "tool_result" || typeof item["tool_use_id"] !== "string") {
+			if (
+				!isObject(item) ||
+				item["type"] !== "tool_result" ||
+				typeof item["tool_use_id"] !== "string"
+			) {
 				return block
 			}
 			const id = item["tool_use_id"]
@@ -162,10 +171,14 @@ const anthropicMessagesWithToolImages = (
 			return {
 				...item,
 				is_error: true,
-				content: result.content.map((part) => part.type === "text" ? part : ({
-					type: "image",
-					source: { type: "base64", media_type: part.mimeType, data: part.data },
-				})),
+				content: result.content.map((part) =>
+					part.type === "text"
+						? part
+						: {
+								type: "image",
+								source: { type: "base64", media_type: part.mimeType, data: part.data },
+							},
+				),
 			}
 		})
 		return { ...message, content: parts }
@@ -623,19 +636,30 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 							if (response === undefined) return
 							const delta = event["delta"]
 							if (dialect === "openai") {
-								if (event["type"] === "response.reasoning_summary_text.delta" && typeof delta === "string") {
+								if (
+									event["type"] === "response.reasoning_summary_text.delta" &&
+									typeof delta === "string"
+								) {
 									sawSummaryDelta ||= delta !== ""
 									if (delta !== "") response.reasoning(delta)
 								} else if (!sawSummaryDelta && event["type"] === "response.completed") {
 									completedReasoningSummary(event, response.reasoning)
 								}
-							} else if (event["type"] === "content_block_delta" && isObject(delta) &&
-								delta["type"] === "thinking_delta" && typeof delta["thinking"] === "string") {
+							} else if (
+								event["type"] === "content_block_delta" &&
+								isObject(delta) &&
+								delta["type"] === "thinking_delta" &&
+								typeof delta["thinking"] === "string"
+							) {
 								response.reasoning(delta["thinking"])
 							} else if (event["type"] === "content_block_start") {
 								const block = event["content_block"]
-								if (isObject(block) && block["type"] === "thinking" &&
-									typeof block["thinking"] === "string" && block["thinking"] !== "") {
+								if (
+									isObject(block) &&
+									block["type"] === "thinking" &&
+									typeof block["thinking"] === "string" &&
+									block["thinking"] !== ""
+								) {
 									response.reasoning(block["thinking"])
 								}
 							}

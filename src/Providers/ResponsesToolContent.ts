@@ -21,7 +21,10 @@ const restoreToolContent = (item: unknown, results: ReadonlyMap<string, ToolResu
 		return item
 	}
 	const sourceImages = content.filter((part) => part.type === "image")
-	const text = content.filter((part) => part.type === "text").map((part) => part.text).join("\n")
+	const text = content
+		.filter((part) => part.type === "text")
+		.map((part) => part.text)
+		.join("\n")
 	if (sourceImages.length === 0 || text.trim() === "") {
 		return item
 	}
@@ -70,7 +73,9 @@ export const orderedResponsesToolContent = (
 			results.set(id, results.has(id) ? null : message)
 		}
 	}
-	if (![...results.values()].some((result) => result?.content.some((part) => part.type === "image"))) {
+	if (
+		![...results.values()].some((result) => result?.content.some((part) => part.type === "image"))
+	) {
 		return next
 	}
 	return async (payload, model) => {

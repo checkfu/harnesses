@@ -42,7 +42,10 @@ export const MCP_CONNECTION_FAILED = "mcp_connection_failed_error"
 export const MCP_AUTHENTICATION_FAILED = "mcp_authentication_failed_error"
 export const MAX_MCP_ERROR_MESSAGE_LENGTH = 1024
 
-export const McpServerErrorType = Schema.Literals([MCP_CONNECTION_FAILED, MCP_AUTHENTICATION_FAILED])
+export const McpServerErrorType = Schema.Literals([
+	MCP_CONNECTION_FAILED,
+	MCP_AUTHENTICATION_FAILED,
+])
 export type McpServerErrorType = typeof McpServerErrorType.Type
 
 /** An MCP server this turn tried and could not use. `attempt` identifies the try. */

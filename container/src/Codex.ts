@@ -291,7 +291,10 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 						text_elements: [],
 					},
 					...(results.length === 0
-						? (request.images ?? []).map((image) => ({ type: "image" as const, url: imageUrl(image) }))
+						? (request.images ?? []).map((image) => ({
+								type: "image" as const,
+								url: imageUrl(image),
+							}))
 						: []),
 				],
 			},

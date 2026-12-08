@@ -417,24 +417,27 @@ it("ends a stepped turn when a nested Code Mode call exhausts the shared tool bu
 		await call(request, { id: `read-${index}`, name: report.name, arguments: {} }, signal)
 	}
 	const storage = storageOf(data, [], undefined)
-	const send = vi.fn(async () => Response.json({
-		version: 1,
-		type: "tool_call",
-		id: "script",
-		name: "codemode",
-		arguments: { code: "return await tools.report({})" },
-	}))
-	const open = () => openCustomHarness({
-		ctx: { id: { name: "sess_fixture" }, storage: { ...storage, setAlarm: async () => {} } },
-		first: request,
-		tools: host,
-		history: () => [],
-		restoreWorkspace: () => {},
-		toolLimitReached,
-		endpoint: "https://harness.example/step",
-		token: "fixture",
-		send,
-	})
+	const send = vi.fn(async () =>
+		Response.json({
+			version: 1,
+			type: "tool_call",
+			id: "script",
+			name: "codemode",
+			arguments: { code: "return await tools.report({})" },
+		}),
+	)
+	const open = () =>
+		openCustomHarness({
+			ctx: { id: { name: "sess_fixture" }, storage: { ...storage, setAlarm: async () => {} } },
+			first: request,
+			tools: host,
+			history: () => [],
+			restoreWorkspace: () => {},
+			toolLimitReached,
+			endpoint: "https://harness.example/step",
+			token: "fixture",
+			send,
+		})
 	const outcome = await open().settle(request, signal)
 	expect(runScript).toHaveBeenCalledOnce()
 	expect(toolLimitReached(request.operationId)).toBe(true)

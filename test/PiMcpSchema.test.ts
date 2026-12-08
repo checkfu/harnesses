@@ -8,7 +8,12 @@ import * as Schema from "effect/Schema"
 import { ApiAnswer, openApiAnswerOf } from "../src/Host/OpenApi.ts"
 import { outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
 import { loadToolSurface } from "../src/Pi/Codemode.ts"
-import { SAVED_CONNECTOR_SEARCH_EXTENSION, mcpExtension, mcpRegistry, withinCatalog } from "../src/Pi/PiMcp.ts"
+import {
+	SAVED_CONNECTOR_SEARCH_EXTENSION,
+	mcpExtension,
+	mcpRegistry,
+	withinCatalog,
+} from "../src/Pi/PiMcp.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
 import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
@@ -66,13 +71,16 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	]
 	const kv = new Map([
 		["mcp-turn", JSON.stringify(oldAdmission)],
-		["mcp-catalog:docs", JSON.stringify({
-			binding: credentialed,
-			turn: 1,
-			checkedAt: 20,
-			generation: "admitted-generation",
-			catalog: { status: "listed", tools },
-		})],
+		[
+			"mcp-catalog:docs",
+			JSON.stringify({
+				binding: credentialed,
+				turn: 1,
+				checkedAt: 20,
+				generation: "admitted-generation",
+				catalog: { status: "listed", tools },
+			}),
+		],
 	])
 	let admittedTurn = 1
 	let generation: string | null = "admitted-generation"
@@ -80,39 +88,63 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	const session = makeSessionMcp({
 		kv: { get: (key) => kv.get(key), put: (key, value) => kv.set(key, value) },
 		admittedTurn: () => admittedTurn,
-		agentTools: () => [{
-			type: "mcp_toolset",
-			mcp_server_name: "docs",
-			configs: [{ name: "write", enabled }],
-		}],
+		agentTools: () => [
+			{
+				type: "mcp_toolset",
+				mcp_server_name: "docs",
+				configs: [{ name: "write", enabled }],
+			},
+		],
 		vaults: {
 			authorization: async (vault, credential) => {
 				expect([vault, credential]).toEqual(["vault", "credential"])
 				return generation
 			},
-			list: async () => { throw new Error("Schema lookup must use the retained catalog.") },
-			call: async () => { throw new Error("Schema lookup must not call the connector.") },
-			api: async () => { throw new Error("Schema lookup must not call the API.") },
+			list: async () => {
+				throw new Error("Schema lookup must use the retained catalog.")
+			},
+			call: async () => {
+				throw new Error("Schema lookup must not call the connector.")
+			},
+			api: async () => {
+				throw new Error("Schema lookup must not call the API.")
+			},
 		},
 	})
-	const lookup = () => session.extensions().flatMap((extension) => extension.tools ?? [])
-		.find((tool) => tool.name === "mcp__describe_tool")
+	const lookup = () =>
+		session
+			.extensions()
+			.flatMap((extension) => extension.tools ?? [])
+			.find((tool) => tool.name === "mcp__describe_tool")
 	const registry = createCheckfuRegistry()
 	const toolSurface = await loadToolSurface()
 	for (const extension of toolSurface({} as never, session.extensions())) {
 		registry.install(extension)
 	}
-	const installedNames = registry.snapshot().tools().map(({ tool }) => tool.name)
+	const installedNames = registry
+		.snapshot()
+		.tools()
+		.map(({ tool }) => tool.name)
 	expect(installedNames.filter((name) => name === "tool_search")).toHaveLength(1)
-	const describe = registry.snapshot().tools().find(({ tool }) => tool.name === "mcp__describe_tool")?.tool
-	const search = registry.snapshot().tools().find(({ tool }) => tool.name === "tool_search")?.tool
+	const describe = registry
+		.snapshot()
+		.tools()
+		.find(({ tool }) => tool.name === "mcp__describe_tool")?.tool
+	const search = registry
+		.snapshot()
+		.tools()
+		.find(({ tool }) => tool.name === "tool_search")?.tool
 	expect(describe?.callers).toEqual(["model"])
 	const name = "mcp__docs__write"
 	const api = { agent: async () => ({ deferred: [{ name }] }) }
 	const run = (requested = name) =>
 		describe!.execute({ name: requested }, api as never, {} as never)
 	const readPage = async () => {
-		const result = await search!.execute({ query: "write", limit: 1, offset: 0 }, api as never, {} as never)
+		const result = await search!.execute(
+			{ query: "write", limit: 1, offset: 0 },
+			api as never,
+			{} as never,
+		)
 		const page = result.output?.[0]
 		if (page?.type !== "text") throw new Error("Expected a connector search page.")
 		expect(result.control).toBeUndefined()
@@ -129,7 +161,12 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 		role: "toolResult",
 		toolCallId: call.id,
 		toolName: call.name,
-		content: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
+		content: [
+			{
+				type: "text",
+				text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }),
+			},
+		],
 		details: { loaded: [name] },
 		isError: false,
 		timestamp: 22,
@@ -139,12 +176,26 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	expect(await withholdSavedConnectorResult(saved, call)).toMatchObject({ isError: true })
 	const ordinary = { ...saved, details: null }
 	expect(await withholdSavedConnectorResult(ordinary, call)).toBe(ordinary)
-	const compaction = registry.snapshot().extension(SAVED_CONNECTOR_SEARCH_EXTENSION)?.hooks
-		?.find((hook) => hook.task === CompactionTask.definition.name)?.handlers as CompactionHooks | undefined
-	expect(compaction?.beforeCompact({ messages: [saved], reason: "threshold" } as never, {} as never, {} as never))
-		.toEqual({ kind: "decline" })
+	const compaction = registry
+		.snapshot()
+		.extension(SAVED_CONNECTOR_SEARCH_EXTENSION)
+		?.hooks?.find((hook) => hook.task === CompactionTask.definition.name)?.handlers as
+		| CompactionHooks
+		| undefined
+	expect(
+		compaction?.beforeCompact(
+			{ messages: [saved], reason: "threshold" } as never,
+			{} as never,
+			{} as never,
+		),
+	).toEqual({ kind: "decline" })
 	expect(await run()).toEqual({
-		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],
+		output: [
+			{
+				type: "text",
+				text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }),
+			},
+		],
 		details: { loaded: [name] },
 		control: { addTools: [name] },
 	})
@@ -175,12 +226,15 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	expect(JSON.parse(kv.get("mcp-turn")!)).toMatchObject({ turn: 2, toolDiscovery: 2 })
 	expect(lookup()).toBeUndefined()
 	const freshSurface = toolSurface({} as never, session.extensions())
-	const freshSearch = freshSurface.flatMap((extension) => extension.tools ?? [])
+	const freshSearch = freshSurface
+		.flatMap((extension) => extension.tools ?? [])
 		.find((tool) => tool.name === "tool_search")
 	expect(freshSearch?.description).toContain("Searches over deferred tool metadata")
-	expect(freshSurface.some((extension) =>
-		extension.hooks?.some((hook) => hook.task === CompactionTask.definition.name)
-	)).toBe(false)
+	expect(
+		freshSurface.some((extension) =>
+			extension.hooks?.some((hook) => hook.task === CompactionTask.definition.name),
+		),
+	).toBe(false)
 	kv.set("mcp-turn", JSON.stringify({ ...oldAdmission, turn: 2, servers: [] }))
 	expect(session.legacyDiscovery(2)).toBe(false)
 })

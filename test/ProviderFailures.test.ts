@@ -123,9 +123,7 @@ describe("redacting provider error text", () => {
 		const long = `${"x".repeat(MAX_PROVIDER_FAILURE_TEXT_LENGTH - 1)}😀tail`
 		const redacted = redactProviderErrorText(long)
 		expect(redacted.length).toBe(MAX_PROVIDER_FAILURE_TEXT_LENGTH - 1)
-		expect(redactProviderErrorText("y".repeat(5000)).length).toBe(
-			MAX_PROVIDER_FAILURE_TEXT_LENGTH,
-		)
+		expect(redactProviderErrorText("y".repeat(5000)).length).toBe(MAX_PROVIDER_FAILURE_TEXT_LENGTH)
 	})
 })
 

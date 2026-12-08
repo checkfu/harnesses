@@ -1,4 +1,8 @@
-import type { AbortSignal as WorkerdAbortSignal, Container, DurableObjectStorage } from "@cloudflare/workers-types"
+import type {
+	AbortSignal as WorkerdAbortSignal,
+	Container,
+	DurableObjectStorage,
+} from "@cloudflare/workers-types"
 import {
 	MAX_NATIVE_CAPABILITIES_BYTES,
 	MAX_NATIVE_REQUEST_BYTES,
@@ -46,12 +50,17 @@ const encodeStep = Schema.encodeSync(Schema.fromJsonString(NativeStepRequest))
 const encodeWireStep = Schema.encodeSync(Schema.fromJsonString(NativeStepWireRequest))
 const decodeStep = Schema.decodeUnknownEffect(Schema.fromJsonString(NativeStepWireResult))
 const decodeCapabilities = Schema.decodeUnknownOption(Schema.fromJsonString(NativeCapabilities))
-export const protocolUnavailable = () => new NativeContainerUnavailable({ reason: "protocol_unavailable" })
+export const protocolUnavailable = () =>
+	new NativeContainerUnavailable({ reason: "protocol_unavailable" })
 
 export interface NativeContainer<E, R> {
 	readonly step: (
 		request: NativeStepDispatch,
-	) => Effect.Effect<NativeStepResult, NativeContainerUnavailable | NativeStepImagesUnsupported | E, R>
+	) => Effect.Effect<
+		NativeStepResult,
+		NativeContainerUnavailable | NativeStepImagesUnsupported | E,
+		R
+	>
 }
 
 interface NativeMachine<E, R> {
@@ -61,19 +70,25 @@ interface NativeMachine<E, R> {
 	readonly destroy: () => Effect.Effect<void, E, R>
 	readonly start: (token: string) => Effect.Effect<void, NativeContainerUnavailable | E, R>
 	readonly idle: (milliseconds: number) => Effect.Effect<void, E, R>
-	readonly capabilities: (token: string) => Effect.Effect<Response, NativeContainerUnavailable | E, R>
+	readonly capabilities: (
+		token: string,
+	) => Effect.Effect<Response, NativeContainerUnavailable | E, R>
 }
 
-export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.Effect<NativeContainer<E, R>> =>
+export const makeNativeTransport = <E, R>(
+	machine: NativeMachine<E, R>,
+): Effect.Effect<NativeContainer<E, R>> =>
 	Effect.gen(function* () {
 		const startup = yield* Semaphore.make(1)
 		const random = yield* SecureRandom.SecureRandom
 		const { storage } = machine
-		let negotiated: {
-			token: string
-			protocol: typeof NATIVE_STEP_PROTOCOL | undefined
-			features: ReadonlySet<string>
-		} | undefined
+		let negotiated:
+			| {
+					token: string
+					protocol: typeof NATIVE_STEP_PROTOCOL | undefined
+					features: ReadonlySet<string>
+			  }
+			| undefined
 
 		const controlToken = Effect.gen(function* () {
 			const retained = storage.kv.get<string>(machineTokenKey)
@@ -86,9 +101,8 @@ export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.
 			}
 			storage.kv.delete(machineTokenKey)
 			const token = yield* random.uuidV4()
-			yield* Effect.onError(
-				Effect.andThen(machine.start(token), machine.idle(machineIdleMs)),
-				() => Effect.ignore(machine.destroy()),
+			yield* Effect.onError(Effect.andThen(machine.start(token), machine.idle(machineIdleMs)), () =>
+				Effect.ignore(machine.destroy()),
 			)
 			storage.kv.put(machineTokenKey, token)
 			return token
@@ -141,8 +155,11 @@ export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.
 					if (step.images !== undefined && !features.has(NATIVE_USER_IMAGE_FEATURE[step.harness])) {
 						return yield* Effect.fail(new NativeStepImagesUnsupported())
 					}
-					const receiptToken = features.has(NATIVE_STEP_RECEIPTS) ? request[nativeStepReceiptToken] : undefined
-					const lazyAntigravity = step.harness === "antigravity" &&
+					const receiptToken = features.has(NATIVE_STEP_RECEIPTS)
+						? request[nativeStepReceiptToken]
+						: undefined
+					const lazyAntigravity =
+						step.harness === "antigravity" &&
 						features.has(NATIVE_ANTIGRAVITY_LAZY_TOOLS) &&
 						toolDeclarationsExceedBudget(step.tools)
 					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...step, protocol })
@@ -162,7 +179,9 @@ export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.
 								headers: {
 									authorization: `Bearer ${token}`,
 									"content-type": "application/json",
-									...(receiptToken === undefined ? {} : { [NATIVE_STEP_RECEIPT_HEADER]: receiptToken }),
+									...(receiptToken === undefined
+										? {}
+										: { [NATIVE_STEP_RECEIPT_HEADER]: receiptToken }),
 									...(lazyAntigravity ? { [NATIVE_ANTIGRAVITY_LAZY_HEADER]: "1" } : {}),
 								},
 								body,

@@ -67,23 +67,26 @@ const cases = [
 const prompt = ({ id }) => `Run the approval fixture ${id}.`
 const replyText = ({ id }) => `Finished the approval fixture ${id}.`
 const modelToolId = ({ id }) => `toolu_approval_${id.replaceAll("-", "_")}`
-const originalToolId = (scenario) => scenario.id === "held-image-error"
-	? modelToolId(scenario).replace("_approval_", ".approval.")
-	: modelToolId(scenario)
+const originalToolId = (scenario) =>
+	scenario.id === "held-image-error"
+		? modelToolId(scenario).replace("_approval_", ".approval.")
+		: modelToolId(scenario)
 const toolConfig = (scenario) => ({
 	...(scenario.tool === read
 		? { builtins: { tools: { read: { policy: "always_ask" }, write: { enabled: false } } } }
 		: {
-				tools: JSON.stringify([{
-					type: "custom",
-					name: external.name,
-					description: "Read a report supplied by the owner.",
-					input_schema: {
-						type: "object",
-						properties: { path: { type: "string" } },
-						required: ["path"],
+				tools: JSON.stringify([
+					{
+						type: "custom",
+						name: external.name,
+						description: "Read a report supplied by the owner.",
+						input_schema: {
+							type: "object",
+							properties: { path: { type: "string" } },
+							required: ["path"],
+						},
 					},
-				}]),
+				]),
 			}),
 	...(scenario.answer === undefined ? { unattended } : {}),
 })
@@ -103,11 +106,19 @@ const checkTerminal = (outcome, scenario, wire, label) => {
 	assert.equal(results[0].is_error ?? false, scenario.isError ?? false, label)
 	assert.match(JSON.stringify(results[0].content), scenario.result, label)
 	if (scenario.image) {
-		assert.equal(wire[1].metadata, undefined, `${label}: provider request included private metadata`)
-		assert.deepEqual(results[0].content, [
-			{ type: "text", text: ownerResult },
-			{ type: "image", source: { type: "base64", ...fixtureImage } },
-		], label)
+		assert.equal(
+			wire[1].metadata,
+			undefined,
+			`${label}: provider request included private metadata`,
+		)
+		assert.deepEqual(
+			results[0].content,
+			[
+				{ type: "text", text: ownerResult },
+				{ type: "image", source: { type: "base64", ...fixtureImage } },
+			],
+			label,
+		)
 	}
 }
 
@@ -211,7 +222,16 @@ export const makeApprovalConformance = () => {
 					if (scenario.answer === deny) assert.equal(result.rejected, "blocked", label)
 				}
 				assert.equal(await executions(), scenario.executions, label)
-				finished.push({ path, label, turn, scenario, outcome: terminal, wire, executions, segment: 2 })
+				finished.push({
+					path,
+					label,
+					turn,
+					scenario,
+					outcome: terminal,
+					wire,
+					executions,
+					segment: 2,
+				})
 			}
 
 			await restart()

@@ -86,9 +86,7 @@ export const cacheableTools = (
 ): { readonly tools: ReadonlyArray<McpToolDescriptor> } | McpUnavailable => {
 	if (!listed.ok) {
 		return listed.tooLarge === true
-			? unusable(
-					`is more than the ${MAX_TOOL_LIST_BYTES} bytes or the pages a session reads`,
-				)
+			? unusable(`is more than the ${MAX_TOOL_LIST_BYTES} bytes or the pages a session reads`)
 			: {
 					unavailable: `its tools could not be listed (${truncateText(listed.message, MAX_UNAVAILABLE_REASON_LENGTH)})`,
 					retry: true,
@@ -103,9 +101,7 @@ export const cacheableTools = (
 	const bytes = new TextEncoder().encode(text).byteLength
 	return bytes <= MAX_TOOL_LIST_BYTES
 		? { tools: listed.tools }
-		: unusable(
-				`is ${bytes} bytes, more than the ${MAX_TOOL_LIST_BYTES} a session keeps`,
-			)
+		: unusable(`is ${bytes} bytes, more than the ${MAX_TOOL_LIST_BYTES} a session keeps`)
 }
 
 const OPEN_SCHEMA: Schema.JsonObject = { type: "object" }
@@ -327,7 +323,10 @@ export const legacyMcpDiscovery = (
 					return offerLegacyTools(page.text, [])
 				}
 				const deferred = new Set((await api.agent(context)).deferred.map(({ name }) => name))
-				return offerLegacyTools(page.text, page.names.filter((name) => deferred.has(name)))
+				return offerLegacyTools(
+					page.text,
+					page.names.filter((name) => deferred.has(name)),
+				)
 			},
 		},
 	]
@@ -363,7 +362,11 @@ export const legacyMcpDiscovery = (
 			hook(GenerationTask, {
 				async beforeRequest(request, _api, context) {
 					return {
-						messages: await projectSavedConnectorMessages(request.messages, project, context.abortSignal),
+						messages: await projectSavedConnectorMessages(
+							request.messages,
+							project,
+							context.abortSignal,
+						),
 					}
 				},
 			}),

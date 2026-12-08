@@ -47,7 +47,9 @@ const failedDiscovery = (
 			list: async (_vault, _credential, _url, _limit, signal) => {
 				time.attempts += 1
 				time.now += durationMs
-				return list === undefined ? { ok: false, kind: "connection", message } : list(time.attempts, signal)
+				return list === undefined
+					? { ok: false, kind: "connection", message }
+					: list(time.attempts, signal)
 			},
 			call: async () => {
 				throw new Error("unexpected tool call")

@@ -589,7 +589,12 @@ export const meteredModelStream = (
 						if (type === "message_delta") {
 							observeMessageDelta(event)
 							const delta = event["delta"]
-							if (provider === "anthropic" && messageStarted && !providerFailed && isObject(delta)) {
+							if (
+								provider === "anthropic" &&
+								messageStarted &&
+								!providerFailed &&
+								isObject(delta)
+							) {
 								const reason = delta["stop_reason"]
 								if (reason === "refusal" || reason === "sensitive") {
 									await finishMessagesTerminal(controller, bytes, refusalEnding())
@@ -676,7 +681,9 @@ export const meteredModelStream = (
 						if (
 							provider === "openai" &&
 							(type === "response.function_call_arguments.done" ||
-								(type === "response.output_item.done" && isObject(item) && item["type"] === "function_call"))
+								(type === "response.output_item.done" &&
+									isObject(item) &&
+									item["type"] === "function_call"))
 						) {
 							holdToolFrame(bytes)
 							continue

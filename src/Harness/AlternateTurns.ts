@@ -60,10 +60,13 @@ const toolAnswerImageLimit = (
 	}
 	const images = harnessToolImages(answer.images)
 	const { retained } = boundedToolImages(images, support.maxImageChars)
-	return retained.length === images.length ? imageInputLimit(input) : {
-		error_type: "images_too_large",
-		message: "The images exceed the available tool result image budget. Send fewer or smaller images.",
-	}
+	return retained.length === images.length
+		? imageInputLimit(input)
+		: {
+				error_type: "images_too_large",
+				message:
+					"The images exceed the available tool result image budget. Send fewer or smaller images.",
+			}
 }
 const zeroUsage: ModelUsage = { input_tokens: 0, output_tokens: 0 }
 type Paused = Extract<HarnessTurnOutcome, { readonly ok: "paused" }>
@@ -107,7 +110,9 @@ type TurnStorage = Pick<DurableStorage, "transactionSync"> & {
 }
 interface RuntimeControls {
 	readonly supportsImageInput: (request: AlternateTurnRequest) => boolean
-	readonly toolResultImageSupport?: (request: AlternateTurnRequest) => ToolResultImageSupport | undefined
+	readonly toolResultImageSupport?: (
+		request: AlternateTurnRequest,
+	) => ToolResultImageSupport | undefined
 	readonly checkModelCredential?: (
 		request: AlternateTurnRequest,
 		signal: AbortSignal,
@@ -217,12 +222,14 @@ export const makeAlternateTurns = (
 		if (call === undefined || !actions.awaitsResult(id)) return null
 		const operation = turnOperationId(call.turn)
 		const pause = storedPause(operation)
-		if (receipt(operation) !== undefined ||
-			!pause?.outcome.calls.some((entry) => entry.tool_use_id === id && entry.awaits === "result")) {
+		if (
+			receipt(operation) !== undefined ||
+			!pause?.outcome.calls.some((entry) => entry.tool_use_id === id && entry.awaits === "result")
+		) {
 			return null
 		}
 		const admitted = request(operation)
-		return admitted === undefined ? null : runtime.toolResultImageSupport?.(admitted) ?? null
+		return admitted === undefined ? null : (runtime.toolResultImageSupport?.(admitted) ?? null)
 	}
 	const reported = (id: string) => new Set(readReported(storage.kv, eventKey(id)) ?? [])
 	const reportedMcpErrors = (id: string) =>
@@ -258,8 +265,10 @@ export const makeAlternateTurns = (
 			const delivered = actions.answerCall(id, answer, () => {
 				if (answer.type !== "result" || !hasImages(answer.images)) return undefined
 				const admitted = request(operation)
-				const support = admitted === undefined ? undefined : runtime.toolResultImageSupport?.(admitted)
-				const refusal = support === undefined ? IMAGES_UNSUPPORTED : toolAnswerImageLimit(answer, support)
+				const support =
+					admitted === undefined ? undefined : runtime.toolResultImageSupport?.(admitted)
+				const refusal =
+					support === undefined ? IMAGES_UNSUPPORTED : toolAnswerImageLimit(answer, support)
 				return refusal === undefined ? undefined : new HarnessAnswerRefused(refusal)
 			})
 			const pause = storedPause(operation)
@@ -546,15 +555,16 @@ export const makeAlternateTurns = (
 					outcome ??
 					failedHarnessTurn("missing_operation", "The harness lost the submitted operation.")
 				const confirmedLegacy = await actions.confirmLegacyEvents(
-					pending, already, runtime.projectLegacyDiscovery, signal,
+					pending,
+					already,
+					runtime.projectLegacyDiscovery,
+					signal,
 				)
 				signal.throwIfAborted()
 				const events = [
 					...(settled.tool_events ?? []),
 					...actions.events(pending, already, confirmedLegacy, settled.ok !== "paused"),
-				].filter(
-					(event) => !already.has(event.tool_use_id),
-				)
+				].filter((event) => !already.has(event.tool_use_id))
 				const mcpErrors = runtime
 					.mcpErrors(pending.turn)
 					.filter((error) => !alreadyMcpErrors.has(mcpServerErrorKey(error)))

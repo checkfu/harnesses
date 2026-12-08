@@ -17,16 +17,22 @@ const contentParts = Schema.decodeUnknownSync(Schema.Array(Schema.Union([ImagePa
 const decodeObject = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
 
 export const decodeChatRequest = Schema.decodeUnknownSync(
-	Schema.fromJsonString(Schema.Struct({
-		messages: Schema.Array(Schema.Struct({
-			role: Schema.String,
-			content: Schema.optionalKey(Schema.Unknown),
-		})),
-		tools: Schema.Array(Schema.Struct({
-			type: Schema.String,
-			function: Schema.optionalKey(Schema.Struct({ name: Schema.String })),
-		})),
-	})),
+	Schema.fromJsonString(
+		Schema.Struct({
+			messages: Schema.Array(
+				Schema.Struct({
+					role: Schema.String,
+					content: Schema.optionalKey(Schema.Unknown),
+				}),
+			),
+			tools: Schema.Array(
+				Schema.Struct({
+					type: Schema.String,
+					function: Schema.optionalKey(Schema.Struct({ name: Schema.String })),
+				}),
+			),
+		}),
+	),
 )
 
 export const managedHostNote = (
@@ -51,15 +57,22 @@ export const assertManagedPrompt = (
 	const parts = Array.isArray(content) ? contentParts(content) : undefined
 	if (withImage) {
 		assert.ok(parts, "Expected the native image in the user prompt.")
-		assert.deepEqual(parts.flatMap((part) => part.type === "image_url" ? [part.image_url.url] : []), [
-			"data:image/png;base64," + managedVisionInput.data,
-		])
+		assert.deepEqual(
+			parts.flatMap((part) => (part.type === "image_url" ? [part.image_url.url] : [])),
+			["data:image/png;base64," + managedVisionInput.data],
+		)
 	}
-	const user = parts === undefined ? content : parts.flatMap(
-		(part) => part.type === "text" ? [part.text] : [],
-	).find((text) => text.startsWith(`<${wrapper}>`))
+	const user =
+		parts === undefined
+			? content
+			: parts
+					.flatMap((part) => (part.type === "text" ? [part.text] : []))
+					.find((text) => text.startsWith(`<${wrapper}>`))
 	const opening = `<${wrapper}>\n`
-	assert.ok(typeof user === "string" && user.startsWith(opening), "Expected the managed user prompt.")
+	assert.ok(
+		typeof user === "string" && user.startsWith(opening),
+		"Expected the managed user prompt.",
+	)
 	const end = user.indexOf(`\n</${wrapper}>`, opening.length)
 	assert.ok(end !== -1, "Expected the managed user prompt's closing tag.")
 	assert.deepEqual(decodeObject(user.slice(opening.length, end)), {

@@ -37,7 +37,11 @@ import {
 	interleaveToolImages,
 	MAX_HARNESS_TOOL_IMAGE_CHARS,
 } from "./HarnessTools.ts"
-import type { HarnessToolOutcome, HarnessToolResult, ProjectLegacyDiscovery } from "./HarnessTools.ts"
+import type {
+	HarnessToolOutcome,
+	HarnessToolResult,
+	ProjectLegacyDiscovery,
+} from "./HarnessTools.ts"
 import { LEGACY_DISCLOSURE_UNAVAILABLE, legacyConnectorName } from "./LegacyConnectorDiscovery.ts"
 import type { PublishedToolResult } from "./McpToolResult.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
@@ -72,7 +76,11 @@ export interface ManagedTool extends ToolDisplay {
 type ToolTarget = ManagedTool & { readonly workspace?: true }
 
 const unattendedBlock = (request: HarnessTurnRequest, awaits: ManagedTool["awaits"]) => {
-	if (awaits === "confirmation" && request.unattended !== undefined && request.unattended.approvals !== "wait") {
+	if (
+		awaits === "confirmation" &&
+		request.unattended !== undefined &&
+		request.unattended.approvals !== "wait"
+	) {
 		return "This tool needs a person's approval and the Session is unattended."
 	}
 	if (awaits === "result" && request.unattended?.custom_tools === "refuse") {
@@ -132,7 +140,10 @@ export const toolError = (text: string) => ({
 	isError: true,
 })
 
-const toolResult = (result: HarnessToolResult, truncated?: true): Extract<HarnessToolOutcome, { kind: "result" }> => ({
+const toolResult = (
+	result: HarnessToolResult,
+	truncated?: true,
+): Extract<HarnessToolOutcome, { kind: "result" }> => ({
 	kind: "result",
 	result,
 	...(truncated === undefined ? {} : { truncated }),
@@ -239,7 +250,12 @@ export const makeHarnessToolActions = (
 	}
 
 	// A policy refusal uses a trace slot without reserving permission to execute.
-	const reserve = (request: HarnessTurnRequest, providerCallId: string, blocked: boolean, visibility?: "private") => {
+	const reserve = (
+		request: HarnessTurnRequest,
+		providerCallId: string,
+		blocked: boolean,
+		visibility?: "private",
+	) => {
 		if (isCancelled(request.operationId)) {
 			return undefined
 		}
@@ -303,7 +319,7 @@ export const makeHarnessToolActions = (
 			)
 		})
 
-	const answerTarget = (id: string, type: typeof HarnessActionAnswer.Type["type"]) => {
+	const answerTarget = (id: string, type: (typeof HarnessActionAnswer.Type)["type"]) => {
 		const row = action(id)
 		return row?.tool.awaits === type && !isCancelled(row.operation) ? row : undefined
 	}
@@ -338,7 +354,8 @@ export const makeHarnessToolActions = (
 		for (const task of callsFor(request.turn).admitted()) {
 			const row = action(toolUseId(request.turn, task))
 			if (row?.operation !== request.operationId || row.answer?.type !== "result") continue
-			for (const image of row.answer.images ?? []) room -= image.data.length + TOOL_IMAGE_METADATA_CHARS
+			for (const image of row.answer.images ?? [])
+				room -= image.data.length + TOOL_IMAGE_METADATA_CHARS
 		}
 		return Math.max(0, room)
 	}
@@ -480,9 +497,8 @@ export const makeHarnessToolActions = (
 				isError: row.answer.is_error,
 			}
 			// Admission checked the answer. The parked row can predate image support.
-			const imageRoom = request.harness === "deepseek"
-				? Number.POSITIVE_INFINITY
-				: MAX_HARNESS_TOOL_IMAGE_CHARS
+			const imageRoom =
+				request.harness === "deepseek" ? Number.POSITIVE_INFINITY : MAX_HARNESS_TOOL_IMAGE_CHARS
 			const { result, truncated } = finish(id, row, output, undefined, imageRoom)
 			return toolResult(result, truncated)
 		}
@@ -539,11 +555,18 @@ export const makeHarnessToolActions = (
 		return toolResult(result, truncated)
 	}
 
-	const isOrdinaryDiscoveryResult = (request: HarnessTurnRequest, call: WorkspaceToolCall): boolean => {
+	const isOrdinaryDiscoveryResult = (
+		request: HarnessTurnRequest,
+		call: WorkspaceToolCall,
+	): boolean => {
 		const slot = readTaskSlot(kv, reservationKey(request.operationId, call.id))
 		const row = slot === undefined ? undefined : action(toolUseId(request.turn, slot))
-		return row?.state === "finished" && row.operation === request.operationId &&
-			row.providerName === call.name && legacyDiscoveryOf(row) === undefined
+		return (
+			row?.state === "finished" &&
+			row.operation === request.operationId &&
+			row.providerName === call.name &&
+			legacyDiscoveryOf(row) === undefined
+		)
 	}
 
 	const confirmLegacyEvents = async (
@@ -572,10 +595,16 @@ export const makeHarnessToolActions = (
 				continue
 			}
 			const current = await project(
-				request, { id, name: row.providerName, arguments: row.input }, legacy, signal,
+				request,
+				{ id, name: row.providerName, arguments: row.input },
+				legacy,
+				signal,
 			)
-			if (current !== undefined && !current.isError &&
-				JSON.stringify(current.content) === JSON.stringify(row.result.content)) {
+			if (
+				current !== undefined &&
+				!current.isError &&
+				JSON.stringify(current.content) === JSON.stringify(row.result.content)
+			) {
 				confirmed.add(id)
 			}
 		}
@@ -594,11 +623,18 @@ export const makeHarnessToolActions = (
 		// Refusals use only publication capacity left after real actions, which
 		// isn't known while the turn can still resume from an approval.
 		if (terminal && request.unattended !== undefined) {
-			const last = Math.min(readTaskSlot(kv, nextTaskKey(request.operationId)) ?? 0, MAX_TOOL_CALLS_PER_TURN)
+			const last = Math.min(
+				readTaskSlot(kv, nextTaskKey(request.operationId)) ?? 0,
+				MAX_TOOL_CALLS_PER_TURN,
+			)
 			for (let taskId = 1; taskId <= last; taskId++) {
 				if (tasks.has(taskId)) continue
 				const row = action(toolUseId(request.turn, taskId))
-				if (row?.state === "finished" && row.answer === undefined && unattendedBlock(request, row.tool.awaits) !== undefined) {
+				if (
+					row?.state === "finished" &&
+					row.answer === undefined &&
+					unattendedBlock(request, row.tool.awaits) !== undefined
+				) {
 					tasks.add(taskId)
 				}
 			}
@@ -640,7 +676,8 @@ export const makeHarnessToolActions = (
 			const row = action(id)
 			if (row?.state !== "finished" || row.tool.visibility === "private") continue
 			// An unattended rejection has no public request for an owner response.
-			const blocked = row.answer === undefined && unattendedBlock(request, row.tool.awaits) !== undefined
+			const blocked =
+				row.answer === undefined && unattendedBlock(request, row.tool.awaits) !== undefined
 			if (row.tool.awaits === "result" && !blocked) continue
 			bounds.use({
 				id,
@@ -648,16 +685,23 @@ export const makeHarnessToolActions = (
 				input: row.input,
 				...(row.inputHash === undefined ? {} : { truncated: true }),
 			})
-			const withheld = !reported.has(id) && !confirmedLegacy.has(id) &&
-				!row.result.isError && legacyDiscoveryOf(row) !== undefined
-			const truncated = withheld ? undefined
-				: row.published === undefined ? row.truncated : row.published.truncated
+			const withheld =
+				!reported.has(id) &&
+				!confirmedLegacy.has(id) &&
+				!row.result.isError &&
+				legacyDiscoveryOf(row) !== undefined
+			const truncated = withheld
+				? undefined
+				: row.published === undefined
+					? row.truncated
+					: row.published.truncated
 			const result: TranscriptToolResult = {
 				id,
 				task_id: taskId,
-				content: withheld ? toolError(LEGACY_DISCLOSURE_UNAVAILABLE).content
-					: row.published?.content ??
-						row.result.content.flatMap((part) => (part.type === "text" ? [part] : [])),
+				content: withheld
+					? toolError(LEGACY_DISCLOSURE_UNAVAILABLE).content
+					: (row.published?.content ??
+						row.result.content.flatMap((part) => (part.type === "text" ? [part] : []))),
 				is_error: withheld || row.result.isError,
 				...(row.result.unconfirmed === true ? { unconfirmed: true as const } : {}),
 				...(truncated ? { truncated: true } : {}),
@@ -681,7 +725,8 @@ export const makeHarnessToolActions = (
 		scope: "active" | "history" = "active",
 	): Promise<Extract<HarnessToolOutcome, { kind: "result" }> | undefined> => {
 		const serialized = JSON.stringify(call.arguments)
-		const inputHash = serialized.length > MAX_TOOL_INPUT_JSON_LENGTH ? await hashInput(serialized) : undefined
+		const inputHash =
+			serialized.length > MAX_TOOL_INPUT_JSON_LENGTH ? await hashInput(serialized) : undefined
 		signal.throwIfAborted()
 		return storage.transactionSync(() => {
 			if (isCancelled(request.operationId)) return undefined
@@ -690,12 +735,23 @@ export const makeHarnessToolActions = (
 			const id = toolUseId(request.turn, slot)
 			const row = action(id)
 			if (
-				row === undefined || row.operation !== request.operationId || row.providerName !== call.name ||
+				row === undefined ||
+				row.operation !== request.operationId ||
+				row.providerName !== call.name ||
 				row.tool.visibility === "private" ||
-				(row.inputHash === undefined ? JSON.stringify(row.input) !== serialized : row.inputHash !== inputHash)
-			) return undefined
+				(row.inputHash === undefined
+					? JSON.stringify(row.input) !== serialized
+					: row.inputHash !== inputHash)
+			)
+				return undefined
 			if (row.state === "finished") return toolResult(row.result, row.truncated)
-			if (scope === "history" || row.state !== "running" || executing.has(id) || row.tool.resumable === true) return undefined
+			if (
+				scope === "history" ||
+				row.state !== "running" ||
+				executing.has(id) ||
+				row.tool.resumable === true
+			)
+				return undefined
 			const { result, truncated } = finish(id, row, unknownResult(isMcpTool(row.tool)))
 			return toolResult(result, truncated)
 		})
@@ -703,9 +759,7 @@ export const makeHarnessToolActions = (
 	const finishedAction = (request: HarnessTurnRequest, call: string) => {
 		const slot = readTaskSlot(kv, reservationKey(request.operationId, call))
 		const row = slot === undefined ? undefined : action(toolUseId(request.turn, slot))
-		return row?.state === "finished" && row.operation === request.operationId
-			? row
-			: undefined
+		return row?.state === "finished" && row.operation === request.operationId ? row : undefined
 	}
 	const stepToolImages = (request: HarnessTurnRequest, calls: ReadonlyArray<string>) => {
 		type Captured = { readonly id: string; readonly parts: WorkspaceToolResult["content"] }
@@ -718,7 +772,10 @@ export const makeHarnessToolActions = (
 			group.push({ id, parts: row.result.content })
 		}
 		// The turn reserves image space for accepted owner answers before automatic results.
-		const projected = new Map<string, { content: WorkspaceToolResult["content"]; truncated: boolean }>()
+		const projected = new Map<
+			string,
+			{ content: WorkspaceToolResult["content"]; truncated: boolean }
+		>()
 		let room = MAX_HARNESS_TOOL_IMAGE_CHARS
 		for (const { id, parts } of [...owner, ...other]) {
 			const count = parts.filter(({ type }) => type === "image").length
@@ -742,8 +799,17 @@ export const makeHarnessToolActions = (
 		)
 	}
 	return {
-		invoke, restoreWorkspace, answerCall, awaitsResult, ownerToolImageRoom, ready, events,
-		stepToolImages, ownsResumableCall, recoverInterrupted,
-		isOrdinaryDiscoveryResult, confirmLegacyEvents,
+		invoke,
+		restoreWorkspace,
+		answerCall,
+		awaitsResult,
+		ownerToolImageRoom,
+		ready,
+		events,
+		stepToolImages,
+		ownsResumableCall,
+		recoverInterrupted,
+		isOrdinaryDiscoveryResult,
+		confirmLegacyEvents,
 	}
 }

@@ -111,7 +111,9 @@ const rosterSection = (config: Subagents): string => {
 			? "Every subagent is a copy of you."
 			: "Leave out agent for a copy of you, or name one of these agents:",
 		...agents.map(({ name, description }) =>
-			description === undefined || description.length === 0 ? `- ${name}` : `- ${name}: ${description}`,
+			description === undefined || description.length === 0
+				? `- ${name}`
+				: `- ${name}: ${description}`,
 		),
 	]
 	return lines.join("\n")
@@ -147,14 +149,19 @@ export const subagentExtension = (options: SubagentOptions): Extension => {
 					if (config === undefined) {
 						return failure("Subagents are not available in this session.")
 					}
-					const position = await api.commit((tx) => positionInRound(tx, api.taskId, api.callId), context)
+					const position = await api.commit(
+						(tx) => positionInRound(tx, api.taskId, api.callId),
+						context,
+					)
 					if (position >= config.maxConcurrent) {
 						return failure(
 							`At most ${config.maxConcurrent} subagents run at once. Call ${SUBAGENT_TOOL_NAME} again after these finish.`,
 						)
 					}
 					const listed: SubagentAgent | undefined =
-						args.agent === undefined ? undefined : config.agents?.find(({ name }) => name === args.agent)
+						args.agent === undefined
+							? undefined
+							: config.agents?.find(({ name }) => name === args.agent)
 					if (args.agent !== undefined && listed === undefined) {
 						const names = (config.agents ?? []).map(({ name }) => name)
 						return failure(
