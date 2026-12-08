@@ -29,7 +29,13 @@ import { modelRequestsForTurn } from "./RequestUsage.ts"
 import type { makeDeepSeekReceipts } from "./RequestUsage.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import { toolLimitFailure } from "../ToolLimit.ts"
+import { NATIVE_BUILTIN_WORKSPACE_TOOLS } from "../Native/CheckfuMcp.ts"
+import { createObservedToolLedger } from "../Native/ObservedTools.ts"
+import type { ObservedToolLedger } from "../Native/ObservedTools.ts"
+import type { HarnessWorkspaceNative } from "../../Workspace/Host.ts"
 import type { WorkspaceToolCall } from "../../Workspace/Tools.ts"
+
+const NATIVE_OBSERVED_TASK_ID_START = 100_001
 
 const isHarnessImage = Schema.is(HarnessImage)
 
@@ -91,6 +97,7 @@ export const openDeepSeek = async (options: {
 	readonly maxInputImages?: number
 	readonly modelFetch?: typeof fetch
 	readonly transport?: ProviderTransport
+	readonly native?: HarnessWorkspaceNative
 	readonly usage: {
 		readonly session: string
 		readonly receipts: ReturnType<typeof makeDeepSeekReceipts>
@@ -111,6 +118,47 @@ export const openDeepSeek = async (options: {
 			"Configure the Messages gateway for this DeepSeek model.",
 		)
 	}
+	const nativeEnabled = options.native !== undefined && first.repliesOnly !== true
+	const observedByOperation = new Map<string, ObservedToolLedger>()
+	let activeOperationId: string | undefined
+	const ledgerFor = (operationId: string, turn: number): ObservedToolLedger => {
+		const existing = observedByOperation.get(operationId)
+		if (existing !== undefined) return existing
+		const created = createObservedToolLedger(
+			turn,
+			undefined,
+			undefined,
+			NATIVE_OBSERVED_TASK_ID_START,
+		)
+		observedByOperation.set(operationId, created)
+		return created
+	}
+	const nativeTools = nativeEnabled
+		? (await import("@checkfu/deepseek-durable-objects/native-tools")).createDeepSeekNativeTools({
+				...(options.native?.cwd === undefined ? {} : { cwd: options.native.cwd }),
+				...(options.native?.fs === undefined ? {} : { fs: options.native.fs }),
+				...(options.native?.shell === undefined ? {} : { shell: options.native.shell }),
+				...(options.native?.skills === undefined ? {} : { skills: options.native.skills }),
+				...(options.native?.web === undefined ? {} : { web: options.native.web }),
+				todo: { allowParallelInProgress: true },
+				onNativeToolCall: (event) => {
+					const opId = activeOperationId ?? first.operationId
+					const ledger = observedByOperation.get(opId)
+					if (ledger === undefined) return
+					const admitted = ledger.recordStart({
+						rawId: event.callId,
+						name: event.name,
+						input: event.arguments,
+					})
+					if (!admitted.allowed) return
+					ledger.recordResult({
+						rawId: event.callId,
+						text: event.output,
+						isError: event.isError,
+					})
+				},
+			})
+		: undefined
 	const session = await openDeepSeekSession({
 		storage: options.ctx.storage,
 		sessionId: "checkfu",
@@ -120,8 +168,13 @@ export const openDeepSeek = async (options: {
 		...(options.maxInputImages === undefined ? {} : { maxInputImages: options.maxInputImages }),
 		...(options.publishedSeed === undefined ? {} : { publishedSeed: options.publishedSeed }),
 		...(options.startPreview === undefined ? {} : { startPreview: options.startPreview }),
+		...(nativeTools === undefined ? {} : { nativeTools }),
 		tools: {
-			list: (request, signal) => tools.list(request, signal),
+			list: async (request, signal) => {
+				const listed = await tools.list(request, signal)
+				if (!nativeEnabled) return listed
+				return listed.filter((tool) => !NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name))
+			},
 			call: async (request, call, signal) => {
 				const outcome = await tools.call(request, call, signal)
 				if (outcome.kind === "paused") return outcome
@@ -147,6 +200,10 @@ export const openDeepSeek = async (options: {
 	})
 	return {
 		submit: async (request, signal) => {
+			activeOperationId = request.operationId
+			if (nativeEnabled) {
+				ledgerFor(request.operationId, request.turn)
+			}
 			const turn =
 				request.effort === undefined
 					? request
@@ -161,10 +218,23 @@ export const openDeepSeek = async (options: {
 		abort: session.abort,
 		alarm: async () => {},
 		settle: async (request, signal) => {
+			activeOperationId = request.operationId
 			const result = await session.settle(request, signal)
 			if (result === null) {
 				return null
 			}
+			const observedEvents = nativeEnabled
+				? observedByOperation
+						.get(request.operationId)
+						?.flush({ crashed: result.kind === "interrupted" })
+				: undefined
+			if (result.kind !== "paused") {
+				observedByOperation.delete(request.operationId)
+			}
+			const withObserved =
+				observedEvents === undefined || observedEvents.length === 0
+					? {}
+					: { tool_events: [...observedEvents] }
 			switch (result.kind) {
 				case "missing-credentials":
 					return failedHarnessTurn(
@@ -177,18 +247,30 @@ export const openDeepSeek = async (options: {
 						true,
 					)
 				case "interrupted":
-					return interruptedTurn
+					return { ...interruptedTurn, ...withObserved }
 				case "failed": {
-					if (options.toolLimitReached(request.operationId)) return toolLimitFailure(result.usage)
-					if (result.error.code === "AUTH") return rejectedModelCredential(result.usage)
+					if (options.toolLimitReached(request.operationId)) {
+						return { ...toolLimitFailure(result.usage), ...withObserved }
+					}
+					if (result.error.code === "AUTH") {
+						return { ...rejectedModelCredential(result.usage), ...withObserved }
+					}
 					const message =
 						result.error.code === "MODEL_ERROR"
 							? "DeepSeek could not complete the turn."
 							: result.error.message
-					return failedHarnessTurn("deepseek_turn_failed", message, false, result.usage)
+					return {
+						...failedHarnessTurn("deepseek_turn_failed", message, false, result.usage),
+						...withObserved,
+					}
 				}
 				case "paused":
-					return { ok: "paused", calls: result.calls, model_usage: result.usage }
+					return {
+						ok: "paused",
+						calls: result.calls,
+						model_usage: result.usage,
+						...withObserved,
+					}
 				case "refused":
 					return {
 						ok: true,
@@ -198,6 +280,7 @@ export const openDeepSeek = async (options: {
 							...result.usage,
 							stop_reason: { type: "refusal" },
 						},
+						...withObserved,
 					}
 				case "finished": {
 					const { text, startedAt, outputLimited, reasoningText } = result
@@ -215,6 +298,7 @@ export const openDeepSeek = async (options: {
 							...result.usage,
 							stop_reason: { type: "end_turn" },
 						},
+						...withObserved,
 					}
 				}
 			}

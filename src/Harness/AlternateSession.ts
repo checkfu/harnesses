@@ -347,6 +347,7 @@ export const makeAlternateSession = (
 								: undefined
 						return openDeepSeek({
 							...host,
+							...(workspace.native === undefined ? {} : { native: workspace.native }),
 							recoverTool,
 							...(images === undefined
 								? {}
