@@ -40,6 +40,7 @@ import type { ManagedConnectorSession } from "./ManagedToolHost.ts"
 import { makeNativeRelay } from "./Native/NativeRelay.ts"
 import { cancelOpenCodeOperation } from "./OpenCodeToolPauses.ts"
 import { canonicalSessionOf } from "./RuntimeConversation.ts"
+import type { WorkspaceToolCall } from "../Workspace/Tools.ts"
 import { makeHarnessToolActions } from "./ToolActions.ts"
 import { readCustomStepProtocol } from "./SteppedHarness.ts"
 import { toolLimitLog } from "./ToolLimit.ts"
@@ -170,6 +171,20 @@ export const makeAlternateSession = (
 		let codeModeHost:
 			| ReturnType<typeof import("./HarnessCodeMode.ts").withHarnessCodeMode>
 			| undefined
+		const recoverTool = async (
+			request: HarnessTurnRequest,
+			call: WorkspaceToolCall,
+			signal: AbortSignal,
+			scope?: "active" | "history",
+		) => {
+			if (codeModeHost === undefined || call.name !== connectorCallTool.name) {
+				return actions.recoverInterrupted(request, call, signal, scope)
+			}
+			const input = decodeConnectorCall(call.arguments)
+			return Option.isNone(input)
+				? undefined
+				: actions.recoverInterrupted(request, { id: call.id, ...input.value }, signal, scope)
+		}
 		const alternate = makeAlternateTurns(
 			storage,
 			fence,
@@ -313,15 +328,7 @@ export const makeAlternateSession = (
 								: undefined
 						return openDeepSeek({
 							...host,
-							recoverTool: async (request, call, signal) => {
-								if (codeModeHost === undefined || call.name !== connectorCallTool.name) {
-									return actions.recoverInterrupted(request, call, signal)
-								}
-								const input = decodeConnectorCall(call.arguments)
-								return Option.isNone(input)
-									? undefined
-									: actions.recoverInterrupted(request, { id: call.id, ...input.value }, signal)
-							},
+							recoverTool,
 							...(images === undefined
 								? {}
 								: {
@@ -363,6 +370,7 @@ export const makeAlternateSession = (
 									}
 						return openOpenCode({
 							...host,
+							recoverTool,
 							toolLimitReached: toolLimit.reached,
 							imageInput: supportsImageInput(first),
 							apiKey: dispatch === undefined ? null : MANAGED_API_KEY,

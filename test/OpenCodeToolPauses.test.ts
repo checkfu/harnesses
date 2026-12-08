@@ -3,7 +3,7 @@ import type { SessionRequest } from "@opencode/plugin/promise/session"
 import { expect, it, vi } from "vitest"
 import type { HarnessToolHost } from "../src/Harness/HarnessTools.ts"
 import { openCodeImageFingerprint } from "../src/Harness/OpenCodeImageResults.ts"
-import { openCodeToolContent, openCodeToolPauses } from "../src/Harness/OpenCodeToolPauses.ts"
+import { openCodeToolContent, openCodeToolPauses, recoverOpenCodeTools } from "../src/Harness/OpenCodeToolPauses.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 
 const turn: HarnessTurnRequest = {
@@ -16,6 +16,50 @@ const turn: HarnessTurnRequest = {
 	modelId: "fixture-model",
 	unpublishedOperationIds: [],
 }
+
+it("restores the original receipt when newer tools or a new turn follow it", async () => {
+	const original = {
+		type: "tool-result" as const,
+		id: "provider-1",
+		name: "lookup",
+		result: { type: "error" as const, value: { error: { type: "aborted" }, content: [] } },
+	}
+	const sibling = { type: "tool-result" as const, id: "provider-2", name: "read", result: { type: "text" as const, value: "Finished." } }
+	const input = { report: "quarterly" }
+	const messages: SessionRequest["messages"] = [
+		{ role: "user", id: "msg_turn-1", content: [{ type: "text", text: "Read the report." }] },
+		{ role: "assistant", id: "assistant-1", content: [
+			{ type: "tool-call", id: original.id, name: original.name, input },
+			{ type: "tool-call", id: sibling.id, name: sibling.name, input: {} },
+		] },
+		{ role: "tool", content: [original] },
+		{ role: "tool", content: [sibling] },
+	]
+	const result = {
+		kind: "result" as const,
+		result: { isError: true, content: [{ type: "text" as const, text: "May have run." }] },
+	}
+	const recover = vi.fn(async () => result)
+	const owner = (id: string | undefined) => id
+	const first = await recoverOpenCodeTools({ messages }, "msg_turn-1", owner, recover)
+	expect(first?.assistant).toBe("assistant-1")
+	expect(first?.recovered).toEqual(new Map([[original, result]]))
+	expect(recover).toHaveBeenCalledExactlyOnceWith("msg_turn-1", {
+		id: "assistant-1:provider-1", name: "lookup", arguments: input,
+	})
+	const newer = { ...sibling, id: "provider-3" }
+	messages.push(
+		{ role: "assistant", id: "assistant-2", content: [{ type: "tool-call", id: newer.id, name: newer.name, input: {} }] },
+		{ role: "tool", content: [newer] },
+	)
+	const continued = await recoverOpenCodeTools({ messages }, "msg_turn-1", owner, recover)
+	expect(continued?.assistant).toBeUndefined()
+	expect(continued?.recovered).toEqual(new Map([[original, result]]))
+	messages.push({ role: "user", id: "msg_turn-2", content: [{ type: "text", text: "What happened?" }] })
+	const following = await recoverOpenCodeTools({ messages }, "msg_turn-2", owner, recover)
+	expect(following?.assistant).toBeUndefined()
+	expect(following?.recovered).toEqual(new Map([[original, result]]))
+})
 
 it.each([
 	{ truncated: false, image: false, isError: false },

@@ -5,6 +5,7 @@ import {
 	ReportedMcpErrors,
 	ReportedTools,
 } from "../Harness/AlternateTurns.ts"
+import { OpenCodeProviderTerminal } from "../Harness/OpenCodeRequestUsage.ts"
 import { HarnessActionRow } from "../Harness/ToolActions.ts"
 import { CustomStepV2Cursor, NativeStepCheckpoint } from "../Harness/SteppedHarness.ts"
 import { ToolLimitMarker } from "../Harness/ToolLimit.ts"
@@ -32,6 +33,8 @@ const harnessRecords = {
 	"mcp-turn": McpTurnAdmission,
 	"model-binding": ModelBinding,
 	"native-step-receipt": NativeStepCheckpoint,
+	"opencode-recovery-dispatch": Schema.Literal(true),
+	"opencode-provider-terminal": OpenCodeProviderTerminal,
 	"pi-action-memo": ActionMemo,
 	"pi-admitted-execution": PiAdmittedExecution,
 	outcome: HarnessSettledTurn,

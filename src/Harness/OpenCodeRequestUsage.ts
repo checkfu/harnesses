@@ -17,7 +17,7 @@ import {
 	providerModelPrice,
 	stoppedAfterProviderRefusal,
 } from "./ProviderModelUsage.ts"
-import type { MeteredReplyEnding, ProviderTokenCounts } from "./ProviderModelUsage.ts"
+import type { ProviderTokenCounts } from "./ProviderModelUsage.ts"
 import { cancelledRequest } from "./ProviderUsageReceipts.ts"
 import type { makeProviderUsageReceipts } from "./ProviderUsageReceipts.ts"
 import type { ModelReceiptStorage } from "./ModelReceiptCheckpoint.ts"
@@ -33,9 +33,25 @@ const decodePayload = Schema.decodeUnknownSync(
 
 const decodeObject = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
 const terminalKey = "checkfu/opencode/provider-terminal"
-const decodeImageErrors = Schema.decodeUnknownSync(
-	Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Array(Schema.String)])),
+export const OpenCodeProviderTerminal = Schema.Struct({
+	message: Schema.String,
+	ending: Schema.Union([
+		Schema.Struct({ type: Schema.Literals(["normal", "output_limit", "interrupted_recovery"]) }),
+		Schema.Struct({
+			type: Schema.Literal("refusal"),
+			text: Schema.String,
+			truncated: Schema.optionalKey(Schema.Literal(true)),
+		}),
+	]),
+})
+const decodeMetadata = Schema.decodeUnknownSync(
+	Schema.fromJsonString(Schema.Union([
+		Schema.Tuple([Schema.String, Schema.Array(Schema.String)]),
+		Schema.Tuple([Schema.String, Schema.Array(Schema.String), Schema.String]),
+	])),
 )
+const recoveryDispatchKey = (message: string, assistant: string) =>
+	`checkfu/opencode/recovery-dispatch:${message}:${assistant}`
 
 export const openCodeRequestUsage = (options: {
 	readonly endpoint: URL
@@ -51,7 +67,7 @@ export const openCodeRequestUsage = (options: {
 	const session_id = options.session
 	const { receipts, storage } = options
 	const endingOf = (message: string) => {
-		const recorded = storage.kv.get<{ message: string; ending: MeteredReplyEnding }>(terminalKey)
+		const recorded = storage.kv.get<typeof OpenCodeProviderTerminal.Type>(terminalKey)
 		return recorded?.message === message ? recorded.ending : undefined
 	}
 	let inFlight = false
@@ -76,12 +92,19 @@ export const openCodeRequestUsage = (options: {
 	return {
 		recover,
 		endingOf,
-		mark: (request: SessionRequest, boundary: string | undefined, imageErrors: ReadonlyArray<string> | undefined) => {
+		mark: (
+			request: SessionRequest,
+			boundary: string | undefined,
+			imageErrors: ReadonlyArray<string> | undefined,
+			recovery?: string,
+		) => {
 			if (boundary !== undefined) {
 				// Request options survive provider retries and compaction's transcript reduction.
 				// The transport removes the identifier before it sends the provider request.
 				request.options.metadata = {
-					user_id: imageErrors === undefined ? boundary : JSON.stringify([boundary, imageErrors]),
+					user_id: recovery !== undefined
+						? JSON.stringify([boundary, imageErrors ?? [], recovery])
+						: imageErrors === undefined ? boundary : JSON.stringify([boundary, imageErrors]),
 				}
 			}
 		},
@@ -101,7 +124,7 @@ export const openCodeRequestUsage = (options: {
 				model,
 				metadata: { user_id: metadata },
 			} = decodePayload(payload)
-			const [message, imageErrors] = metadata.startsWith("[") ? decodeImageErrors(metadata) : [metadata, []] as const
+			const [message, imageErrors, recovery] = metadata.startsWith("[") ? decodeMetadata(metadata) : [metadata, [], undefined] as const
 			const operation = openCodeOperationOf(message)
 			const owner = operation === undefined ? undefined : options.readRequest(operation)
 			if (owner === undefined || owner.modelId !== model) {
@@ -113,6 +136,16 @@ export const openCodeRequestUsage = (options: {
 			}
 			if (endingOf(message)?.type === "refusal") {
 				return stoppedAfterProviderRefusal()
+			}
+			const recoveryKey = recovery === undefined ? undefined : recoveryDispatchKey(message, recovery)
+			if (endingOf(message)?.type === "interrupted_recovery" ||
+				(recoveryKey !== undefined && storage.kv.get<boolean>(recoveryKey) === true)) {
+				storage.kv.put(terminalKey, { message, ending: { type: "interrupted_recovery" } })
+				await storage.sync()
+				return Response.json({
+					type: "error",
+					error: { type: "invalid_request_error", message: "The interrupted tool continuation was already dispatched." },
+				}, { status: 400 })
 			}
 			const assertActive = () => {
 				if (!active()) {
@@ -215,6 +248,11 @@ export const openCodeRequestUsage = (options: {
 				assertActive()
 				await receipts.beforeDispatch(session_id, request_id)
 				assertActive()
+				if (recoveryKey !== undefined) {
+					storage.kv.put(recoveryKey, true)
+					await storage.sync()
+					assertActive()
+				}
 				dispatched = true
 				const upstream = await (dispatch?.fetch ?? fetch)(upstreamRequest)
 				if (
