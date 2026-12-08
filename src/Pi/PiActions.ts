@@ -221,7 +221,11 @@ export const actionsExtension = (
 						calls.admit(api.taskId)
 					const exhausted = () => {
 						markToolLimit?.()
-						return blockAtGate(api, markToolLimit === undefined ? TURN_FULL : TOOL_LIMIT_MESSAGE, context)
+						return blockAtGate(
+							api,
+							markToolLimit === undefined ? TURN_FULL : TOOL_LIMIT_MESSAGE,
+							context,
+						)
 					}
 					const attendance = unattended()
 					const decision = gateDecision(call, toolOf, attendance)

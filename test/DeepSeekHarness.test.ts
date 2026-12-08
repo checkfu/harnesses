@@ -633,7 +633,14 @@ it("applies updated per-turn system prompts on subsequent turns", async () => {
 			...first,
 			system: "First turn system prompt.",
 		}
-		const { driver } = await fixture(provider.baseUrl, undefined, undefined, undefined, undefined, turn1)
+		const { driver } = await fixture(
+			provider.baseUrl,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			turn1,
+		)
 		const { signal } = new AbortController()
 		await driver.submit(turn1, signal)
 		await expect(driver.settle(turn1, signal)).resolves.toMatchObject({ ok: true })

@@ -206,10 +206,14 @@ export const makeNativeRelay = (options: {
 				lease.step.harness === "grok-build"
 					? ["GetMcpTools", "CallMcpTool"]
 					: lease.step.harness === "antigravity"
-					? [
-							...antigravityToolAliases(lease.step.tools).map(({ alias }) => antigravityFunctionPrefix + alias),
-							...(toolDeclarationsExceedBudget(lease.step.tools) ? ["call_mcp_tool", "read_resource"] : []),
-						]
+						? [
+								...antigravityToolAliases(lease.step.tools).map(
+									({ alias }) => antigravityFunctionPrefix + alias,
+								),
+								...(toolDeclarationsExceedBudget(lease.step.tools)
+									? ["call_mcp_tool", "read_resource"]
+									: []),
+							]
 						: tools.map(({ alias }) =>
 								lease.step.harness === "claude-code" ? `mcp__checkfu__${alias}` : alias,
 							)
@@ -229,14 +233,21 @@ export const makeNativeRelay = (options: {
 				history: lease.step.history,
 				toolContent: lease.toolContent,
 				latestToolResultId: lease.step.results.at(-1)?.id,
-				...(lease.inputImageCount === undefined ? {} : {
-					inputImages: {
-						count: lease.inputImageCount,
-						prompt: lease.binding.format === "chat-completions" ? managedStepPrompt(lease.step) : lease.step.input,
-						rejected: () => imagesRejected,
-						reject: () => { imagesRejected = true },
-					},
-				}),
+				...(lease.inputImageCount === undefined
+					? {}
+					: {
+							inputImages: {
+								count: lease.inputImageCount,
+								prompt:
+									lease.binding.format === "chat-completions"
+										? managedStepPrompt(lease.step)
+										: lease.step.input,
+								rejected: () => imagesRejected,
+								reject: () => {
+									imagesRejected = true
+								},
+							},
+						}),
 				names,
 				active: () => admitted?.token === token && !lease.signal.aborted,
 				signal: lease.signal,
@@ -345,10 +356,15 @@ export const makeNativeRelay = (options: {
 				}
 				if (url.pathname === "/step-receipt") {
 					const receipt = lease.receipt
-					if (receipt === undefined || request.headers.get(NATIVE_STEP_RECEIPT_HEADER) !== receipt.token) {
+					if (
+						receipt === undefined ||
+						request.headers.get(NATIVE_STEP_RECEIPT_HEADER) !== receipt.token
+					) {
 						return empty(404)
 					}
-					const { protocol, ...result } = decodeStepReceipt(await leaseBody(request, lease, MAX_STEP_RECEIPT_BYTES))
+					const { protocol, ...result } = decodeStepReceipt(
+						await leaseBody(request, lease, MAX_STEP_RECEIPT_BYTES),
+					)
 					if (protocol !== NATIVE_STEP_PROTOCOL || admitted !== lease || lease.signal.aborted) {
 						return empty(404)
 					}

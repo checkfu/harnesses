@@ -7,10 +7,12 @@ export async function verifyNativeStepReceipts({ dispatch, send, restart }) {
 		const rollback = mode === "native-tool-rollback"
 		const toolMode = mode === "native-tool" || rollback
 		if (mode === "native-legacy") await restart("previous")
-		const request = toolMode ? {
-			...nativeFixtureRequest,
-			builtins: { tools: { read: { policy: "always_ask" }, write: { enabled: false } } },
-		} : nativeFixtureRequest
+		const request = toolMode
+			? {
+					...nativeFixtureRequest,
+					builtins: { tools: { read: { policy: "always_ask" }, write: { enabled: false } } },
+				}
+			: nativeFixtureRequest
 		const crashed = await dispatch(path, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -18,8 +20,13 @@ export async function verifyNativeStepReceipts({ dispatch, send, restart }) {
 		})
 		assert.equal(crashed.status, 500, await crashed.text())
 		await restart()
-		const recovery = await send(path + "/recover", { operationId: nativeFixtureRequest.operationId })
-		assert.deepEqual(await send(path + "/recover", { operationId: nativeFixtureRequest.operationId }), recovery)
+		const recovery = await send(path + "/recover", {
+			operationId: nativeFixtureRequest.operationId,
+		})
+		assert.deepEqual(
+			await send(path + "/recover", { operationId: nativeFixtureRequest.operationId }),
+			recovery,
+		)
 		assert.equal(await send(path + "/model-admissions", {}), 1)
 		assert.deepEqual(await send(path + "/native-fixture", {}), {
 			calls: 1,
@@ -46,7 +53,10 @@ export async function verifyNativeStepReceipts({ dispatch, send, restart }) {
 			const finished = await send(path + "/recover", resume)
 			assert.equal(finished.ok, true, JSON.stringify(finished))
 			assert.equal(finished.reply.text, "The report was read once.")
-			assert.equal(finished.reply.thinking, rollback ? null : "I need the report.\n\nThe approved tool returned the report.")
+			assert.equal(
+				finished.reply.thinking,
+				rollback ? null : "I need the report.\n\nThe approved tool returned the report.",
+			)
 			assert.equal(finished.reply.input_tokens, 19)
 			assert.equal(finished.reply.output_tokens, 7)
 			await restart()

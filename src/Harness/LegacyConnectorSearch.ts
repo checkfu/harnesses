@@ -18,8 +18,25 @@ interface Token {
 }
 
 const stopWords = new Set([
-	"a", "an", "the", "to", "of", "for", "in", "on", "with", "and", "or", "by", "from",
-	"my", "me", "please", "tool", "tools", "api",
+	"a",
+	"an",
+	"the",
+	"to",
+	"of",
+	"for",
+	"in",
+	"on",
+	"with",
+	"and",
+	"or",
+	"by",
+	"from",
+	"my",
+	"me",
+	"please",
+	"tool",
+	"tools",
+	"api",
 ])
 
 function stem(word: string): string {
@@ -32,11 +49,19 @@ function stem(word: string): string {
 }
 
 function tokens(text: string): readonly Token[] {
-	const runs = text.slice(0, maxSearchableChars).normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? []
+	const runs =
+		text
+			.slice(0, maxSearchableChars)
+			.normalize("NFKC")
+			.match(/[\p{L}\p{N}]+/gu) ?? []
 	return runs.map((run) => ({
 		word: run.toLowerCase(),
 		stem: stem(run.toLowerCase()),
-		parts: (splitCase(run).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(stem),
+		parts: (
+			splitCase(run)
+				.toLowerCase()
+				.match(/[\p{L}\p{N}]+/gu) ?? []
+		).map(stem),
 	}))
 }
 
@@ -53,7 +78,9 @@ const synonymGroups = [
 ].map((group) => group.map(stem))
 
 function synonyms(word: string): readonly string[] {
-	return synonymGroups.find((group) => group.includes(word))?.filter((other) => other !== word) ?? []
+	return (
+		synonymGroups.find((group) => group.includes(word))?.filter((other) => other !== word) ?? []
+	)
 }
 
 function hits(term: Token, available: readonly string[]): boolean {
@@ -103,5 +130,8 @@ export function searchLegacyConnectors(
 		.map((tool) => ({ tool, rank: rankScored(tool, exactName, terms) }))
 		.filter((entry) => entry.rank > 0)
 		.sort((left, right) => right.rank - left.rank)
-	return { items: ranked.slice(offset, offset + limit).map((entry) => entry.tool), total: ranked.length }
+	return {
+		items: ranked.slice(offset, offset + limit).map((entry) => entry.tool),
+		total: ranked.length,
+	}
 }

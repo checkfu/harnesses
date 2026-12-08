@@ -438,8 +438,7 @@ export const makeSessionMcp = (options: {
 
 	const turnErrors = (turn: number): ReadonlyArray<McpServerError> => {
 		const text = kv.get(MCP_ERRORS_KEY)
-		const saved =
-			text === undefined ? undefined : Option.getOrUndefined(decodeTurnErrors(text))
+		const saved = text === undefined ? undefined : Option.getOrUndefined(decodeTurnErrors(text))
 		return saved?.turn === turn ? saved.errors : []
 	}
 
@@ -792,10 +791,12 @@ export const makeSessionMcp = (options: {
 
 	const legacyDiscovery = (turn: number): boolean => {
 		const admission = brought()
-		return admission?.turn === turn &&
+		return (
+			admission?.turn === turn &&
 			admission.toolDiscovery === undefined &&
 			admission.servers.length > 0 &&
 			options.admittedTurn() === turn
+		)
 	}
 
 	const legacyAuthority = async (
@@ -894,7 +895,7 @@ export const makeSessionMcp = (options: {
 	const legacySearchableServers = async (turn: number, signal?: AbortSignal) => {
 		const allowed = await Promise.all(
 			current().servers.map(async (binding) =>
-				await legacyAuthority(turn, binding, authorizationOf(binding), signal)
+				(await legacyAuthority(turn, binding, authorizationOf(binding), signal))
 					? binding.name
 					: undefined,
 			),
@@ -908,7 +909,8 @@ export const makeSessionMcp = (options: {
 		signal?.throwIfAborted()
 		return legacyDiscovery(turn) ? page : undefined
 	}
-	const savedCatalogProjection = (turn: number): SavedConnectorResultProjection =>
+	const savedCatalogProjection =
+		(turn: number): SavedConnectorResultProjection =>
 		(message, call, signal) =>
 			projectSavedConnectorResult(message, call, async (submitted, discovery) => {
 				signal?.throwIfAborted()

@@ -47,9 +47,12 @@ export const openStepMcp = async (options: {
 	const tools = new Map(options.tools.map((tool) => [tool.name, tool]))
 	const mcp = createMcpHandler(
 		() => {
-			const server = new Server({ name: "checkfu", version: "1" }, {
-				capabilities: { tools: {}, ...(options.exposeToolSchemas ? { resources: {} } : {}) },
-			})
+			const server = new Server(
+				{ name: "checkfu", version: "1" },
+				{
+					capabilities: { tools: {}, ...(options.exposeToolSchemas ? { resources: {} } : {}) },
+				},
+			)
 			server.setRequestHandler("tools/list", () => ({
 				tools: options.tools.map(({ name, description, parameters }) => ({
 					name,

@@ -50,7 +50,11 @@ const runCodexFixtureStep = async (step, relay, signal) => {
 			const alias = aliasByName.get(name) ?? name
 			return [
 				{ type: "function_call", call_id: id, name: alias, arguments: JSON.stringify(args) },
-				{ type: "function_call_output", call_id: id, output: isError ? `Tool error: ${text}` : text },
+				{
+					type: "function_call_output",
+					call_id: id,
+					output: isError ? `Tool error: ${text}` : text,
+				},
 			]
 		}),
 	]
@@ -81,24 +85,39 @@ const runCodexFixtureStep = async (step, relay, signal) => {
 	const completed = events.find((event) => event["type"] === "response.completed")
 	const responseObj = completed?.["response"]
 	const output =
-		typeof responseObj === "object" && responseObj !== null && Array.isArray(/** @type {Record<string, unknown>} */ (responseObj)["output"])
-			? /** @type {Array<Record<string, unknown>>} */ (/** @type {Record<string, unknown>} */ (responseObj)["output"])
+		typeof responseObj === "object" &&
+		responseObj !== null &&
+		Array.isArray(/** @type {Record<string, unknown>} */ (responseObj)["output"])
+			? /** @type {Array<Record<string, unknown>>} */ (
+					/** @type {Record<string, unknown>} */ (responseObj)["output"]
+				)
 			: []
 	const call = output.find((item) => item["type"] === "function_call")
-	if (call !== undefined && typeof call["call_id"] === "string" && typeof call["name"] === "string" && typeof call["arguments"] === "string") {
+	if (
+		call !== undefined &&
+		typeof call["call_id"] === "string" &&
+		typeof call["name"] === "string" &&
+		typeof call["arguments"] === "string"
+	) {
 		const name = nameByAlias.get(call["name"])
 		if (name === undefined) throw new Error(`Unknown Codex alias ${call["name"]}.`)
 		return {
 			type: "tool_call",
 			id: call["call_id"],
 			name,
-			arguments: /** @type {Record<string, import("effect/Schema").Json>} */ (JSON.parse(call["arguments"])),
+			arguments: /** @type {Record<string, import("effect/Schema").Json>} */ (
+				JSON.parse(call["arguments"])
+			),
 		}
 	}
 	const message = output.find((item) => item["type"] === "message")
-	const content = Array.isArray(message?.["content"]) ? /** @type {Array<Record<string, unknown>>} */ (message["content"]) : []
+	const content = Array.isArray(message?.["content"])
+		? /** @type {Array<Record<string, unknown>>} */ (message["content"])
+		: []
 	const text = content
-		.flatMap((part) => (part["type"] === "output_text" && typeof part["text"] === "string" ? [part["text"]] : []))
+		.flatMap((part) =>
+			part["type"] === "output_text" && typeof part["text"] === "string" ? [part["text"]] : [],
+		)
 		.join("")
 	return { type: "reply", text }
 }
@@ -156,12 +175,15 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 					signal,
 				}),
 			)
-			if (!appended.ok) throw new Error(`Claude fixture transcript append failed (${appended.status}).`)
+			if (!appended.ok)
+				throw new Error(`Claude fixture transcript append failed (${appended.status}).`)
 		}
 	} else {
 		const first = saved[0]?.["message"]
 		messages = [
-			...(typeof first === "object" && first !== null ? [/** @type {Record<string, unknown>} */ (first)] : []),
+			...(typeof first === "object" && first !== null
+				? [/** @type {Record<string, unknown>} */ (first)]
+				: []),
 			...step.results.flatMap(({ id, name, arguments: args, text, isError }) => [
 				{
 					role: "assistant",
@@ -204,7 +226,11 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 	for (const event of events) {
 		if (event["type"] === "content_block_start") {
 			const block = /** @type {Record<string, unknown> | undefined} */ (event["content_block"])
-			if (block?.["type"] === "tool_use" && typeof block["id"] === "string" && typeof block["name"] === "string") {
+			if (
+				block?.["type"] === "tool_use" &&
+				typeof block["id"] === "string" &&
+				typeof block["name"] === "string"
+			) {
 				callId = block["id"]
 				callName = block["name"]
 				callJson = ""
@@ -225,7 +251,9 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 			type: "tool_call",
 			id: callId,
 			name,
-			arguments: /** @type {Record<string, import("effect/Schema").Json>} */ (JSON.parse(callJson || "{}")),
+			arguments: /** @type {Record<string, import("effect/Schema").Json>} */ (
+				JSON.parse(callJson || "{}")
+			),
 		}
 	}
 	return { type: "reply", text }
@@ -240,28 +268,31 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 const runChatFixtureStep = async (step, relay, signal) => {
 	const isAntigravity = step.harness === "antigravity"
 	const agCatalog = isAntigravity ? antigravityToolAliases(step.tools) : []
-	const agNameByAlias = new Map(agCatalog.map(({ name, alias }) => [`${antigravityFunctionPrefix}${alias}`, name]))
-	const tools = step.tools.length === 0
-		? undefined
-		: isAntigravity
-			? agCatalog.map(({ alias, description, parameters }) => ({
-					type: "function",
-					function: {
-						name: `${antigravityFunctionPrefix}${alias}`,
-						description,
-						parameters,
-					},
-				}))
-			: [
-					{
+	const agNameByAlias = new Map(
+		agCatalog.map(({ name, alias }) => [`${antigravityFunctionPrefix}${alias}`, name]),
+	)
+	const tools =
+		step.tools.length === 0
+			? undefined
+			: isAntigravity
+				? agCatalog.map(({ alias, description, parameters }) => ({
 						type: "function",
 						function: {
-							name: "CallMcpTool",
-							description: "Call a Checkfu MCP tool.",
-							parameters: { type: "object" },
+							name: `${antigravityFunctionPrefix}${alias}`,
+							description,
+							parameters,
 						},
-					},
-				]
+					}))
+				: [
+						{
+							type: "function",
+							function: {
+								name: "CallMcpTool",
+								description: "Call a Checkfu MCP tool.",
+								parameters: { type: "object" },
+							},
+						},
+					]
 	const prompt = managedStepPrompt(step)
 	const userContent =
 		step.images === undefined || step.images.length === 0
@@ -318,7 +349,9 @@ const runChatFixtureStep = async (step, relay, signal) => {
 		}
 	}
 	if (toolName !== "") {
-		const parsed = /** @type {Record<string, import("effect/Schema").Json>} */ (JSON.parse(toolArgs || "{}"))
+		const parsed = /** @type {Record<string, import("effect/Schema").Json>} */ (
+			JSON.parse(toolArgs || "{}")
+		)
 		if (isAntigravity) {
 			const name = agNameByAlias.get(toolName)
 			if (name === undefined) throw new Error(`Unknown Antigravity alias ${toolName}.`)
@@ -326,7 +359,9 @@ const runChatFixtureStep = async (step, relay, signal) => {
 		}
 		const name = typeof parsed["tool_name"] === "string" ? parsed["tool_name"] : toolName
 		const args =
-			typeof parsed["arguments"] === "object" && parsed["arguments"] !== null && !Array.isArray(parsed["arguments"])
+			typeof parsed["arguments"] === "object" &&
+			parsed["arguments"] !== null &&
+			!Array.isArray(parsed["arguments"])
 				? /** @type {Record<string, import("effect/Schema").Json>} */ (parsed["arguments"])
 				: {}
 		return { type: "tool_call", id: toolId || crypto.randomUUID(), name, arguments: args }

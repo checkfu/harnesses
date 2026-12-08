@@ -2,7 +2,11 @@ import { truncateText } from "../../Protocol/TextBounds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../../Protocol/Limits.ts"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
 import { nativeStepReceiptToken, NativeStepImagesUnsupported } from "../../Protocol/Native.ts"
-import type { NativeStepDispatch, NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
+import type {
+	NativeStepDispatch,
+	NativeStepRequest,
+	NativeStepResult,
+} from "../../Protocol/Native.ts"
 import { addModelUsage } from "@checkfu/sdk/Schemas"
 import type { ModelUsage } from "@checkfu/sdk/Schemas"
 import { hasImages } from "../ImageInput.ts"
@@ -10,10 +14,7 @@ import type { HarnessTurnRequest } from "../TurnContract.ts"
 import type { StartRuntimePreview } from "../TurnPreviews.ts"
 import { openSteppedHarness } from "../SteppedHarness.ts"
 import type { NativeStepReceipt, StepToolResult, SteppedHarnessContext } from "../SteppedHarness.ts"
-import {
-	modelToolContent,
-	modelToolText,
-} from "../HarnessTools.ts"
+import { modelToolContent, modelToolText } from "../HarnessTools.ts"
 import type { WorkspaceToolResult } from "../../Workspace/Tools.ts"
 import type { HarnessToolHost } from "../HarnessTools.ts"
 import { failedHarnessTurn, interruptedTurn, rejectedModelCredential } from "../HarnessTurn.ts"
@@ -30,7 +31,10 @@ const sessionKey = (operation: string) => `native-session:${operation}`
 const usageKey = (operation: string, segment: number) => `native-usage:${operation}:${segment}`
 const zeroUsage = { input_tokens: 0, output_tokens: 0 }
 
-const outcomeOf = (response: NativeStepResult | undefined, lease: NativeLease): NativeStepReceipt => {
+const outcomeOf = (
+	response: NativeStepResult | undefined,
+	lease: NativeLease,
+): NativeStepReceipt => {
 	if (lease.credentialRejected()) {
 		return rejectedModelCredential()
 	}
@@ -98,7 +102,10 @@ export const openNativeHarness = (options: {
 		storage.kv.get<ModelUsage>(usageKey(operation, segment)) ?? zeroUsage
 	const { pricing } = options
 	const toolContent = (turn: HarnessTurnRequest, results: ReadonlyArray<StepToolResult>) => {
-		const images = options.stepToolImages?.(turn, results.map(({ id }) => id))
+		const images = options.stepToolImages?.(
+			turn,
+			results.map(({ id }) => id),
+		)
 		const content = new Map<string, WorkspaceToolResult>()
 		for (const result of results) {
 			const projected = images?.get(result.id)
@@ -106,7 +113,10 @@ export const openNativeHarness = (options: {
 			const output = { content: projected.content, isError: result.is_error }
 			content.set(result.id, {
 				...output,
-				content: modelToolContent(output, projected.truncated || result.truncated === true ? true : undefined),
+				content: modelToolContent(
+					output,
+					projected.truncated || result.truncated === true ? true : undefined,
+				),
 			})
 		}
 		return content
@@ -124,7 +134,9 @@ export const openNativeHarness = (options: {
 			first: options.first,
 			tools: options.tools,
 			history: options.history,
-			...(options.toolLimitReached === undefined ? {} : { toolLimitReached: options.toolLimitReached }),
+			...(options.toolLimitReached === undefined
+				? {}
+				: { toolLimitReached: options.toolLimitReached }),
 			restoreWorkspace: options.restoreWorkspace,
 		},
 		{
@@ -177,14 +189,17 @@ export const openNativeHarness = (options: {
 				}
 				signal.throwIfAborted()
 				let completion: NativeStepReceipt | undefined
-				const receipt = recordReceipt === undefined ? undefined : {
-					token: crypto.randomUUID(),
-					record: async (result: NativeStepResult) => {
-						const outcome = outcomeOf(result, lease)
-						await recordReceipt(outcome)
-						completion = outcome
-					},
-				}
+				const receipt =
+					recordReceipt === undefined
+						? undefined
+						: {
+								token: crypto.randomUUID(),
+								record: async (result: NativeStepResult) => {
+									const outcome = outcomeOf(result, lease)
+									await recordReceipt(outcome)
+									completion = outcome
+								},
+							}
 				const lease: NativeLease = options.relay.open({
 					step: { ...common, ...engine },
 					storedSession: engine.nativeSession,
@@ -205,7 +220,8 @@ export const openNativeHarness = (options: {
 					const step: NativeStepDispatch = {
 						...common,
 						...engine,
-						...(images === undefined || (engine.harness === "claude-code" && common.results.length > 0)
+						...(images === undefined ||
+						(engine.harness === "claude-code" && common.results.length > 0)
 							? {}
 							: { images }),
 						relayToken: lease.token,

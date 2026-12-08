@@ -115,7 +115,9 @@ const requestFields = {
 export const CustomHarnessRequest = Schema.Struct({
 	version: Version1,
 	...requestFields,
-	tool_results: Schema.Array(CustomHarnessToolResult).check(Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_CALLS)),
+	tool_results: Schema.Array(CustomHarnessToolResult).check(
+		Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_CALLS),
+	),
 })
 export type CustomHarnessRequest = typeof CustomHarnessRequest.Type
 
@@ -131,23 +133,30 @@ export const CustomHarnessRequestV2 = Schema.Struct({
 	version: Version2,
 	...requestFields,
 	images: Schema.optionalKey(HarnessImages),
-	tool_results: Schema.Array(CustomHarnessToolResultV2).check(Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_CALLS)),
+	tool_results: Schema.Array(CustomHarnessToolResultV2).check(
+		Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_CALLS),
+	),
 })
 export type CustomHarnessRequestV2 = typeof CustomHarnessRequestV2.Type
 
-const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(
-	Schema.Union([CustomHarnessRequest, CustomHarnessRequestV2]),
-), { onExcessProperty: "error" })
+const decodeRequest = Schema.decodeUnknownSync(
+	Schema.fromJsonString(Schema.Union([CustomHarnessRequest, CustomHarnessRequestV2])),
+	{ onExcessProperty: "error" },
+)
 
 /** Read a versioned POST after the endpoint authenticates the caller. */
 export const readCustomHarnessRequest = async (request: Request) => {
 	try {
-		const value = await readBoundedBody(request, request.signal, MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES)
+		const value = await readBoundedBody(
+			request,
+			request.signal,
+			MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES,
+		)
 		if (value === null) return { ok: false, status: 413 } as const
 		const decoded = decodeRequest(value.text)
 		return decoded.version === 1 && value.bytes > MAX_CUSTOM_HARNESS_REQUEST_BYTES
-			? { ok: false, status: 413 } as const
-			: { ok: true, request: decoded } as const
+			? ({ ok: false, status: 413 } as const)
+			: ({ ok: true, request: decoded } as const)
 	} catch {
 		return { ok: false, status: 400 } as const
 	}

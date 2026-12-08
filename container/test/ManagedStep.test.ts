@@ -46,13 +46,20 @@ await it("keeps the captured tool call pending until the runner stops", async ()
 		step,
 		AbortSignal.timeout(10_000),
 		async ({ mcp, signal }) => {
-			const answer = call(mcp.url, mcp.token, "return 1").then(() => true, () => true)
+			const answer = call(mcp.url, mcp.token, "return 1").then(
+				() => true,
+				() => true,
+			)
 			await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()))
 			answeredDuringShutdown = await Promise.race([answer, setTimeout(100, false)])
 			return "unreachable"
 		},
 	)
-	assert.equal(answeredDuringShutdown, false, "The runner could send another model request before stopping.")
+	assert.equal(
+		answeredDuringShutdown,
+		false,
+		"The runner could send another model request before stopping.",
+	)
 	assert.equal(result.type, "tool_call")
 	assert.deepEqual(result.type === "tool_call" ? result.arguments : undefined, { code: "return 1" })
 })

@@ -94,10 +94,13 @@ export const openOpenCode = async (options: {
 	const modelID = Model.ID.make(options.first.modelId)
 	const pauses = openCodeToolPauses(options.ctx.storage, options.tools)
 	let resumeStartup: (() => Promise<void>) | undefined
-	const receiptRecovery = new ModelReceiptRecovery("checkfu-opencode-receipt-recovery", async () => {
-		await options.usage.receipts.recover()
-		await resumeStartup?.()
-	})
+	const receiptRecovery = new ModelReceiptRecovery(
+		"checkfu-opencode-receipt-recovery",
+		async () => {
+			await options.usage.receipts.recover()
+			await resumeStartup?.()
+		},
+	)
 	const lifecycle = new Lifecycle({ ctx: options.ctx }).use(receiptRecovery)
 	const baseURL = (options.baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL) + "/v1"
 	const usage = openCodeRequestUsage({
@@ -112,7 +115,12 @@ export const openOpenCode = async (options: {
 	})
 	const recoverTools = async (request: SessionRequest, boundary: string | undefined) => {
 		const operation = openCodeOperationOf(boundary)
-		if (operation === undefined || boundary === undefined || !pauses.ownsRequest(operation, boundary)) return undefined
+		if (
+			operation === undefined ||
+			boundary === undefined ||
+			!pauses.ownsRequest(operation, boundary)
+		)
+			return undefined
 		const signal = new AbortController().signal
 		return recoverOpenCodeTools(request, boundary, pauses.messageOwner, async (source, call) => {
 			const id = openCodeOperationOf(source)
@@ -288,9 +296,10 @@ export const openOpenCode = async (options: {
 							await context.session.hook("context", foregroundContext)
 							await context.session.hook("compaction", async (request) => {
 								const boundary = pauses.requestMessageId(request)
-								const recovered = request.sessionID === ROOT_SESSION
-									? await recoverTools(request, boundary)
-									: undefined
+								const recovered =
+									request.sessionID === ROOT_SESSION
+										? await recoverTools(request, boundary)
+										: undefined
 								const imageErrors = await pauses.protect(request, recovered?.recovered)
 								if (request.sessionID !== ROOT_SESSION || boundary === undefined) {
 									return
@@ -307,8 +316,14 @@ export const openOpenCode = async (options: {
 								// Compaction replaces the user message with its checkpoint. Preserve that
 								// checkpoint's exact turn segment for the foreground request and recovery.
 								pauses.recordCompactionOwner(checkpoint.id, boundary)
-								usage.mark(request, boundary, imageErrors,
-									recovered?.assistant === undefined ? undefined : `compaction:${recovered.assistant}`)
+								usage.mark(
+									request,
+									boundary,
+									imageErrors,
+									recovered?.assistant === undefined
+										? undefined
+										: `compaction:${recovered.assistant}`,
+								)
 							})
 							currentRegistry.reload = () => context.tool.reload()
 							await context.tool.transform((editor) => {
@@ -551,7 +566,7 @@ export const openOpenCode = async (options: {
 									uri: `data:${media_type};base64,${data}`,
 									source: { type: "inline" },
 								})),
-						  }
+							}
 						: operation.text
 				await harness.submit(input, { operationId: operation.operation })
 			} catch (error) {

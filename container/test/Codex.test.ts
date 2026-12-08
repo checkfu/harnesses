@@ -7,10 +7,17 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { it } from "node:test"
 import { startFakeOpenAIResponsesServer } from "../../src/Testing/OpenAIResponses.ts"
-import { hostNoteReply, hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
+import {
+	hostNoteReply,
+	hostNoteResult,
+} from "../../test/standalone/conformance/host-tool-result.ts"
 import { runCodexStep } from "../src/Codex.ts"
 import type { CodexStepRequest } from "../src/Codex.ts"
-import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } from "./NativeDiscovery.ts"
+import {
+	assertNoAmbientDiscovery,
+	plantAmbientDiscovery,
+	useAmbientDiscovery,
+} from "./NativeDiscovery.ts"
 
 const toolName = "mcp__orders__lookup_order"
 const callId = "call_checkfu_order"
@@ -35,9 +42,14 @@ await it(
 			const name = toolNames.find((name) => name.endsWith(toolName))
 			assert.ok(name !== undefined)
 			assert.ok(Array.isArray(body.input))
-			const output = body.input.find((item) =>
-				item !== null && typeof item === "object" && "type" in item &&
-				item.type === "function_call_output" && "call_id" in item && item.call_id === oversizedCallId,
+			const output = body.input.find(
+				(item) =>
+					item !== null &&
+					typeof item === "object" &&
+					"type" in item &&
+					item.type === "function_call_output" &&
+					"call_id" in item &&
+					item.call_id === oversizedCallId,
 			)
 			if (output === undefined) {
 				return { kind: "tool_call", name, arguments: oversizedArguments, callId: oversizedCallId }
@@ -51,21 +63,28 @@ await it(
 				instructions: "Use the Checkfu order lookup tool.",
 				input,
 				history: [],
-				tools: [{
-					name: toolName,
-					description: "Find an order.",
-					parameters: {
-						type: "object",
-						properties: { order: { type: "string" } },
-						required: ["order"],
+				tools: [
+					{
+						name: toolName,
+						description: "Find an order.",
+						parameters: {
+							type: "object",
+							properties: { order: { type: "string" } },
+							required: ["order"],
+						},
 					},
-				}],
+				],
 				results: [],
 				relay: { origin: provider.baseUrl, token },
 				signal: AbortSignal.timeout(45_000),
 			})
 			assert.equal(result.type === "tool_call" ? result.id : undefined, callId)
-			assert.deepEqual(result, { type: "tool_call", id: callId, name: toolName, arguments: argumentsOfCall })
+			assert.deepEqual(result, {
+				type: "tool_call",
+				id: callId,
+				name: toolName,
+				arguments: argumentsOfCall,
+			})
 			assert.equal(provider.requests.length, 2)
 		} finally {
 			await provider.close()
@@ -182,12 +201,23 @@ await it(
 			for (const { body } of provider.requests) {
 				assert.ok(Array.isArray(body.input))
 				const userContent = body.input.flatMap((item) =>
-					item !== null && typeof item === "object" && "role" in item && item.role === "user" &&
-					"content" in item && Array.isArray(item.content) ? item.content : [],
+					item !== null &&
+					typeof item === "object" &&
+					"role" in item &&
+					item.role === "user" &&
+					"content" in item &&
+					Array.isArray(item.content)
+						? item.content
+						: [],
 				)
 				const images = userContent.flatMap((part) =>
-					part !== null && typeof part === "object" && "type" in part && part.type === "input_image" &&
-					"image_url" in part ? [part.image_url] : [],
+					part !== null &&
+					typeof part === "object" &&
+					"type" in part &&
+					part.type === "input_image" &&
+					"image_url" in part
+						? [part.image_url]
+						: [],
 				)
 				assert.deepEqual(images, ["data:image/png;base64," + image.data])
 			}
@@ -195,8 +225,12 @@ await it(
 			assert.ok(restored !== undefined)
 			const inputItems = restored.body.input
 			assert.ok(Array.isArray(inputItems))
-			const toolResults = inputItems.filter((item) =>
-				item !== null && typeof item === "object" && "type" in item && item.type === "function_call_output"
+			const toolResults = inputItems.filter(
+				(item) =>
+					item !== null &&
+					typeof item === "object" &&
+					"type" in item &&
+					item.type === "function_call_output",
 			)
 			assert.equal(toolResults.length, 1)
 			assert.partialDeepStrictEqual(toolResults[0], { call_id: callId, output: receipt })

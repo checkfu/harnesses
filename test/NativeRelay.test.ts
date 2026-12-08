@@ -54,36 +54,38 @@ it.each([
 		...(ending === "marker" ? { effort: "low" as const } : {}),
 		expected: ending === "marker" ? { reasoning: { effort: "low" } } : {},
 	})),
-	...([
-		{
-			description: "Cloudflare AI Gateway",
-			provider: "cloudflare-ai-gateway",
-			endpoint: providerEndpoint,
-			effort: "xhigh",
-			expected: { reasoning_effort: "high" },
-		},
-		{
-			description: "Cloudflare Workers AI",
-			provider: "cloudflare-workers-ai",
-			endpoint: providerEndpoint,
-			effort: "medium",
-			expected: { reasoning_effort: "medium" },
-		},
-		{
-			description: "Vercel AI Gateway",
-			provider: "configured-gateway",
-			endpoint: "https://ai-gateway.vercel.sh/v1/chat/completions",
-			effort: "max",
-			expected: { reasoning: { effort: "max" } },
-		},
-		{
-			description: "another compatible gateway",
-			provider: "configured-gateway",
-			endpoint: providerEndpoint,
-			effort: "low",
-			expected: {},
-		},
-	] as const).map((route) => ({ ...route, ending: "marker" as const })),
+	...(
+		[
+			{
+				description: "Cloudflare AI Gateway",
+				provider: "cloudflare-ai-gateway",
+				endpoint: providerEndpoint,
+				effort: "xhigh",
+				expected: { reasoning_effort: "high" },
+			},
+			{
+				description: "Cloudflare Workers AI",
+				provider: "cloudflare-workers-ai",
+				endpoint: providerEndpoint,
+				effort: "medium",
+				expected: { reasoning_effort: "medium" },
+			},
+			{
+				description: "Vercel AI Gateway",
+				provider: "configured-gateway",
+				endpoint: "https://ai-gateway.vercel.sh/v1/chat/completions",
+				effort: "max",
+				expected: { reasoning: { effort: "max" } },
+			},
+			{
+				description: "another compatible gateway",
+				provider: "configured-gateway",
+				endpoint: providerEndpoint,
+				effort: "low",
+				expected: {},
+			},
+		] as const
+	).map((route) => ({ ...route, ending: "marker" as const })),
 ] as const)(
 	"matches the native reply preview only after a complete Chat Completions stream ($description)",
 	async ({ ending, provider, endpoint, ...route }) => {
@@ -107,11 +109,19 @@ it.each([
 		const text = "The reply is complete."
 		const trailingText = " Still writing."
 		const boundedThinking = "a".repeat(MAX_THINKING_TEXT_LENGTH - 1)
-		const first = frame({ choices: [{
-			index: 0,
-			delta: { content: text, reasoning: boundedThinking + "👋one", reasoning_content: "Duplicate." },
-			finish_reason: null,
-		}] })
+		const first = frame({
+			choices: [
+				{
+					index: 0,
+					delta: {
+						content: text,
+						reasoning: boundedThinking + "👋one",
+						reasoning_content: "Duplicate.",
+					},
+					finish_reason: null,
+				},
+			],
+		})
 		const choice =
 			ending === "tool call" ? "tool_calls" : ending === "refusal" ? "content_filter" : "stop"
 		const terminal = frame({ choices: [{ index: 0, delta: {}, finish_reason: choice }] })
@@ -181,9 +191,11 @@ it.each([
 						reasoning: { effort: "max" },
 						reasoning_effort: "low",
 						stream: true,
-						...(ending === "tool call" ? {
-							tools: [{ type: "function", function: { name: "CallMcpTool", parameters: {} } }],
-						} : {}),
+						...(ending === "tool call"
+							? {
+									tools: [{ type: "function", function: { name: "CallMcpTool", parameters: {} } }],
+								}
+							: {}),
 					}),
 				}),
 			)
@@ -224,7 +236,9 @@ it.each([
 			expect(lease.previewOrigin(matchingText)).toBe(
 				ending === "marker" || ending === "terminal EOF" ? startedAt : undefined,
 			)
-			expect(lease.thinking()).toBe(ending === "marker" || ending === "terminal EOF" ? boundedThinking : undefined)
+			expect(lease.thinking()).toBe(
+				ending === "marker" || ending === "terminal EOF" ? boundedThinking : undefined,
+			)
 			if (ending === "refusal") {
 				expect(lease.ending()).toEqual({
 					type: "refusal",
@@ -258,22 +272,34 @@ it("forwards lazy Antigravity declarations only for a large catalog and rejects 
 		record: { begin: async () => {}, settle: async () => {} },
 	})
 	for (const large of [false, true]) {
-		const wire = frame({
-			choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: "read_resource" } }] } }],
-		}) + frame({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }) + "data: [DONE]\n\n"
+		const wire =
+			frame({
+				choices: [
+					{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: "read_resource" } }] } },
+				],
+			}) +
+			frame({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }) +
+			"data: [DONE]\n\n"
 		const binding = {
 			format: "chat-completions" as const,
 			provider: "fixture",
 			model,
 			endpoint: new URL(providerEndpoint),
 			headers: {},
-			fetch: vi.fn(async (_request: RequestInfo | URL, _init?: RequestInit) =>
-				new Response(wire, { headers: { "content-type": "text/event-stream" } })),
+			fetch: vi.fn(
+				async (_request: RequestInfo | URL, _init?: RequestInit) =>
+					new Response(wire, { headers: { "content-type": "text/event-stream" } }),
+			),
 		}
 		const lease = relay.open({
 			step: {
-				harness: "antigravity", turn: 1, model, input: "Read the report.", instructions: "",
-				history: [], results: [],
+				harness: "antigravity",
+				turn: 1,
+				model,
+				input: "Read the report.",
+				instructions: "",
+				history: [],
+				results: [],
 				tools: [{ name: "read", description: "x".repeat(large ? 32 * 1024 : 1), parameters: {} }],
 			},
 			storedSession: undefined,
@@ -283,22 +309,27 @@ it("forwards lazy Antigravity declarations only for a large catalog and rejects 
 			observed: () => {},
 		})
 		try {
-			const dispatch = (names: readonly string[]) => relay.fetch(new Request(
-				`${NATIVE_RELAY_ORIGIN}/model/${lease.token}/v1/chat/completions`,
-				{
-					method: "POST",
-					body: JSON.stringify({
-						model, messages: [{ role: "user", content: "Read the report." }], stream: true,
-						tools: names.map((name) => ({ type: "function", function: { name, parameters: {} } })),
+			const dispatch = (names: readonly string[]) =>
+				relay.fetch(
+					new Request(`${NATIVE_RELAY_ORIGIN}/model/${lease.token}/v1/chat/completions`, {
+						method: "POST",
+						body: JSON.stringify({
+							model,
+							messages: [{ role: "user", content: "Read the report." }],
+							stream: true,
+							tools: names.map((name) => ({
+								type: "function",
+								function: { name, parameters: {} },
+							})),
+						}),
 					}),
-				},
-			))
+				)
 			const lazy = await dispatch(["read_resource", "call_mcp_tool", "view_file", "list_resources"])
 			expect(lazy.status).toBe(200)
 			const body = JSON.parse(String(binding.fetch.mock.calls[0]?.[1]?.body))
-			expect(body.tools?.map(({ function: tool }: { function: { name: string } }) => tool.name)).toEqual(
-				large ? ["read_resource", "call_mcp_tool"] : undefined,
-			)
+			expect(
+				body.tools?.map(({ function: tool }: { function: { name: string } }) => tool.name),
+			).toEqual(large ? ["read_resource", "call_mcp_tool"] : undefined)
 			if (large) await expect(lazy.text()).resolves.toBe(wire)
 			else await expect(lazy.text()).rejects.toThrow("unavailable tool")
 
@@ -349,39 +380,49 @@ it.each(["codex", "claude-code", "antigravity", "grok-build"] as const)(
 			name: "read",
 			arguments: { path: "/report" },
 		}))
-		const driver = () => openNativeHarness({
-			harness,
-			binding: {
-				format: "chat-completions",
-				provider: first.provider,
-				model: first.modelId,
-				endpoint: new URL(providerEndpoint),
-				headers: {},
-			},
-			pricing: providerModelPrice(first.provider, first.modelId),
-			ctx: { id: { name: session }, storage } as unknown as Parameters<typeof openNativeHarness>[0]["ctx"],
-			first,
-			tools: {
-				list: async () => [{ name: "read", description: "Read a report.", parameters: { type: "object" } }],
-				call: execute,
-			},
-			send,
-			relay,
-			history: () => [],
-			restoreWorkspace: () => {},
-		})
+		const driver = () =>
+			openNativeHarness({
+				harness,
+				binding: {
+					format: "chat-completions",
+					provider: first.provider,
+					model: first.modelId,
+					endpoint: new URL(providerEndpoint),
+					headers: {},
+				},
+				pricing: providerModelPrice(first.provider, first.modelId),
+				ctx: { id: { name: session }, storage } as unknown as Parameters<
+					typeof openNativeHarness
+				>[0]["ctx"],
+				first,
+				tools: {
+					list: async () => [
+						{ name: "read", description: "Read a report.", parameters: { type: "object" } },
+					],
+					call: execute,
+				},
+				send,
+				relay,
+				history: () => [],
+				restoreWorkspace: () => {},
+			})
 		const signal = AbortSignal.timeout(10_000)
 		const outcome = await driver().settle(first, signal)
-		expect(outcome).toMatchObject({ ok: false, error: { error_type: "tool_limit", terminal: false } })
+		expect(outcome).toMatchObject({
+			ok: false,
+			error: { error_type: "tool_limit", terminal: false },
+		})
 		expect(await driver().settle(first, signal)).toEqual(outcome)
 		expect(send).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN + 1)
 		expect(execute).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN)
 	},
 )
 
-it.each(VendorHarness.literals.flatMap((harness) =>
-	(["missing", "remote", "misplaced"] as const).map((invalid) => ({ harness, invalid })),
-))(
+it.each(
+	VendorHarness.literals.flatMap((harness) =>
+		(["missing", "remote", "misplaced"] as const).map((invalid) => ({ harness, invalid })),
+	),
+)(
 	"refuses $invalid images on $harness before dispatch and retains the refusal",
 	async ({ harness, invalid }) => {
 		const session = "sess_00000000000000000000000000000000"
@@ -409,9 +450,10 @@ it.each(VendorHarness.literals.flatMap((harness) =>
 		const relay = makeNativeRelay({ session, storage, record })
 		const send = vi.fn(async (step: NativeStepRequest) => {
 			expect("images" in step && step.images).toEqual([image])
-			const path = harness === "grok-build"
-				? "/v1/chat/completions"
-				: `/model/${encodeURIComponent(step.relayToken)}/v1/chat/completions`
+			const path =
+				harness === "grok-build"
+					? "/v1/chat/completions"
+					: `/model/${encodeURIComponent(step.relayToken)}/v1/chat/completions`
 			const call = (body: string | ReadableStream<Uint8Array>) => {
 				const init: RequestInit & { readonly duplex: "half" } = {
 					method: "POST",
@@ -421,25 +463,40 @@ it.each(VendorHarness.literals.flatMap((harness) =>
 				}
 				return relay.fetch(new Request(NATIVE_RELAY_ORIGIN + path, init))
 			}
-			const wire = (content: Schema.Json) => JSON.stringify({
-				model: first.modelId, messages: [{ role: "user", content }], stream: true,
-			})
+			const wire = (content: Schema.Json) =>
+				JSON.stringify({
+					model: first.modelId,
+					messages: [{ role: "user", content }],
+					stream: true,
+				})
 			const text = { type: "text", text: managedStepPrompt(step) }
-			const admitted = { type: "image_url", image_url: { url: "data:image/png;base64," + image.data } }
+			const admitted = {
+				type: "image_url",
+				image_url: { url: "data:image/png;base64," + image.data },
+			}
 			const opened = Promise.withResolvers<void>()
 			const release = Promise.withResolvers<void>()
-			const held = call(new ReadableStream<Uint8Array>({
-				async pull(controller) {
-					opened.resolve()
-					await release.promise
-					controller.enqueue(new TextEncoder().encode(wire([text, admitted])))
-					controller.close()
-				},
-			}))
+			const held = call(
+				new ReadableStream<Uint8Array>({
+					async pull(controller) {
+						opened.resolve()
+						await release.promise
+						controller.enqueue(new TextEncoder().encode(wire([text, admitted])))
+						controller.close()
+					},
+				}),
+			)
 			await opened.promise
-			const remote = { type: "image_url", image_url: { url: "https://unadmitted.example/image.png" } }
-			const bad = invalid === "missing" ? [text] :
-				invalid === "remote" ? [text, admitted, remote] : [{ ...text, text: step.input }, admitted]
+			const remote = {
+				type: "image_url",
+				image_url: { url: "https://unadmitted.example/image.png" },
+			}
+			const bad =
+				invalid === "missing"
+					? [text]
+					: invalid === "remote"
+						? [text, admitted, remote]
+						: [{ ...text, text: step.input }, admitted]
 			try {
 				expect((await call(wire(bad))).status).toBe(422)
 			} finally {
@@ -451,7 +508,9 @@ it.each(VendorHarness.literals.flatMap((harness) =>
 		const driver = openNativeHarness({
 			harness,
 			first,
-			ctx: { id: { name: session }, storage } as unknown as Parameters<typeof openNativeHarness>[0]["ctx"],
+			ctx: { id: { name: session }, storage } as unknown as Parameters<
+				typeof openNativeHarness
+			>[0]["ctx"],
 			relay,
 			binding: {
 				format: "chat-completions",
@@ -464,12 +523,20 @@ it.each(VendorHarness.literals.flatMap((harness) =>
 			pricing: providerModelPrice(first.provider, first.modelId),
 			history: () => [],
 			restoreWorkspace: () => {},
-			tools: { list: async () => [], call: async () => { throw new Error("No tool was offered.") } },
+			tools: {
+				list: async () => [],
+				call: async () => {
+					throw new Error("No tool was offered.")
+				},
+			},
 			send,
 		})
 		const signal = AbortSignal.timeout(10_000)
 		const outcome = await driver.settle(first, signal)
-		expect(outcome).toMatchObject({ ok: false, error: { error_type: "native_harness_image_rejected" } })
+		expect(outcome).toMatchObject({
+			ok: false,
+			error: { error_type: "native_harness_image_rejected" },
+		})
 		expect(await driver.settle(first, signal)).toEqual(outcome)
 		expect(send).toHaveBeenCalledOnce()
 		expect(fetchUpstream).not.toHaveBeenCalled()

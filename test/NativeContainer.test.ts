@@ -40,8 +40,19 @@ const request = {
 	tools: [{ name: "lookup", description: "Find an order.", parameters: {} }],
 	results: [],
 } satisfies NativeStepRequest
-const call = { type: "tool_call", id: "lookup_42", name: "lookup", arguments: { order: 42 } } as const
-const toolResult = { id: call.id, name: call.name, arguments: call.arguments, text: "Found.", isError: false }
+const call = {
+	type: "tool_call",
+	id: "lookup_42",
+	name: "lookup",
+	arguments: { order: 42 },
+} as const
+const toolResult = {
+	id: call.id,
+	name: call.name,
+	arguments: call.arguments,
+	text: "Found.",
+	isError: false,
+}
 const reply = { type: "reply", text: "Order 42 was found." } as const
 const resume = { ...request, results: [toolResult] }
 
@@ -64,11 +75,12 @@ const listen = async (server: Server) => {
 }
 afterEach(async () => {
 	await Promise.all(
-		servers.splice(0).map((server) =>
-			new Promise<void>((resolve) => {
-				server.close(() => resolve())
-				server.closeAllConnections()
-			}),
+		servers.splice(0).map(
+			(server) =>
+				new Promise<void>((resolve) => {
+					server.close(() => resolve())
+					server.closeAllConnections()
+				}),
 		),
 	)
 })
@@ -133,11 +145,14 @@ it("starts raw Containers with egress and never retries an uncertain step", asyn
 	let token = ""
 	let configured = false
 	const start = vi.fn((options?: ContainerStartupOptions) => {
-		if (options?.env?.CHECKFU_NATIVE_CONTROL_TOKEN === undefined) throw new Error("Missing control token.")
+		if (options?.env?.CHECKFU_NATIVE_CONTROL_TOKEN === undefined)
+			throw new Error("Missing control token.")
 		token = options.env.CHECKFU_NATIVE_CONTROL_TOKEN
 		running = true
 	})
-	const interceptAllOutboundHttp = vi.fn(async () => { configured = true })
+	const interceptAllOutboundHttp = vi.fn(async () => {
+		configured = true
+	})
 	const setInactivityTimeout = vi.fn(async () => {})
 	const requests: Array<{ readonly method?: string; readonly url: string }> = []
 	let unavailable = true
@@ -157,11 +172,15 @@ it("starts raw Containers with egress and never retries an uncertain step", asyn
 		throw new Error("The step response was lost after delivery.")
 	})
 	const container = {
-		get running() { return running },
+		get running() {
+			return running
+		},
 		start,
 		interceptAllOutboundHttp,
 		setInactivityTimeout,
-		destroy: async () => { running = false },
+		destroy: async () => {
+			running = false
+		},
 		getTcpPort: (port: number) => {
 			expect(port).toBe(NATIVE_HARNESS_PORT)
 			return { fetch }
@@ -180,9 +199,12 @@ it("starts raw Containers with egress and never retries an uncertain step", asyn
 		image: "native-test-image",
 		instance: "standard-1",
 	} as unknown as Parameters<typeof makeCloudflareNativeContainer>[0])
-	await expect(adapter.step({
-		...request, [nativeStepReceiptToken]: receiptToken,
-	})).rejects.toMatchObject({ reason: "step_refused" })
+	await expect(
+		adapter.step({
+			...request,
+			[nativeStepReceiptToken]: receiptToken,
+		}),
+	).rejects.toMatchObject({ reason: "step_refused" })
 	expect(start).toHaveBeenCalledExactlyOnceWith({
 		enableInternet: false,
 		env: { CHECKFU_NATIVE_CONTROL_TOKEN: token },
@@ -199,13 +221,22 @@ it("starts raw Containers with egress and never retries an uncertain step", asyn
 })
 
 it("lets the strict legacy Worker run a tool and reply on the new container", async () => {
-	const steps = vi.fn(async (step: NativeStepRequest) => step.results.length === 0 ? call : reply)
+	const steps = vi.fn(async (step: NativeStepRequest) => (step.results.length === 0 ? call : reply))
 	const complete = vi.fn(async () => {})
 	const origin = await listen(createNativeStepServer(controlToken, steps, complete))
 	expect((await fetch(`${origin}/capabilities`)).status).toBe(401)
 	const advertised = await fetch(`${origin}/capabilities`, { headers: { authorization } })
 	expect(advertised.status).toBe(200)
-	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [NATIVE_ANTIGRAVITY_LAZY_TOOLS, NATIVE_CODEX_USER_IMAGES, NATIVE_MANAGED_USER_IMAGES, NATIVE_CLAUDE_USER_IMAGES, NATIVE_STEP_RECEIPTS] })
+	expect(await advertised.json()).toEqual({
+		protocol: [1, 1],
+		features: [
+			NATIVE_ANTIGRAVITY_LAZY_TOOLS,
+			NATIVE_CODEX_USER_IMAGES,
+			NATIVE_MANAGED_USER_IMAGES,
+			NATIVE_CLAUDE_USER_IMAGES,
+			NATIVE_STEP_RECEIPTS,
+		],
+	})
 	expect((await post(origin, request, 2)).status).toBe(500)
 	expect(steps).not.toHaveBeenCalled()
 
@@ -222,23 +253,30 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 
 it("uses the exact legacy body when the old container returns 404 to the probe", async () => {
 	const requests: string[] = []
-	const origin = await listen(createServer(async (incoming, outgoing) => {
-		if (incoming.headers.authorization !== authorization) return outgoing.writeHead(401).end()
-		if (incoming.method !== "POST" || incoming.url !== "/step") return outgoing.writeHead(404).end()
-		incoming.setEncoding("utf8")
-		let body = ""
-		for await (const chunk of incoming) body += chunk
-		requests.push(body)
-		const step = legacyDecode(body)
-		return outgoing.end(JSON.stringify(step.results.length === 0 ? call : reply))
-	}))
+	const origin = await listen(
+		createServer(async (incoming, outgoing) => {
+			if (incoming.headers.authorization !== authorization) return outgoing.writeHead(401).end()
+			if (incoming.method !== "POST" || incoming.url !== "/step")
+				return outgoing.writeHead(404).end()
+			incoming.setEncoding("utf8")
+			let body = ""
+			for await (const chunk of incoming) body += chunk
+			requests.push(body)
+			const step = legacyDecode(body)
+			return outgoing.end(JSON.stringify(step.results.length === 0 ? call : reply))
+		}),
+	)
 	const { native, probe, submit, storage } = await makeWorker(origin)
-	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(call)
+	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(
+		call,
+	)
 	expect(await run(native.step(resume))).toEqual(reply)
 	expect(requests).toEqual([legacyEncode(request), legacyEncode(resume)])
 	expect(probe).toHaveBeenCalledTimes(1)
 	expect(submit).toHaveBeenCalledTimes(2)
-	expect(new Headers(submit.mock.calls[0]?.[1]?.headers).has(NATIVE_STEP_RECEIPT_HEADER)).toBe(false)
+	expect(new Headers(submit.mock.calls[0]?.[1]?.headers).has(NATIVE_STEP_RECEIPT_HEADER)).toBe(
+		false,
+	)
 	expect([...storage]).toEqual([["native-machine-token", controlToken]])
 })
 
@@ -248,11 +286,13 @@ it("negotiates lazy Antigravity tools only for large catalogs", async () => {
 		harness: "antigravity",
 		tools: [{ name: "lookup", description: "x".repeat(32 * 1024), parameters: {} }],
 	} satisfies NativeStepRequest
-	const engine = vi.fn<(
-		step: NativeStepRequest,
-		signal: AbortSignal,
-		lazyAntigravity?: boolean,
-	) => Promise<NativeStepResult>>(async () => reply)
+	const engine = vi.fn<
+		(
+			step: NativeStepRequest,
+			signal: AbortSignal,
+			lazyAntigravity?: boolean,
+		) => Promise<NativeStepResult>
+	>(async () => reply)
 	const modern = await listen(createNativeStepServer(controlToken, engine))
 	const legacy = await post(modern, large)
 	expect(legacy.status).toBe(200)
@@ -267,28 +307,42 @@ it("negotiates lazy Antigravity tools only for large catalogs", async () => {
 		[next, expect.any(AbortSignal), true],
 		[small, expect.any(AbortSignal)],
 	])
-	expect(worker.submit.mock.calls.map(([, init]) => new Headers(init?.headers).get(NATIVE_ANTIGRAVITY_LAZY_HEADER))).toEqual(["1", null])
+	expect(
+		worker.submit.mock.calls.map(([, init]) =>
+			new Headers(init?.headers).get(NATIVE_ANTIGRAVITY_LAZY_HEADER),
+		),
+	).toEqual(["1", null])
 
-	const old = await listen(createServer((incoming, response) => {
-		if (incoming.method === "GET") {
-			response.end(JSON.stringify({ protocol: [1, 1], features: [] }))
-			return
-		}
-		response.end(JSON.stringify({ ...reply, protocol: 1 }))
-	}))
+	const old = await listen(
+		createServer((incoming, response) => {
+			if (incoming.method === "GET") {
+				response.end(JSON.stringify({ protocol: [1, 1], features: [] }))
+				return
+			}
+			response.end(JSON.stringify({ ...reply, protocol: 1 }))
+		}),
+	)
 	const oldContainer = await makeWorker(old)
 	expect(await run(oldContainer.native.step(large))).toEqual(reply)
-	expect(new Headers(oldContainer.submit.mock.calls[0]?.[1]?.headers).has(NATIVE_ANTIGRAVITY_LAZY_HEADER)).toBe(false)
+	expect(
+		new Headers(oldContainer.submit.mock.calls[0]?.[1]?.headers).has(
+			NATIVE_ANTIGRAVITY_LAZY_HEADER,
+		),
+	).toBe(false)
 })
 
 it("negotiates once and sends versioned tool steps to the new container", async () => {
-	const steps = vi.fn(async (step: NativeStepRequest) => step.results.length === 0 ? call : reply)
+	const steps = vi.fn(async (step: NativeStepRequest) => (step.results.length === 0 ? call : reply))
 	const origin = await listen(createNativeStepServer(controlToken, steps))
 	const { native, probe, submit } = await makeWorker(origin)
-	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(call)
+	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(
+		call,
+	)
 	expect(await run(native.step(resume))).toEqual(reply)
 	expect(probe).toHaveBeenCalledTimes(1)
-	expect(new Headers(submit.mock.calls[0]?.[1]?.headers).has(NATIVE_STEP_RECEIPT_HEADER)).toBe(false)
+	expect(new Headers(submit.mock.calls[0]?.[1]?.headers).has(NATIVE_STEP_RECEIPT_HEADER)).toBe(
+		false,
+	)
 	expect(submit.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
 		{ ...request, protocol: 1 },
 		{ ...resume, protocol: 1 },
@@ -307,10 +361,12 @@ it("waits for the private receipt acknowledgement before returning the same nati
 	const origin = await listen(createNativeStepServer(controlToken, engine, complete))
 	const { native, submit } = await makeWorker(origin)
 	let returned = false
-	const result = run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken })).then((value) => {
-		returned = true
-		return value
-	})
+	const result = run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken })).then(
+		(value) => {
+			returned = true
+			return value
+		},
+	)
 	try {
 		await Promise.race([
 			arrived.promise,
@@ -338,24 +394,30 @@ it("waits for the private receipt acknowledgement before returning the same nati
 
 it("returns a completed native result if the receipt callback is unavailable", async () => {
 	const engine = vi.fn(async () => reply)
-	const origin = await listen(createNativeStepServer(controlToken, engine, async () => {
-		throw new Error("The fixture dropped the receipt callback.")
-	}))
+	const origin = await listen(
+		createNativeStepServer(controlToken, engine, async () => {
+			throw new Error("The fixture dropped the receipt callback.")
+		}),
+	)
 	const { native, submit } = await makeWorker(origin)
-	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(reply)
+	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(
+		reply,
+	)
 	expect(engine).toHaveBeenCalledOnce()
 	expect(submit).toHaveBeenCalledOnce()
 })
 
 it("probes again when the stored control token changes", async () => {
 	const tokens: Array<string | undefined> = []
-	const origin = await listen(createServer((incoming, outgoing) => {
-		if (incoming.method === "GET") {
-			tokens.push(incoming.headers.authorization)
-			return outgoing.writeHead(404).end()
-		}
-		return outgoing.end(JSON.stringify(reply))
-	}))
+	const origin = await listen(
+		createServer((incoming, outgoing) => {
+			if (incoming.method === "GET") {
+				tokens.push(incoming.headers.authorization)
+				return outgoing.writeHead(404).end()
+			}
+			return outgoing.end(JSON.stringify(reply))
+		}),
+	)
 	const { native, storage } = await makeWorker(origin)
 	expect(await run(native.step(request))).toEqual(reply)
 	storage.set("native-machine-token", "next-control-token")
@@ -369,14 +431,22 @@ it.each([
 	{ status: 405, body: "" },
 	{ status: 200, body: `{"protocol":[2,3],"features":[]}` },
 	{ status: 200, body: `{"protocol":[2,1],"features":[]}` },
-	{ status: 200, body: "{\"protocol\":1}" },
-	{ status: 200, body: " ".repeat(MAX_NATIVE_CAPABILITIES_BYTES) + `{"protocol":[1,1],"features":[]}` },
-])("rejects an invalid or refused capability response before POST ($status)", async ({ status, body }) => {
-	const origin = await listen(createServer((_, response) => response.writeHead(status).end(body)))
-	const { native, submit } = await makeWorker(origin)
-	expect(await run(Effect.flip(native.step(request)))).toMatchObject({ reason: "protocol_unavailable" })
-	expect(submit).not.toHaveBeenCalled()
-})
+	{ status: 200, body: '{"protocol":1}' },
+	{
+		status: 200,
+		body: " ".repeat(MAX_NATIVE_CAPABILITIES_BYTES) + `{"protocol":[1,1],"features":[]}`,
+	},
+])(
+	"rejects an invalid or refused capability response before POST ($status)",
+	async ({ status, body }) => {
+		const origin = await listen(createServer((_, response) => response.writeHead(status).end(body)))
+		const { native, submit } = await makeWorker(origin)
+		expect(await run(Effect.flip(native.step(request)))).toMatchObject({
+			reason: "protocol_unavailable",
+		})
+		expect(submit).not.toHaveBeenCalled()
+	},
+)
 
 it("sends a step once when the response is lost after the engine has received it", async () => {
 	const engine = vi.fn(async () => reply)
@@ -408,7 +478,6 @@ it("rejects missing protocol in a negotiated reply without resubmitting", async 
 	expect(engine).toHaveBeenCalledTimes(1)
 })
 
-
 it.each([
 	request,
 	{ ...request, harness: "claude-code", nativeSession: "00112233-4455-4677-8899-aabbccddeeff" },
@@ -430,19 +499,21 @@ it.each([
 		expect(nextWorker.submit).toHaveBeenCalledTimes(1)
 
 		const bodies: Array<object> = []
-		const old = await listen(createServer(async (incoming, response) => {
-			if (incoming.method === "GET") {
-				response.writeHead(200, { "content-type": "application/json" }).end(
-					JSON.stringify({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] }),
-				)
-				return
-			}
-			incoming.setEncoding("utf8")
-			let body = ""
-			for await (const chunk of incoming) body += chunk
-			bodies.push(JSON.parse(body))
-			response.end(JSON.stringify({ ...reply, protocol: 1 }))
-		}))
+		const old = await listen(
+			createServer(async (incoming, response) => {
+				if (incoming.method === "GET") {
+					response
+						.writeHead(200, { "content-type": "application/json" })
+						.end(JSON.stringify({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] }))
+					return
+				}
+				incoming.setEncoding("utf8")
+				let body = ""
+				for await (const chunk of incoming) body += chunk
+				bodies.push(JSON.parse(body))
+				response.end(JSON.stringify({ ...reply, protocol: 1 }))
+			}),
+		)
 		const previousWorker = await makeWorker(old)
 		expect(await run(Effect.flip(previousWorker.native.step(imageRequest)))).toMatchObject({
 			name: "NativeStepImagesUnsupported",

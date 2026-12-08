@@ -324,7 +324,11 @@ export const lastReported = async (
 	if (segment <= 1) {
 		return { tools: [], mcpErrors: [] }
 	}
-	const previous = await pi.snapshot(PausedUsage, pauseKey(operation, segment - 1), BACKGROUND_CONTEXT)
+	const previous = await pi.snapshot(
+		PausedUsage,
+		pauseKey(operation, segment - 1),
+		BACKGROUND_CONTEXT,
+	)
 	return { tools: previous?.reportedTools ?? [], mcpErrors: previous?.reportedMcpErrors ?? [] }
 }
 

@@ -6,7 +6,9 @@ export const readBoundedBody = async (
 ) => {
 	const reader = message.body?.getReader()
 	if (reader === undefined) return { text: "", bytes: 0 }
-	const cancel = () => { void reader.cancel().catch(() => undefined) }
+	const cancel = () => {
+		void reader.cancel().catch(() => undefined)
+	}
 	const decoder = new TextDecoder("utf-8", { fatal: true })
 	let bytes = 0
 	let text = ""

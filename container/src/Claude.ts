@@ -46,7 +46,11 @@ export interface ClaudeStepRequest {
 	readonly sessionId: string
 	readonly resume: boolean
 	readonly input:
-		| { readonly type: "prompt"; readonly text: string; readonly images?: ReadonlyArray<HarnessImage> }
+		| {
+				readonly type: "prompt"
+				readonly text: string
+				readonly images?: ReadonlyArray<HarnessImage>
+		  }
 		| {
 				readonly type: "tool_result"
 				readonly id: string

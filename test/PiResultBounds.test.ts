@@ -186,7 +186,10 @@ describe("Bounding what a tool result keeps", () => {
 	})
 
 	it("keeps a whole published answer beside the model's note, and marks it cut only to fit a row", () => {
-		const answer = { type: "text" as const, text: "漢".repeat(MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH) }
+		const answer = {
+			type: "text" as const,
+			text: "漢".repeat(MAX_PUBLISHED_TOOL_RESULT_TEXT_LENGTH),
+		}
 		const details = { [MCP_PUBLISHED_KEY]: { content: [answer] } }
 		const note = { type: "text" as const, text: "[The result is left out rather than cut.]" }
 		const kept = boundResult({ output: [note], details })

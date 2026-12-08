@@ -63,9 +63,7 @@ export const disabledBuiltinTools = (config: BuiltinTools): ReadonlyArray<Builti
 export const builtinToolOf = (
 	config: BuiltinTools | undefined,
 	name: string,
-):
-	| { readonly server: string; readonly tool: string; readonly permission: "ask" }
-	| undefined =>
+): { readonly server: string; readonly tool: string; readonly permission: "ask" } | undefined =>
 	config !== undefined && isBuiltinToolName(name) && builtinPermission(config, name) === "ask"
 		? { server: BUILTIN_TOOL_SERVER, tool: name, permission: "ask" }
 		: undefined

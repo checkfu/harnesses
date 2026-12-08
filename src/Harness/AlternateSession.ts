@@ -93,7 +93,9 @@ export interface AlternateSessionOptions {
 
 export interface AlternateHarnessSession extends RelayHarnessSession {
 	/** Read the image limits for this exact pending owner-supplied result, without answering it. */
-	readonly pendingToolResultImages: (toolUseId: string) => Effect.Effect<ToolResultImageSupport | null>
+	readonly pendingToolResultImages: (
+		toolUseId: string,
+	) => Effect.Effect<ToolResultImageSupport | null>
 }
 
 export const makeAlternateSession = (
@@ -103,45 +105,62 @@ export const makeAlternateSession = (
 		const raw = options.state
 		const { storage } = raw
 		const custom = options.custom ?? null
-		const customDigest = custom?.protocol === 2
-			? yield* Effect.promise(() => customEndpointDigest(custom.endpoint))
-			: undefined
+		const customDigest =
+			custom?.protocol === 2
+				? yield* Effect.promise(() => customEndpointDigest(custom.endpoint))
+				: undefined
 		const models = createProviderModels(options.providerConfig)
 		const isExternalCustomV2 = (request: HarnessTurnRequest) =>
-			request.harness === "custom" && custom?.protocol === 2 &&
+			request.harness === "custom" &&
+			custom?.protocol === 2 &&
 			!request.modelId.startsWith(CUSTOM_MANAGED_MODEL_PREFIX)
 		const hasVisionModel = ({ provider, modelId }: HarnessTurnRequest) =>
 			models.getModel(provider, modelId)?.input.includes("image") === true
 		const deepSeekImages = (request: HarnessTurnRequest) =>
-			(request.provider === "deepseek" ? deepSeekDirectAcceptsImages(request.modelId) : hasVisionModel(request))
+			(
+				request.provider === "deepseek"
+					? deepSeekDirectAcceptsImages(request.modelId)
+					: hasVisionModel(request)
+			)
 				? options.deepSeekImages
 				: undefined
 		const maxDeepSeekImages = options.deepSeekImages?.maxInputImages ?? 8
-		const smallToolImageBudget: ToolResultImageSupport = { maxImageChars: MAX_HARNESS_TOOL_IMAGE_CHARS }
-		const toolResultImageSupport = (request: HarnessTurnRequest): ToolResultImageSupport | undefined => {
+		const smallToolImageBudget: ToolResultImageSupport = {
+			maxImageChars: MAX_HARNESS_TOOL_IMAGE_CHARS,
+		}
+		const toolResultImageSupport = (
+			request: HarnessTurnRequest,
+		): ToolResultImageSupport | undefined => {
 			if (request.harness === "deepseek") {
 				return deepSeekImages(request) === undefined ? undefined : { maxImages: maxDeepSeekImages }
 			}
-			if (isAgentHarness(request.harness) && harnessCapabilities[request.harness].images.toolResult) {
+			if (
+				isAgentHarness(request.harness) &&
+				harnessCapabilities[request.harness].images.toolResult
+			) {
 				return hasVisionModel(request) ? smallToolImageBudget : undefined
 			}
 			if (!isExternalCustomV2(request) || customDigest === undefined) return undefined
 			const protocol = readCustomStepProtocol(storage.kv, request.operationId)
-			return protocol?.endpointDigest === customDigest && protocol.images === true ? smallToolImageBudget : undefined
+			return protocol?.endpointDigest === customDigest && protocol.images === true
+				? smallToolImageBudget
+				: undefined
 		}
 		const hasInlineToolImages = (request: HarnessTurnRequest) =>
-			toolResultImageSupport(request) !== undefined || (isAgentHarness(request.harness) &&
-			request.harness !== "pi" &&
-			request.harness !== "deepseek" &&
-			harnessCapabilities[request.harness].images.mcp === "inline-for-vision-model" &&
-			hasVisionModel(request))
+			toolResultImageSupport(request) !== undefined ||
+			(isAgentHarness(request.harness) &&
+				request.harness !== "pi" &&
+				request.harness !== "deepseek" &&
+				harnessCapabilities[request.harness].images.mcp === "inline-for-vision-model" &&
+				hasVisionModel(request))
 		const supportsImageInput = (request: HarnessTurnRequest) =>
-			isExternalCustomV2(request) || (
-				request.harness !== undefined &&
+			isExternalCustomV2(request) ||
+			(request.harness !== undefined &&
 				request.harness !== "pi" &&
 				harnessAcceptsImages(request.harness, "user_message") &&
-				(request.harness === "deepseek" ? deepSeekImages(request) !== undefined : hasVisionModel(request))
-			)
+				(request.harness === "deepseek"
+					? deepSeekImages(request) !== undefined
+					: hasVisionModel(request)))
 		const session = canonicalSessionOf(raw.id.name)
 		if (session === undefined) {
 			return yield* Effect.die(new Error("A session id is required."))
@@ -429,7 +448,11 @@ export const makeAlternateSession = (
 				supportsImageInput,
 				toolResultImageSupport: (request) => {
 					const support = toolResultImageSupport(request)
-					if (support === undefined || !("maxImageChars" in support) || request.harness === "opencode") {
+					if (
+						support === undefined ||
+						!("maxImageChars" in support) ||
+						request.harness === "opencode"
+					) {
 						return support
 					}
 					return { maxImageChars: actions.ownerToolImageRoom(request) }
@@ -476,8 +499,10 @@ export const makeAlternateSession = (
 			pauseUsage: (operation: string, pause: string, segment?: number) =>
 				Effect.sync(() => alternate.pauseUsage(operation, pause, segment)),
 			answerCall: (toolUseId: string, answer: typeof HarnessActionAnswer.Type) =>
-				Effect.flatMap(Effect.sync(() => alternate.answerCall(toolUseId, answer)), (outcome) =>
-					typeof outcome === "string" ? Effect.succeed(outcome) : Effect.fail(outcome),
+				Effect.flatMap(
+					Effect.sync(() => alternate.answerCall(toolUseId, answer)),
+					(outcome) =>
+						typeof outcome === "string" ? Effect.succeed(outcome) : Effect.fail(outcome),
 				),
 			pendingToolResultImages: (toolUseId) =>
 				Effect.sync(() => alternate.pendingToolResultImages(toolUseId)),

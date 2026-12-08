@@ -32,7 +32,13 @@ import type { HarnessTurnRequest } from "./TurnContract.ts"
 import { legacyConnectorDeclarations } from "./LegacyConnectorDiscovery.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
 import { openSteppedHarness } from "./SteppedHarness.ts"
-import type { CustomStepProtocol, SteppedHarnessContext, StepOutcome, StepRequest, ToolCall } from "./SteppedHarness.ts"
+import type {
+	CustomStepProtocol,
+	SteppedHarnessContext,
+	StepOutcome,
+	StepRequest,
+	ToolCall,
+} from "./SteppedHarness.ts"
 import type { RuntimeResponsePreview, StartRuntimePreview } from "./TurnPreviews.ts"
 
 export const CUSTOM_HARNESS_STEP_TIMEOUT_MS = 60_000
@@ -49,9 +55,13 @@ const stringifyRequest = Schema.encodeSync(Schema.fromJsonString(CustomHarnessRe
 const stringifyRequestV2 = Schema.encodeSync(Schema.fromJsonString(CustomHarnessRequestV2))
 const strict = { onExcessProperty: "error" } as const
 const parseResponse = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.Union([CustomHarnessResponse, CustomHarnessResponseV2])), strict,
+	Schema.fromJsonString(Schema.Union([CustomHarnessResponse, CustomHarnessResponseV2])),
+	strict,
 )
-const decodeFrame = Schema.decodeUnknownEffect(Schema.Union([CustomHarnessStreamFrame, CustomHarnessStreamFrameV2]), strict)
+const decodeFrame = Schema.decodeUnknownEffect(
+	Schema.Union([CustomHarnessStreamFrame, CustomHarnessStreamFrameV2]),
+	strict,
+)
 const supportedImage = Schema.is(HarnessImage)
 const encoder = new TextEncoder()
 
@@ -91,7 +101,7 @@ const outcomeOf = (response: ResponseVersion, startedAt?: number): StepOutcome =
 				ok: true,
 				reply: {
 					...(startedAt === undefined ? {} : { response_started_at: startedAt }),
-					thinking: response.version === 2 ? response.thinking ?? null : null,
+					thinking: response.version === 2 ? (response.thinking ?? null) : null,
 					text: response.text,
 					...(response.truncated === true ? { truncated: true as const } : {}),
 					input_tokens: 0,
@@ -124,7 +134,11 @@ const readBody = (body: ReadableStream<Uint8Array>, maximum: number): StepBody =
 		),
 	)
 
-const streamedOutcome = (body: StepBody, preview: RuntimeResponsePreview | undefined, version: 1 | 2) =>
+const streamedOutcome = (
+	body: StepBody,
+	preview: RuntimeResponsePreview | undefined,
+	version: 1 | 2,
+) =>
 	body.pipe(
 		Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
 		Stream.mapEffect((frame) => decodeFrame(frame)),
@@ -173,10 +187,12 @@ const readText = (body: StepBody) =>
 	)
 
 const jsonOutcome = (body: StepBody, version: 1 | 2) =>
-	readText(body).pipe(Effect.map((text) => {
-		const decoded = Option.getOrUndefined(parseResponse(text))
-		return decoded?.version === version ? outcomeOf(decoded) : invalidResponse
-	}))
+	readText(body).pipe(
+		Effect.map((text) => {
+			const decoded = Option.getOrUndefined(parseResponse(text))
+			return decoded?.version === version ? outcomeOf(decoded) : invalidResponse
+		}),
+	)
 
 const readResponse = async (
 	response: Response,
@@ -197,7 +213,9 @@ const readResponse = async (
 			return invalidResponse
 		}
 		const source = readBody(body, MAX_CUSTOM_HARNESS_RESPONSE_BYTES)
-		const read = streamed ? streamedOutcome(source, startPreview(), version) : jsonOutcome(source, version)
+		const read = streamed
+			? streamedOutcome(source, startPreview(), version)
+			: jsonOutcome(source, version)
 		return await Effect.runPromise(
 			read.pipe(
 				Effect.catch((error) =>
@@ -213,7 +231,9 @@ const readResponse = async (
 }
 
 const discoverProtocol = async (
-	options: StepHttpEndpoint, model: string, signal: AbortSignal,
+	options: StepHttpEndpoint,
+	model: string,
+	signal: AbortSignal,
 ): Promise<CustomStepProtocol | null> => {
 	const advertised = await discoverCustomHarnessCapabilities(options, signal)
 	if (advertised === null || !advertised.versions.includes(2)) {
@@ -231,22 +251,34 @@ const discoverProtocol = async (
 }
 
 const requestBodyV2 = (
-	options: StepHttpEndpoint, request: StepRequest, turn: HarnessTurnRequest, protocol: CustomStepProtocol,
+	options: StepHttpEndpoint,
+	request: StepRequest,
+	turn: HarnessTurnRequest,
+	protocol: CustomStepProtocol,
 ) => {
 	const legacy = legacyConnectorDeclarations(request.tools)
 	const calls = request.tool_results.filter(({ name }) => !legacy.has(name)).map(({ id }) => id)
-	const projected = protocol.images === true && calls.length > 0 ? options.stepToolImages?.(turn, calls) : undefined
+	const projected =
+		protocol.images === true && calls.length > 0 ? options.stepToolImages?.(turn, calls) : undefined
 	const toolResults = request.tool_results.map((result) => {
 		const images = projected?.get(result.id)
 		if (images === undefined) return result
-		const retained = images.content.filter((part): part is HarnessToolImage =>
-			part.type === "image" && supportedImage({ data: part.data, media_type: part.mimeType }))
-		const truncated = result.truncated === true || images.truncated ||
+		const retained = images.content.filter(
+			(part): part is HarnessToolImage =>
+				part.type === "image" && supportedImage({ data: part.data, media_type: part.mimeType }),
+		)
+		const truncated =
+			result.truncated === true ||
+			images.truncated ||
 			retained.length !== images.content.filter(({ type }) => type === "image").length
-		const content = retained.length > 0
-			? interleaveToolImages(images.content, retained, result.text.length)
-				.map((part) => part.type === "text" ? part : { type: part.type, data: part.data, media_type: part.mimeType })
-			: undefined
+		const content =
+			retained.length > 0
+				? interleaveToolImages(images.content, retained, result.text.length).map((part) =>
+						part.type === "text"
+							? part
+							: { type: part.type, data: part.data, media_type: part.mimeType },
+					)
+				: undefined
 		return {
 			...result,
 			...(truncated ? { truncated: true as const } : {}),
@@ -275,10 +307,19 @@ const postStep = async (
 		stepSignal.throwIfAborted()
 		const send = options.send ?? fetch
 		if (protocol === undefined && hasImages(turn.images)) {
-			return failedHarnessTurn("custom_harness_protocol_unavailable", "The custom harness needs protocol version 2 to accept images.")
+			return failedHarnessTurn(
+				"custom_harness_protocol_unavailable",
+				"The custom harness needs protocol version 2 to accept images.",
+			)
 		}
-		const body = protocol === undefined ? requestBody(request) : requestBodyV2(options, request, turn, protocol)
-		const maximum = protocol === undefined ? MAX_CUSTOM_HARNESS_REQUEST_BYTES : MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES
+		const body =
+			protocol === undefined
+				? requestBody(request)
+				: requestBodyV2(options, request, turn, protocol)
+		const maximum =
+			protocol === undefined
+				? MAX_CUSTOM_HARNESS_REQUEST_BYTES
+				: MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES
 		if (encoder.encode(body).byteLength > maximum) return requestLimit
 		const response = await send(options.endpoint, {
 			method: "POST",
@@ -296,7 +337,9 @@ const postStep = async (
 			return unavailable
 		}
 		return await readResponse(
-			response, stepSignal, () => options.startPreview?.(request.operation_id),
+			response,
+			stepSignal,
+			() => options.startPreview?.(request.operation_id),
 			protocol?.version ?? CUSTOM_HARNESS_VERSION,
 		)
 	} catch {
@@ -319,14 +362,19 @@ const toolResult = (
 ): CustomHarnessToolResult => {
 	const parts = result.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
 	const fullText = parts.join("\n")
-	const text = truncateText(fullText, protocol === undefined ? MAX_CUSTOM_HARNESS_TOOL_RESULT_LENGTH : MAX_TOOL_RESULT_TEXT_LENGTH)
+	const text = truncateText(
+		fullText,
+		protocol === undefined ? MAX_CUSTOM_HARNESS_TOOL_RESULT_LENGTH : MAX_TOOL_RESULT_TEXT_LENGTH,
+	)
 	return {
 		id: call.id,
 		name: call.name,
 		arguments: call.arguments,
 		text,
 		is_error: result.isError,
-		...(!truncated && text === fullText && (protocol?.images === true || parts.length === result.content.length)
+		...(!truncated &&
+		text === fullText &&
+		(protocol?.images === true || parts.length === result.content.length)
 			? {}
 			: { truncated: true }),
 	}
@@ -336,14 +384,19 @@ export const openCustomHarness = (options: SteppedHarnessContext & StepHttpEndpo
 	openSteppedHarness(options, {
 		kind: "custom",
 		maximumCalls: MAX_CUSTOM_HARNESS_TOOL_CALLS,
-		...(options.protocol === 2 ? {
-			prepareProtocol: (signal: AbortSignal) => discoverProtocol(options, options.first.modelId, signal),
-		} : {}),
+		...(options.protocol === 2
+			? {
+					prepareProtocol: (signal: AbortSignal) =>
+						discoverProtocol(options, options.first.modelId, signal),
+				}
+			: {}),
 		validateProtocol: async ({ endpointDigest: saved }) =>
-			options.protocol === 2 && saved === await customEndpointDigest(options.endpoint),
-		fits: (request, protocol) => protocol === undefined
-			? encoder.encode(requestBody(request)).byteLength <= MAX_CUSTOM_HARNESS_REQUEST_BYTES
-			: encoder.encode(JSON.stringify(request)).byteLength <= MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES,
-		exchange: (request, turn, signal, _segment, _receipt, protocol) => postStep(options, request, signal, turn, protocol),
+			options.protocol === 2 && saved === (await customEndpointDigest(options.endpoint)),
+		fits: (request, protocol) =>
+			protocol === undefined
+				? encoder.encode(requestBody(request)).byteLength <= MAX_CUSTOM_HARNESS_REQUEST_BYTES
+				: encoder.encode(JSON.stringify(request)).byteLength <= MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES,
+		exchange: (request, turn, signal, _segment, _receipt, protocol) =>
+			postStep(options, request, signal, turn, protocol),
 		toolResult,
 	})

@@ -19,15 +19,13 @@ const search = (
 	description: "",
 	method: "get",
 	path: "/search",
-	parameters: Object.keys(properties).map(
-		(name): OpenApiParameter => ({
-			name,
-			in: "query",
-			required: false,
-			style: name === deepObject ? "deepObject" : "form",
-			explode: true,
-		}),
-	),
+	parameters: Object.keys(properties).map((name): OpenApiParameter => ({
+		name,
+		in: "query",
+		required: false,
+		style: name === deepObject ? "deepObject" : "form",
+		explode: true,
+	})),
 	input_schema: {
 		type: "object",
 		properties: { query: { type: "object", properties } },
@@ -36,14 +34,13 @@ const search = (
 })
 
 describe("OpenAPI addresses", () => {
-	it.each([
-		"https://api.example.com/v1?",
-		"https://api.example.com/v1#",
-		"https://127.0.0.1/v1",
-	])("refuses a base URL outside the SDK contract: %s", async (url) => {
-		const result = await Effect.runPromise(Effect.result(buildRequest(search({}), {}, url)))
-		expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "invalid_base_url" } })
-	})
+	it.each(["https://api.example.com/v1?", "https://api.example.com/v1#", "https://127.0.0.1/v1"])(
+		"refuses a base URL outside the SDK contract: %s",
+		async (url) => {
+			const result = await Effect.runPromise(Effect.result(buildRequest(search({}), {}, url)))
+			expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "invalid_base_url" } })
+		},
+	)
 
 	it("accepts a public IP for an operation and requires a named host for document import", async () => {
 		const url = "https://1.1.1.1/v1"

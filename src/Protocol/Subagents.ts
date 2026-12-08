@@ -12,10 +12,7 @@ export const MAX_SUBAGENT_TOOL_ROUNDS = 32
 
 /** Another agent the model can delegate to: its own prompt, model, effort and built-in tools. */
 export const SubagentAgent = Schema.Struct({
-	name: Schema.String.check(
-		Schema.isMinLength(1),
-		Schema.isMaxLength(MAX_SUBAGENT_NAME_LENGTH),
-	),
+	name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_SUBAGENT_NAME_LENGTH)),
 	description: Schema.optionalKey(
 		Schema.String.check(Schema.isMaxLength(MAX_SUBAGENT_DESCRIPTION_LENGTH)),
 	),

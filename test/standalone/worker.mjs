@@ -33,9 +33,10 @@ const endpoint = "https://harness.example.com/step"
 const token = "fixture-service-token"
 const credentialReference = "customer-vault/model-key"
 const decodeRequest = Schema.decodeUnknownSync(CustomHarnessRequest)
-const decodeVersionedRequest = Schema.decodeUnknownSync(Schema.Union([
-	CustomHarnessRequest, CustomHarnessRequestV2,
-]), { onExcessProperty: "error" })
+const decodeVersionedRequest = Schema.decodeUnknownSync(
+	Schema.Union([CustomHarnessRequest, CustomHarnessRequestV2]),
+	{ onExcessProperty: "error" },
+)
 const decodeUsageAdmission = Schema.decodeUnknownSync(ModelUsageCalls.beginModelUsage.args)
 const decodeUsageSettlement = Schema.decodeUnknownSync(ModelUsageCalls.settleModelUsage.args)
 const decodeAnswer = Schema.decodeUnknownSync(
@@ -393,36 +394,58 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 				providerConfig,
 				deepSeek: { key: "fixture-model-key", baseUrl: "https://provider.invalid" },
 				openRouter: { key: "fixture-model-key", baseUrl: "https://provider.invalid" },
-				...(name.startsWith("deepseek-vision-mcp-") ? {
-					workspace: () => ({
-						...workspace(),
-						saveToolResultFiles: async (_turn, files) => {
-							state.storage.kv.put("mcp-image-files", files.map(({ name, content }) => ({
-								name, bytes: typeof content === "string" ? content : [...content],
-							})))
-							return true
-						},
-					}),
-					createMcp: () => ({
-						publish: () => true,
-						discover: async () => {},
-						mcpErrors: () => [],
-						managedTools: () => [{
-							name: mcpImageName, publicName: mcpImageName, server: "fixture",
-							description: "Get a connector image.", parameters: { type: "object" },
-							outputSchema: undefined, permission: "allow",
-							execute: async () => {
-								const calls = Number(state.storage.kv.get("mcp-image-calls") ?? 0)
-								state.storage.kv.put("mcp-image-calls", calls + 1)
-								return { ok: true, isError: false, content: [
-									{ type: "text", text: "The connector image." },
-									{ type: "image", mimeType: deepSeekImage.media_type, data: deepSeekImage.data },
-								] }
-							},
-						}],
-					}),
-				} : {}),
-				...(deepSeekImages !== undefined && name.startsWith("deepseek-vision") && !name.endsWith("-no-binding")
+				...(name.startsWith("deepseek-vision-mcp-")
+					? {
+							workspace: () => ({
+								...workspace(),
+								saveToolResultFiles: async (_turn, files) => {
+									state.storage.kv.put(
+										"mcp-image-files",
+										files.map(({ name, content }) => ({
+											name,
+											bytes: typeof content === "string" ? content : [...content],
+										})),
+									)
+									return true
+								},
+							}),
+							createMcp: () => ({
+								publish: () => true,
+								discover: async () => {},
+								mcpErrors: () => [],
+								managedTools: () => [
+									{
+										name: mcpImageName,
+										publicName: mcpImageName,
+										server: "fixture",
+										description: "Get a connector image.",
+										parameters: { type: "object" },
+										outputSchema: undefined,
+										permission: "allow",
+										execute: async () => {
+											const calls = Number(state.storage.kv.get("mcp-image-calls") ?? 0)
+											state.storage.kv.put("mcp-image-calls", calls + 1)
+											return {
+												ok: true,
+												isError: false,
+												content: [
+													{ type: "text", text: "The connector image." },
+													{
+														type: "image",
+														mimeType: deepSeekImage.media_type,
+														data: deepSeekImage.data,
+													},
+												],
+											}
+										},
+									},
+								],
+							}),
+						}
+					: {}),
+				...(deepSeekImages !== undefined &&
+				name.startsWith("deepseek-vision") &&
+				!name.endsWith("-no-binding")
 					? { deepSeekImages: { binding: deepSeekImages, maxInputImages: 10 } }
 					: {}),
 			}
@@ -440,9 +463,15 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 
 export class Session extends DurableObject {
 	/** @type {Promise<import("@checkfu/harnesses").RelayHarnessSession>} */
-	#session = Effect.runPromise(makeHarnessSession(
-		sessionOptions(this.ctx, async (request) => (await this.#session).fetch(request), this.env.IMAGES),
-	))
+	#session = Effect.runPromise(
+		makeHarnessSession(
+			sessionOptions(
+				this.ctx,
+				async (request) => (await this.#session).fetch(request),
+				this.env.IMAGES,
+			),
+		),
+	)
 
 	/**
 	 * @override
@@ -491,15 +520,23 @@ export class Session extends DurableObject {
 		}
 		if (pathname.endsWith("/answer")) {
 			const { id, answer } = decodeAnswer(await request.json())
-			return Effect.runPromise(session.answerCall(id, answer).pipe(Effect.match({
-				onSuccess: (value) => Response.json(value),
-				onFailure: ({ error_type }) => Response.json({ error_type }, { status: 422 }),
-			})))
+			return Effect.runPromise(
+				session.answerCall(id, answer).pipe(
+					Effect.match({
+						onSuccess: (value) => Response.json(value),
+						onFailure: ({ error_type }) => Response.json({ error_type }, { status: 422 }),
+					}),
+				),
+			)
 		}
 		if (pathname.endsWith("/pending-result-images")) {
 			const id = new URL(request.url).searchParams.get("id")
-			if (id === null || !("pendingToolResultImages" in session) ||
-				typeof session.pendingToolResultImages !== "function") return new Response(null, { status: 404 })
+			if (
+				id === null ||
+				!("pendingToolResultImages" in session) ||
+				typeof session.pendingToolResultImages !== "function"
+			)
+				return new Response(null, { status: 404 })
 			return Response.json(await Effect.runPromise(session.pendingToolResultImages(id)))
 		}
 		if (pathname.endsWith("/recover")) {

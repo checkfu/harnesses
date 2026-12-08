@@ -10,9 +10,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { text } from "node:stream/consumers"
 import { it } from "node:test"
-import { hostNoteReply, hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
+import {
+	hostNoteReply,
+	hostNoteResult,
+} from "../../test/standalone/conformance/host-tool-result.ts"
 import { runClaudeStep } from "../src/Claude.ts"
-import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } from "./NativeDiscovery.ts"
+import {
+	assertNoAmbientDiscovery,
+	plantAmbientDiscovery,
+	useAmbientDiscovery,
+} from "./NativeDiscovery.ts"
 
 const model = "claude-sonnet-4-6"
 const token = "test-model-route-token"
@@ -23,16 +30,24 @@ const lookups = ["42", "43", "44"].map((order) => ({
 	arguments: { order },
 	receipt: hostNoteResult(order),
 }))
-const oversizedLookup = { id: "toolu_oversized_receipt", arguments: { order: "x".repeat(17_000) }, receipt: "" }
+const oversizedLookup = {
+	id: "toolu_oversized_receipt",
+	arguments: { order: "x".repeat(17_000) },
+	receipt: "",
+}
 const reply = hostNoteReply
 const image = {
 	media_type: "image/png",
 	data: "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDMKIQlcg0gBg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAcei748l92fnvEAAAAASUVORK5CYII=",
 } as const
-const fixtureMessages = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({
-	role: Schema.String,
-	content: Schema.Array(Schema.JsonObject),
-})))
+const fixtureMessages = Schema.decodeUnknownSync(
+	Schema.Array(
+		Schema.Struct({
+			role: Schema.String,
+			content: Schema.Array(Schema.JsonObject),
+		}),
+	),
+)
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
 
 const sendJson = (response: ServerResponse, value: unknown) => {
@@ -180,9 +195,10 @@ for (const mode of ["text", "text and image", "image only"] as const) {
 					const attachments = messages
 						.filter(({ role }) => role === "user")
 						.flatMap(({ content }) => content.filter(({ type }) => type === "image"))
-					assert.deepEqual(attachments, mode === "text" ? [] : [
-						{ type: "image", source: { type: "base64", ...image } },
-					])
+					assert.deepEqual(
+						attachments,
+						mode === "text" ? [] : [{ type: "image", source: { type: "base64", ...image } }],
+					)
 					const requestIndex = providerRequests.length
 					providerRequests.push(raw)
 					if (refusesOversized && requestIndex === 0) {
@@ -191,9 +207,12 @@ for (const mode of ["text", "text and image", "image only"] as const) {
 					}
 					const step = requestIndex - Number(refusesOversized)
 					if (refusesOversized && step === 0) {
-						const refusal = messages.flatMap(({ content }) => content).find(
-							(part) => part["type"] === "tool_result" && part["tool_use_id"] === oversizedLookup.id,
-						)
+						const refusal = messages
+							.flatMap(({ content }) => content)
+							.find(
+								(part) =>
+									part["type"] === "tool_result" && part["tool_use_id"] === oversizedLookup.id,
+							)
 						assert.ok(refusal)
 						assert.equal(refusal?.["is_error"], true)
 						assert.match(JSON.stringify(refusal), /over 16384 characters/u)

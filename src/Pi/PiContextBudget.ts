@@ -23,8 +23,7 @@ export const capOutputTokens = <M extends Models>(models: M): M => {
 	const bounded: M = {
 		...models,
 		stream: (model, context, options) => models.stream(capped(model), context, options),
-		streamSimple: (model, context, options) =>
-			models.streamSimple(capped(model), context, options),
+		streamSimple: (model, context, options) => models.streamSimple(capped(model), context, options),
 		complete: (model, context, options) => bounded.stream(model, context, options).result(),
 		completeSimple: (model, context, options) =>
 			bounded.streamSimple(model, context, options).result(),

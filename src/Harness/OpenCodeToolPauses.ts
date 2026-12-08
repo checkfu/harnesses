@@ -81,10 +81,12 @@ const markerOf = ({ result }: OpenCodeToolResult): string | undefined => {
 }
 
 type RecoveredTool = Extract<HarnessToolOutcome, { kind: "result" }>
-const interruptedResult = Schema.is(Schema.Struct({
-	type: Schema.Literal("error"),
-	value: Schema.Struct({ error: Schema.Struct({ type: Schema.Literal("aborted") }) }),
-}))
+const interruptedResult = Schema.is(
+	Schema.Struct({
+		type: Schema.Literal("error"),
+		value: Schema.Struct({ error: Schema.Struct({ type: Schema.Literal("aborted") }) }),
+	}),
+)
 const hasToolInput = Schema.is(Schema.JsonObject)
 
 export const recoverOpenCodeTools = async (
@@ -92,7 +94,9 @@ export const recoverOpenCodeTools = async (
 	boundary: string,
 	messageOwner: (id: string | undefined) => string | undefined,
 	recover: (owner: string, call: WorkspaceToolCall) => Promise<RecoveredTool | undefined>,
-): Promise<{ assistant?: string; recovered: ReadonlyMap<OpenCodeToolResult, RecoveredTool> } | undefined> => {
+): Promise<
+	{ assistant?: string; recovered: ReadonlyMap<OpenCodeToolResult, RecoveredTool> } | undefined
+> => {
 	let owner: string | undefined
 	let assistant: Extract<SessionRequest["messages"][number], { role: "assistant" }> | undefined
 	let lastToolAssistant: string | undefined
@@ -111,14 +115,19 @@ export const recoverOpenCodeTools = async (
 			if (owner === boundary) lastToolAssistant = assistant.id
 			for (const part of message.content) {
 				if (!interruptedResult(part.result)) continue
-				const calls = assistant.content.filter((entry) =>
-					entry.type === "tool-call" && entry.id === part.id && entry.name === part.name)
+				const calls = assistant.content.filter(
+					(entry) => entry.type === "tool-call" && entry.id === part.id && entry.name === part.name,
+				)
 				const call = calls[0]
 				if (calls.length !== 1 || call?.type !== "tool-call" || !hasToolInput(call.input)) {
 					if (owner !== boundary) continue
 					throw new Error("OpenCode could not identify the interrupted tool call.")
 				}
-				const outcome = await recover(owner, { id: `${assistant.id}:${part.id}`, name: part.name, arguments: call.input })
+				const outcome = await recover(owner, {
+					id: `${assistant.id}:${part.id}`,
+					name: part.name,
+					arguments: call.input,
+				})
 				if (outcome === undefined) {
 					if (owner !== boundary) continue
 					throw new Error("OpenCode could not recover the interrupted tool receipt.")
@@ -216,9 +225,10 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 				const content = openCodeToolContent(result, repair?.truncated)
 				const restored: OpenCodeToolResult = {
 					...part,
-					result: typeof content === "string"
-						? { type: result.isError ? "error" : "text", value: content }
-						: { type: "content", value: content },
+					result:
+						typeof content === "string"
+							? { type: result.isError ? "error" : "text", value: content }
+							: { type: "content", value: content },
 				}
 				if (typeof content !== "string" && result.isError) imageErrors.add(restored)
 				return restored

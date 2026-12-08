@@ -1,6 +1,9 @@
 import { expect, it, vi } from "vitest"
 import { makeHarnessUsageReceipts } from "../src/Harness/HarnessUsageReceipts.ts"
-import { openCodeImageFingerprint, openCodeProviderToolId } from "../src/Harness/OpenCodeImageResults.ts"
+import {
+	openCodeImageFingerprint,
+	openCodeProviderToolId,
+} from "../src/Harness/OpenCodeImageResults.ts"
 import { openCodeRequestUsage } from "../src/Harness/OpenCodeRequestUsage.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 import { ModelSpendRefused } from "../src/Pi/ModelUsageCalls.ts"
@@ -72,14 +75,24 @@ const providerMessage = (reason: string) =>
 it("restores only the matching image error and never forwards private request metadata", async () => {
 	const id = openCodeProviderToolId("tool:legacy.🐝")
 	expect(id).toBe("tool_legacy___")
-	const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw==" } }
-	const error = { type: "tool_result", tool_use_id: id, content: [{ type: "text", text: "Failed." }, image] }
+	const image = {
+		type: "image",
+		source: { type: "base64", media_type: "image/png", data: "iVBORw==" },
+	}
+	const error = {
+		type: "tool_result",
+		tool_use_id: id,
+		content: [{ type: "text", text: "Failed." }, image],
+	}
 	const success = { ...error, content: [{ type: "text", text: "Read." }, image] }
 	const match = await openCodeImageFingerprint(id, [
 		{ type: "text", text: "Failed." },
 		{ type: "file", mime: "image/png", uri: "data:image/png;base64,iVBORw==" },
 	])
-	const compacted = { role: "user", content: [{ type: "text", text: "Earlier tool reported: Failed." }] }
+	const compacted = {
+		role: "user",
+		content: [{ type: "text", text: "Earlier tool reported: Failed." }],
+	}
 	const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
 	const relay = transport(record)
 	const sent: unknown[] = []
@@ -87,19 +100,23 @@ it("restores only the matching image error and never forwards private request me
 		sent.push(await new Request(input).json())
 		return providerMessage("end_turn")
 	})
-	const send = (messages: unknown[], signal?: AbortSignal) => relay.fetch(new Request(endpoint, {
-		method: "POST",
-		...(signal === undefined ? {} : { signal }),
-		body: JSON.stringify({
-			model: owner.modelId,
-			stream: true,
-			metadata: { user_id: JSON.stringify([message, [match]]) },
-			messages,
-		}),
-	}))
+	const send = (messages: unknown[], signal?: AbortSignal) =>
+		relay.fetch(
+			new Request(endpoint, {
+				method: "POST",
+				...(signal === undefined ? {} : { signal }),
+				body: JSON.stringify({
+					model: owner.modelId,
+					stream: true,
+					metadata: { user_id: JSON.stringify([message, [match]]) },
+					messages,
+				}),
+			}),
+		)
 	try {
-		await expect(send([{ role: "user", content: [error, error] }]))
-			.rejects.toThrow("ambiguous image tool results")
+		await expect(send([{ role: "user", content: [error, error] }])).rejects.toThrow(
+			"ambiguous image tool results",
+		)
 		expect(record.begin).not.toHaveBeenCalled()
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
@@ -113,8 +130,9 @@ it("restores only the matching image error and never forwards private request me
 		const pending = send([{ role: "user", content: [error] }], signal.signal)
 		try {
 			await entered.promise
-			await expect(send([{ role: "user", content: [success, error] }]))
-				.rejects.toThrow("could not account for another request")
+			await expect(send([{ role: "user", content: [success, error] }])).rejects.toThrow(
+				"could not account for another request",
+			)
 			expect(record.begin).not.toHaveBeenCalled()
 			signal.abort()
 			release.resolve()
@@ -128,7 +146,11 @@ it("restores only the matching image error and never forwards private request me
 		await (await send([{ role: "user", content: [success, error] }])).text()
 		await (await send([compacted])).text()
 		expect(sent).toEqual([
-			{ model: owner.modelId, stream: true, messages: [{ role: "user", content: [success, { ...error, is_error: true }] }] },
+			{
+				model: owner.modelId,
+				stream: true,
+				messages: [{ role: "user", content: [success, { ...error, is_error: true }] }],
+			},
 			{ model: owner.modelId, stream: true, messages: [compacted] },
 		])
 	} finally {
@@ -206,7 +228,9 @@ it("retains a confirmed provider refusal on reopen and only allows the next turn
 	const metadata = JSON.stringify([message, [], "assistant-that-called-the-tool"])
 	try {
 		const original = transport(record, storage)
-		expect(await (await original.fetch(request(undefined, metadata))).text()).toContain('"stop_reason":"refusal"')
+		expect(await (await original.fetch(request(undefined, metadata))).text()).toContain(
+			'"stop_reason":"refusal"',
+		)
 		const restarted = transport(record, storage, [owner, next])
 		expect(restarted.endingOf(message)).toEqual({
 			type: "refusal",
@@ -321,9 +345,11 @@ it.each(["before admission", "before dispatch"])(
 		const storage = receiptStorage()
 		let limited = stage === "before admission"
 		if (!limited) {
-			storage.sync.mockImplementationOnce(async () => {}).mockImplementationOnce(async () => {
-				limited = true
-			})
+			storage.sync
+				.mockImplementationOnce(async () => {})
+				.mockImplementationOnce(async () => {
+					limited = true
+				})
 		}
 		const begin = vi.fn<ModelUsageRecorder["begin"]>(async () => {})
 		const settle = vi.fn(async () => {})
@@ -331,7 +357,9 @@ it.each(["before admission", "before dispatch"])(
 		const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null))
 		try {
 			const relay = openTransport(receipts.openCode, storage, [owner], undefined, () => limited)
-			await expect(relay.fetch(request())).rejects.toThrow("The harness reached its tool call limit.")
+			await expect(relay.fetch(request())).rejects.toThrow(
+				"The harness reached its tool call limit.",
+			)
 			expect(fetcher).not.toHaveBeenCalled()
 			if (stage === "before admission") {
 				expect(begin).not.toHaveBeenCalled()

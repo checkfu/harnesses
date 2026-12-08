@@ -5,7 +5,13 @@ import {
 	nativeStepReceiptToken,
 } from "@checkfu/harnesses/native-protocol"
 
-export const nativeReceiptCases = ["native-receipt", "native-uncertain", "native-legacy", "native-tool", "native-tool-rollback"]
+export const nativeReceiptCases = [
+	"native-receipt",
+	"native-uncertain",
+	"native-legacy",
+	"native-tool",
+	"native-tool-rollback",
+]
 export const nativeFixtureRequest = {
 	operationId: "turn:1",
 	turn: 1,
@@ -32,8 +38,12 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 	const { storage } = ctx
 	const toolMode = mode === "native-tool" || mode === "native-tool-rollback"
 	/** @typedef {{ calls: number, dispatches: number, callbacks: number[] }} Fixture */
-	const fixture = () => /** @type {Fixture | undefined} */ (storage.kv.get("native-fixture")) ??
-		{ calls: 0, dispatches: 0, callbacks: [] }
+	const fixture = () =>
+		/** @type {Fixture | undefined} */ (storage.kv.get("native-fixture")) ?? {
+			calls: 0,
+			dispatches: 0,
+			callbacks: [],
+		}
 	return {
 		harness: "grok-build",
 		providerConfig: {
@@ -43,13 +53,18 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 					? async () => {
 							const current = fixture()
 							storage.kv.put("native-fixture", { ...current, dispatches: current.dispatches + 1 })
-							const delta = toolMode ? {
-								content: afterTool,
-								...(current.dispatches === 0
-									? { reasoning: "I need the report.", reasoning_content: "An alias must not be repeated." }
-									: { reasoning_content: "The approved tool returned the report." }),
-								reasoning_details: [{ type: "reasoning.encrypted", data: "Opaque payload." }],
-							} : { refusal }
+							const delta = toolMode
+								? {
+										content: afterTool,
+										...(current.dispatches === 0
+											? {
+													reasoning: "I need the report.",
+													reasoning_content: "An alias must not be repeated.",
+												}
+											: { reasoning_content: "The approved tool returned the report." }),
+										reasoning_details: [{ type: "reasoning.encrypted", data: "Opaque payload." }],
+									}
+								: { refusal }
 							const body =
 								frame({ choices: [{ index: 0, delta, finish_reason: null }] }) +
 								frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
@@ -62,17 +77,22 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 		nativeStep: async (step, signal) => {
 			const current = fixture()
 			storage.kv.put("native-fixture", { ...current, calls: current.calls + 1 })
-			const headers = { authorization: `Bearer ${step.relayToken}`, "content-type": "application/json" }
-			const model = await relay(new Request(`${NATIVE_RELAY_ORIGIN}/v1/chat/completions`, {
-				method: "POST",
-				headers,
-				body: JSON.stringify({
-					model: step.model,
-					messages: [{ role: "user", content: step.input }],
-					stream: true,
+			const headers = {
+				authorization: `Bearer ${step.relayToken}`,
+				"content-type": "application/json",
+			}
+			const model = await relay(
+				new Request(`${NATIVE_RELAY_ORIGIN}/v1/chat/completions`, {
+					method: "POST",
+					headers,
+					body: JSON.stringify({
+						model: step.model,
+						messages: [{ role: "user", content: step.input }],
+						stream: true,
+					}),
+					signal,
 				}),
-				signal,
-			}))
+			)
 			if (!model.ok || !(await model.text()).includes(toolMode ? afterTool : refusal)) {
 				throw new Error("The fixture model did not complete the expected response.")
 			}
@@ -87,12 +107,20 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 			if (mode === "native-receipt" || toolMode) {
 				const result = toolMode ? tool : { type: "reply", text: "Engine placeholder." }
 				/** @param {string | undefined} [token] */
-				const confirm = async (token) => (await relay(new Request(`${NATIVE_RELAY_ORIGIN}/step-receipt`, {
-					method: "POST",
-					headers: token === undefined ? headers : { ...headers, [NATIVE_STEP_RECEIPT_HEADER]: token },
-					body: JSON.stringify({ ...result, protocol: NATIVE_STEP_PROTOCOL }),
-					signal,
-				}))).status
+				const confirm = async (token) =>
+					(
+						await relay(
+							new Request(`${NATIVE_RELAY_ORIGIN}/step-receipt`, {
+								method: "POST",
+								headers:
+									token === undefined
+										? headers
+										: { ...headers, [NATIVE_STEP_RECEIPT_HEADER]: token },
+								body: JSON.stringify({ ...result, protocol: NATIVE_STEP_PROTOCOL }),
+								signal,
+							}),
+						)
+					).status
 				callbacks.push(await confirm(), await confirm(crypto.randomUUID()))
 				const token = step[nativeStepReceiptToken]
 				if (token === undefined) throw new Error("The fixture did not receive a completion token.")

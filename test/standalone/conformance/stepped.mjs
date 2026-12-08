@@ -29,10 +29,35 @@ const unattended = { approvals: "refuse", custom_tools: "refuse" }
 
 const approvalCases = [
 	{ id: "approve", tool: read, answer: approve, executions: 1, result: /Report read\./u },
-	{ id: "deny", tool: read, answer: deny, executions: 0, result: /The owner declined this report\./u, isError: true },
-	{ id: "held-result", tool: external, answer: supply, executions: 0, result: /Owner supplied the held report\./u },
-	{ id: "unattended-approval", tool: read, executions: 0, result: /approval.*(?:automation|unattended)/iu, isError: true },
-	{ id: "unattended-result", tool: external, executions: 0, result: /result.*(?:automation|unattended)/iu, isError: true },
+	{
+		id: "deny",
+		tool: read,
+		answer: deny,
+		executions: 0,
+		result: /The owner declined this report\./u,
+		isError: true,
+	},
+	{
+		id: "held-result",
+		tool: external,
+		answer: supply,
+		executions: 0,
+		result: /Owner supplied the held report\./u,
+	},
+	{
+		id: "unattended-approval",
+		tool: read,
+		executions: 0,
+		result: /approval.*(?:automation|unattended)/iu,
+		isError: true,
+	},
+	{
+		id: "unattended-result",
+		tool: external,
+		executions: 0,
+		result: /result.*(?:automation|unattended)/iu,
+		isError: true,
+	},
 ]
 
 const approvalPrompt = ({ id }) => `Run the stepped approval fixture ${id}.`
@@ -45,14 +70,50 @@ const imageReply = "Inspected the stepped fixture image."
 const steppedTurn = (harness, number, text) => {
 	switch (harness) {
 		case "custom":
-			return { harness, operationId: turnOperationId(number), turn: number, provider: "custom", modelId: "conformance", system: null, text, unpublishedOperationIds: [] }
+			return {
+				harness,
+				operationId: turnOperationId(number),
+				turn: number,
+				provider: "custom",
+				modelId: "conformance",
+				system: null,
+				text,
+				unpublishedOperationIds: [],
+			}
 		case "codex":
-			return { harness, operationId: turnOperationId(number), turn: number, provider: "openai", modelId: "gpt-5.4", system: null, text, unpublishedOperationIds: [] }
+			return {
+				harness,
+				operationId: turnOperationId(number),
+				turn: number,
+				provider: "openai",
+				modelId: "gpt-5.4",
+				system: null,
+				text,
+				unpublishedOperationIds: [],
+			}
 		case "claude-code":
-			return { harness, operationId: turnOperationId(number), turn: number, provider: "anthropic", modelId: "claude-sonnet-4-6", system: null, text, unpublishedOperationIds: [] }
+			return {
+				harness,
+				operationId: turnOperationId(number),
+				turn: number,
+				provider: "anthropic",
+				modelId: "claude-sonnet-4-6",
+				system: null,
+				text,
+				unpublishedOperationIds: [],
+			}
 		case "antigravity":
 		case "grok-build":
-			return { harness, operationId: turnOperationId(number), turn: number, provider: "openrouter", modelId: "openrouter/deepseek/deepseek-v4-flash", system: null, text, unpublishedOperationIds: [] }
+			return {
+				harness,
+				operationId: turnOperationId(number),
+				turn: number,
+				provider: "openrouter",
+				modelId: "openrouter/deepseek/deepseek-v4-flash",
+				system: null,
+				text,
+				unpublishedOperationIds: [],
+			}
 		default:
 			throw new Error(`Unexpected stepped harness ${harness}.`)
 	}
@@ -62,16 +123,18 @@ const approvalToolConfig = (scenario) => ({
 	...(scenario.tool === read
 		? { builtins: { tools: { read: { policy: "always_ask" }, write: { enabled: false } } } }
 		: {
-				tools: JSON.stringify([{
-					type: "custom",
-					name: external.name,
-					description: "Read a report supplied by the owner.",
-					input_schema: {
-						type: "object",
-						properties: { path: { type: "string" } },
-						required: ["path"],
+				tools: JSON.stringify([
+					{
+						type: "custom",
+						name: external.name,
+						description: "Read a report supplied by the owner.",
+						input_schema: {
+							type: "object",
+							properties: { path: { type: "string" } },
+							required: ["path"],
+						},
 					},
-				}]),
+				]),
 			}),
 	...(scenario.answer === undefined ? { unattended } : {}),
 })
@@ -79,17 +142,25 @@ const approvalToolConfig = (scenario) => ({
 const findDeclaredToolName = (harness, payload, logicalName) => {
 	const tools = payload.tools ?? []
 	if (harness === "claude-code") {
-		const found = tools.find((tool) => tool.name === `mcp__checkfu__${logicalName}` || tool.name?.includes(logicalName))
+		const found = tools.find(
+			(tool) => tool.name === `mcp__checkfu__${logicalName}` || tool.name?.includes(logicalName),
+		)
 		assert.ok(found, `Missing Claude tool ${logicalName} in ${JSON.stringify(tools)}`)
 		return found.name
 	}
 	if (harness === "codex") {
-		const found = tools.find((tool) => tool.name === logicalName || tool.name?.includes(logicalName))
+		const found = tools.find(
+			(tool) => tool.name === logicalName || tool.name?.includes(logicalName),
+		)
 		assert.ok(found, `Missing Codex tool ${logicalName} in ${JSON.stringify(tools)}`)
 		return found.name
 	}
 	if (harness === "antigravity") {
-		const found = tools.find((tool) => tool.function?.name === `mcp_checkfu_${logicalName}` || tool.function?.name?.includes(logicalName))
+		const found = tools.find(
+			(tool) =>
+				tool.function?.name === `mcp_checkfu_${logicalName}` ||
+				tool.function?.name?.includes(logicalName),
+		)
 		assert.ok(found, `Missing Antigravity tool ${logicalName} in ${JSON.stringify(tools)}`)
 		return found.function.name
 	}
@@ -99,7 +170,11 @@ const findDeclaredToolName = (harness, payload, logicalName) => {
 const openAiResponsesSse = (payload, answer, thinking) => {
 	const output = []
 	if (thinking !== undefined) {
-		output.push({ type: "reasoning", id: "rs_conformance", summary: [{ type: "summary_text", text: thinking }] })
+		output.push({
+			type: "reasoning",
+			id: "rs_conformance",
+			summary: [{ type: "summary_text", text: thinking }],
+		})
 	}
 	if (typeof answer === "string") {
 		output.push({
@@ -143,14 +218,18 @@ const chatCompletionsSse = (harness, payload, answer, thinking) => {
 	const frame = (value) => `data: ${JSON.stringify(value)}\n\n`
 	const chunks = []
 	if (thinking !== undefined) {
-		chunks.push(frame({ choices: [{ index: 0, delta: { reasoning: thinking }, finish_reason: null }] }))
+		chunks.push(
+			frame({ choices: [{ index: 0, delta: { reasoning: thinking }, finish_reason: null }] }),
+		)
 	}
 	if (typeof answer === "string") {
 		chunks.push(frame({ choices: [{ index: 0, delta: { content: answer }, finish_reason: null }] }))
 		chunks.push(frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }))
 	} else {
 		const isGrok = harness === "grok-build"
-		const fnName = isGrok ? "CallMcpTool" : findDeclaredToolName("antigravity", payload, answer.name)
+		const fnName = isGrok
+			? "CallMcpTool"
+			: findDeclaredToolName("antigravity", payload, answer.name)
 		const fnArgs = isGrok
 			? JSON.stringify({ tool_name: answer.name, arguments: answer.input })
 			: JSON.stringify(answer.input)
@@ -160,7 +239,14 @@ const chatCompletionsSse = (harness, payload, answer, thinking) => {
 					{
 						index: 0,
 						delta: {
-							tool_calls: [{ index: 0, id: answer.id, type: "function", function: { name: fnName, arguments: fnArgs } }],
+							tool_calls: [
+								{
+									index: 0,
+									id: answer.id,
+									type: "function",
+									function: { name: fnName, arguments: fnArgs },
+								},
+							],
 						},
 						finish_reason: null,
 					},
@@ -181,7 +267,13 @@ const respondForHarness = async (harness, request, decide) => {
 		return Response.json(
 			typeof answer === "string"
 				? { version: 1, type: "reply", text: answer }
-				: { version: 1, type: "tool_call", id: answer.id, name: answer.name, arguments: answer.input },
+				: {
+						version: 1,
+						type: "tool_call",
+						id: answer.id,
+						name: answer.name,
+						arguments: answer.input,
+					},
 		)
 	}
 	if (harness === "claude-code") {
@@ -225,10 +317,22 @@ export const makeSteppedConformance = () => {
 					return { answer: followUp }
 				}
 				if (!raw.includes(hostNoteResult("Vancouver"))) {
-					return { answer: { id: "call_stepped_vancouver", name: "read_host_note", input: { note: "Vancouver" } } }
+					return {
+						answer: {
+							id: "call_stepped_vancouver",
+							name: "read_host_note",
+							input: { note: "Vancouver" },
+						},
+					}
 				}
 				if (!raw.includes(hostNoteResult("Toronto"))) {
-					return { answer: { id: "call_stepped_toronto", name: "read_host_note", input: { note: "Toronto" } } }
+					return {
+						answer: {
+							id: "call_stepped_toronto",
+							name: "read_host_note",
+							input: { note: "Toronto" },
+						},
+					}
 				}
 				return { answer: completed, thinking: fixtureThinking }
 			})
@@ -243,14 +347,20 @@ export const makeSteppedConformance = () => {
 				seen.push(payload)
 				approvalRequests.set(key, seen)
 				if (seen.length === 1) {
-					return { answer: { id: `call_approval_${scenario.id.replaceAll("-", "_")}`, ...scenario.tool } }
+					return {
+						answer: { id: `call_approval_${scenario.id.replaceAll("-", "_")}`, ...scenario.tool },
+					}
 				}
 				return { answer: approvalReply(scenario) }
 			})
 		}
 		return respondForHarness(harness, request, (payload) => {
 			const raw = JSON.stringify(payload)
-			const id = raw.includes(limitPrompt("overflow")) ? "overflow" : raw.includes(limitPrompt("exact")) ? "exact" : undefined
+			const id = raw.includes(limitPrompt("overflow"))
+				? "overflow"
+				: raw.includes(limitPrompt("exact"))
+					? "exact"
+					: undefined
 			assert.ok(id !== undefined, `Unknown stepped limit request for ${harness}.`)
 			const key = `${harness}.${id}`
 			const seen = limitRequests.get(key) ?? []
@@ -258,7 +368,9 @@ export const makeSteppedConformance = () => {
 			limitRequests.set(key, seen)
 			const max = id === "overflow" ? limit + 1 : limit
 			if (seen.length <= max) {
-				return { answer: { id: `call_limit_${seen.length}`, name: "read", input: { path: "/report" } } }
+				return {
+					answer: { id: `call_limit_${seen.length}`, name: "read", input: { path: "/report" } },
+				}
 			}
 			return { answer: limitReply }
 		})
@@ -276,7 +388,11 @@ export const makeSteppedConformance = () => {
 			assert.equal(reply.ok, true, `${harness}: ${JSON.stringify(reply)}`)
 			assert.equal(reply.reply?.text, completed, harness)
 			const measuredThinking = reply.reply?.thinking === fixtureThinking
-			assert.equal(measuredThinking, harnessCapabilities[harness].reasoningText, `${harness}.reasoningText`)
+			assert.equal(
+				measuredThinking,
+				harnessCapabilities[harness].reasoningText,
+				`${harness}.reasoningText`,
+			)
 			const uses = (reply.tool_events ?? []).filter(({ type }) => type === "tool_use")
 			const results = (reply.tool_events ?? []).filter(({ type }) => type === "tool_result")
 			assert.equal(uses.length, 2, harness)
@@ -306,7 +422,11 @@ export const makeSteppedConformance = () => {
 				parallelTools: events[1].phase === "started",
 			}
 			for (const [capability, supported] of Object.entries(measured)) {
-				assert.equal(supported, harnessCapabilities[harness][capability], `${harness}.${capability}`)
+				assert.equal(
+					supported,
+					harnessCapabilities[harness][capability],
+					`${harness}.${capability}`,
+				)
 			}
 			passed++
 
@@ -323,9 +443,15 @@ export const makeSteppedConformance = () => {
 				imageTurn.ok === true &&
 				imageTurn.reply?.text === imageReply &&
 				wireContainsImage(toolsRequests.get(harness).at(-1))
-			assert.equal(acceptedImages, harnessCapabilities[harness].images.user, `${harness}.images.user`)
+			assert.equal(
+				acceptedImages,
+				harnessCapabilities[harness].images.user,
+				`${harness}.images.user`,
+			)
 			passed++
-			process.stdout.write(`Stepped conformance ${harness}: ${JSON.stringify({ ...measured, userImages: acceptedImages, reasoningText: harnessCapabilities[harness].reasoningText })}\n`)
+			process.stdout.write(
+				`Stepped conformance ${harness}: ${JSON.stringify({ ...measured, userImages: acceptedImages, reasoningText: harnessCapabilities[harness].reasoningText })}\n`,
+			)
 		}
 
 		// 2. Approvals & custom tools across DO restart
@@ -335,7 +461,10 @@ export const makeSteppedConformance = () => {
 			for (const scenario of approvalCases) {
 				const path = conformancePath(harness, scenario.id)
 				const label = `${harness}.${scenario.id}`
-				const turn = { ...steppedTurn(harness, 1, approvalPrompt(scenario)), ...approvalToolConfig(scenario) }
+				const turn = {
+					...steppedTurn(harness, 1, approvalPrompt(scenario)),
+					...approvalToolConfig(scenario),
+				}
 				const outcome = await post(path, turn)
 				assert.equal(await post(`${path}/workspace-count`, {}), 0, label)
 				if (scenario.answer === undefined) {
@@ -411,10 +540,21 @@ export const makeSteppedConformance = () => {
 			passed++
 
 			const overflowPath = conformancePath(harness, "limit-overflow")
-			const overflowOutcome = await post(overflowPath, steppedTurn(harness, 1, limitPrompt("overflow")))
-			assert.equal(overflowOutcome.ok, false, `${harness}.limit-overflow: ${JSON.stringify(overflowOutcome)}`)
+			const overflowOutcome = await post(
+				overflowPath,
+				steppedTurn(harness, 1, limitPrompt("overflow")),
+			)
+			assert.equal(
+				overflowOutcome.ok,
+				false,
+				`${harness}.limit-overflow: ${JSON.stringify(overflowOutcome)}`,
+			)
 			assert.equal(overflowOutcome.error?.error_type, "tool_limit", `${harness}.limit-overflow`)
-			assert.equal(await post(`${overflowPath}/workspace-count`, {}), limit, `${harness}.limit-overflow`)
+			assert.equal(
+				await post(`${overflowPath}/workspace-count`, {}),
+				limit,
+				`${harness}.limit-overflow`,
+			)
 			passed++
 		}
 

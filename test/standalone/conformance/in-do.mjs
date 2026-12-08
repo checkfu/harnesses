@@ -23,11 +23,13 @@ const blocks = (messages, role, type) =>
 	)
 
 export const messageText = (messages, role) =>
-	messages.filter((message) => message.role === role).flatMap(({ content }) =>
-		typeof content === "string"
-			? [content]
-			: content.filter(({ type }) => type === "text").map(({ text }) => text),
-	)
+	messages
+		.filter((message) => message.role === role)
+		.flatMap(({ content }) =>
+			typeof content === "string"
+				? [content]
+				: content.filter(({ type }) => type === "text").map(({ text }) => text),
+		)
 
 export const modelHistory = ({ messages }) => ({
 	uses: blocks(messages, "assistant", "tool_use"),
@@ -36,12 +38,17 @@ export const modelHistory = ({ messages }) => ({
 
 const checkToolExchange = ({ uses, results }, reason) => {
 	assert.deepEqual(
-		uses.map(({ id, name, input }) => ({ id, name, input })).sort((a, b) => a.id.localeCompare(b.id)),
+		uses
+			.map(({ id, name, input }) => ({ id, name, input }))
+			.sort((a, b) => a.id.localeCompare(b.id)),
 		[...calls].sort((a, b) => a.id.localeCompare(b.id)),
 		reason,
 	)
 	assert.equal(results.length, 2, reason)
-	for (const { id, input: { note } } of calls) {
+	for (const {
+		id,
+		input: { note },
+	} of calls) {
 		const result = results.find(({ tool_use_id }) => tool_use_id === id)
 		assert.ok(result, reason)
 		assert.notEqual(result.is_error, true, reason)
@@ -55,7 +62,10 @@ const checkPublishedToolExchange = (events, harness) => {
 	assert.equal(uses.length, 2, harness)
 	assert.equal(results.length, 2, harness)
 	assert.notEqual(uses[0].tool_use_id, uses[1].tool_use_id, harness)
-	for (const { name, input: { note } } of calls) {
+	for (const {
+		name,
+		input: { note },
+	} of calls) {
 		const use = uses.find((event) => event.name === name && event.input.note === note)
 		assert.ok(use, harness)
 		const result = results.find(({ tool_use_id }) => tool_use_id === use.tool_use_id)
@@ -106,7 +116,10 @@ export const makeDurableConformance = () => {
 				assert.equal(reply.ok, true, harness)
 				const [firstRequest, completionRequest] = requests.get(harness)
 				assert.equal(requests.get(harness).length, 2, harness)
-				assert.ok(firstRequest.tools.some(({ name }) => name === calls[0].name), harness)
+				assert.ok(
+					firstRequest.tools.some(({ name }) => name === calls[0].name),
+					harness,
+				)
 				assert.ok(messageText(firstRequest.messages, "user").includes(initialPrompt), harness)
 				checkToolExchange(modelHistory(completionRequest), harness)
 				checkPublishedToolExchange(reply.tool_events, harness)
@@ -114,7 +127,10 @@ export const makeDurableConformance = () => {
 				assert.equal(events.length, 4, harness)
 				for (const phase of ["started", "finished"]) {
 					assert.deepEqual(
-						events.filter((event) => event.phase === phase).map(({ note }) => note).sort(),
+						events
+							.filter((event) => event.phase === phase)
+							.map(({ note }) => note)
+							.sort(),
 						[...notes].sort(),
 						harness,
 					)

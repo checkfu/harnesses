@@ -9,7 +9,10 @@ import { managedStepPrompt } from "../../src/Protocol/Native.ts"
 import { openStepMcp } from "./StepMcp.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
-type Step = Pick<VendorStepRequest, "instructions" | "input" | "history" | "tools" | "results" | "images">
+type Step = Pick<
+	VendorStepRequest,
+	"instructions" | "input" | "history" | "tools" | "results" | "images"
+>
 
 interface EngineInput {
 	readonly instructions: string

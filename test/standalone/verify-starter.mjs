@@ -39,38 +39,43 @@ export const verifyStarter = async ({ compatibilityDate, directory }) => {
 		} finally {
 			await bundle.close()
 		}
-		worker = new Miniflare(convertV4MiniflareOptions({
-			compatibilityDate,
-			modulesRoot: directory,
-			modules: [{ type: "ESModule", path: script }],
-			bindings: { HARNESS_TOKEN: token, OPENAI_API_KEY: "fixture-openai-key" },
-			outboundService: async (request) => {
-				dispatched++
-				assert.equal(request.url, "https://api.openai.com/v1/chat/completions")
-				assert.equal(request.headers.get("authorization"), "Bearer fixture-openai-key")
-				const body = await request.json()
-				assert.equal(body.model, "gpt-4o-mini")
-				assert.equal(body.tools[0].function.name, tool.name)
-				const latest = body.messages.at(-1)
-				if (latest?.role === "tool") {
-					assert.equal(latest.tool_call_id, toolResult.id)
-					assert.deepEqual(JSON.parse(latest.content), {
-						text: toolResult.text,
-						is_error: false,
-						truncated: false,
+		worker = new Miniflare(
+			convertV4MiniflareOptions({
+				compatibilityDate,
+				modulesRoot: directory,
+				modules: [{ type: "ESModule", path: script }],
+				bindings: { HARNESS_TOKEN: token, OPENAI_API_KEY: "fixture-openai-key" },
+				outboundService: async (request) => {
+					dispatched++
+					assert.equal(request.url, "https://api.openai.com/v1/chat/completions")
+					assert.equal(request.headers.get("authorization"), "Bearer fixture-openai-key")
+					const body = await request.json()
+					assert.equal(body.model, "gpt-4o-mini")
+					assert.equal(body.tools[0].function.name, tool.name)
+					const latest = body.messages.at(-1)
+					if (latest?.role === "tool") {
+						assert.equal(latest.tool_call_id, toolResult.id)
+						assert.deepEqual(JSON.parse(latest.content), {
+							text: toolResult.text,
+							is_error: false,
+							truncated: false,
+						})
+						return Response.json({
+							choices: [{ finish_reason: "stop", message: { content: hostNoteReply } }],
+						})
+					}
+					return Response.json({
+						choices: [{ finish_reason: "tool_calls", message: { tool_calls: [toolCall] } }],
 					})
-					return Response.json({ choices: [{ finish_reason: "stop", message: { content: hostNoteReply } }] })
-				}
-				return Response.json({
-					choices: [{ finish_reason: "tool_calls", message: { tool_calls: [toolCall] } }],
-				})
-			},
-		}))
-		const post = (body, authorization) => worker.dispatchFetch("https://starter.test", {
-			method: "POST",
-			headers: { authorization },
-			body: JSON.stringify(body),
-		})
+				},
+			}),
+		)
+		const post = (body, authorization) =>
+			worker.dispatchFetch("https://starter.test", {
+				method: "POST",
+				headers: { authorization },
+				body: JSON.stringify(body),
+			})
 		assert.equal((await post({ version: 1 }, "Bearer incorrect-token")).status, 401)
 		assert.equal((await post({ version: 1 }, `Bearer ${token}`)).status, 400)
 		assert.equal(dispatched, 0)

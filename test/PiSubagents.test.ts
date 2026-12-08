@@ -44,7 +44,11 @@ const toolCalls = (
 	calls: ReadonlyArray<{ readonly id: string; readonly name: string; readonly arguments: object }>,
 ): AssistantMessage => ({
 	...makeAssistantReply(model, null, "", 1, 1),
-	content: calls.map((call) => ({ type: "toolCall" as const, ...call, arguments: { ...call.arguments } })),
+	content: calls.map((call) => ({
+		type: "toolCall" as const,
+		...call,
+		arguments: { ...call.arguments },
+	})),
 	stopReason: "toolUse",
 })
 
@@ -289,7 +293,9 @@ describe("a subagent call", () => {
 			const outcome = await run(backend, { subagents: { maxConcurrent: 1 } })
 			expect(outcome.ok).toBe(true)
 			const events = outcome.ok === true ? (outcome.tool_events ?? []) : []
-			const subagentUse = events.find((event) => event.type === "tool_use" && event.name === SUBAGENT_TOOL_NAME)
+			const subagentUse = events.find(
+				(event) => event.type === "tool_use" && event.name === SUBAGENT_TOOL_NAME,
+			)
 			const childEvents = events.filter((event) => event.subagent_id !== undefined)
 			expect(childEvents).toMatchObject([
 				{ type: "tool_use", name: "read", subagent_id: subagentUse?.tool_use_id },
@@ -399,7 +405,11 @@ describe("a subagent call", () => {
 			const results = resultTexts(context)
 			return results.length === 0
 				? toolCalls(model, [
-						{ id: "s1", name: SUBAGENT_TOOL_NAME, arguments: { task: "review", agent: "reviewer" } },
+						{
+							id: "s1",
+							name: SUBAGENT_TOOL_NAME,
+							arguments: { task: "review", agent: "reviewer" },
+						},
 						{ id: "s2", name: SUBAGENT_TOOL_NAME, arguments: { task: "review", agent: "nobody" } },
 					])
 				: makeAssistantReply(model, null, results.join(" | "), 1, 1)

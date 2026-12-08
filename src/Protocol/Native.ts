@@ -137,21 +137,23 @@ export type NativeStepDispatch = NativeStepRequest & {
 	readonly [nativeStepReceiptToken]?: string
 }
 
-export const managedStepPrompt = (
-	step: Pick<VendorStepRequest, "history" | "input" | "results">,
-) => JSON.stringify({
-	history: step.history,
-	task: step.input,
-	completed_tool_calls: step.results.map(({ id, name, arguments: args, text, isError }) => ({
-		id,
-		name,
-		arguments: args,
-		result: text,
-		is_error: isError,
-	})),
-})
+export const managedStepPrompt = (step: Pick<VendorStepRequest, "history" | "input" | "results">) =>
+	JSON.stringify({
+		history: step.history,
+		task: step.input,
+		completed_tool_calls: step.results.map(({ id, name, arguments: args, text, isError }) => ({
+			id,
+			name,
+			arguments: args,
+			result: text,
+			is_error: isError,
+		})),
+	})
 
-export const NativeToolCall = Schema.Struct({ type: Schema.Literal("tool_call"), ...ToolCallFields })
+export const NativeToolCall = Schema.Struct({
+	type: Schema.Literal("tool_call"),
+	...ToolCallFields,
+})
 export const NativeStepResult = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("reply"), text: Schema.String }),
 	NativeToolCall,

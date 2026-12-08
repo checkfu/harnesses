@@ -145,9 +145,11 @@ export const runGrokStep = async (
 						.join("\n\n"),
 					prompt: [
 						{ type: "text", text: prompt },
-						...(step.images ?? []).map(({ data, media_type }) =>
-							({ type: "image" as const, data, mimeType: media_type }),
-						),
+						...(step.images ?? []).map(({ data, media_type }) => ({
+							type: "image" as const,
+							data,
+							mimeType: media_type,
+						})),
 					],
 					signal,
 				})

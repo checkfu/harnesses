@@ -119,14 +119,29 @@ it.each([
 	const reopened = open(snapshot())
 	await expect(reopened.invoke(turn, call, tool, signal())).resolves.toEqual(outcome)
 	expect(calls.admitted()).toEqual([])
-	expect(reopened.answerCall("tu_1_1", awaits === "confirmation" ? confirmation : {
-		type: "result", text: "Stale owner answer.", is_error: false,
-	})).toBe("gone")
+	expect(
+		reopened.answerCall(
+			"tu_1_1",
+			awaits === "confirmation"
+				? confirmation
+				: {
+						type: "result",
+						text: "Stale owner answer.",
+						is_error: false,
+					},
+		),
+	).toBe("gone")
 	expect(execute).not.toHaveBeenCalled()
 	expect(reopened.events(turn, undefined, undefined, false)).toEqual([])
 	expect(reopened.events(turn)).toMatchObject([
 		{ type: "tool_use", tool_use_id: "tu_1_1", name: call.name, input: call.arguments },
-		{ type: "tool_result", tool_use_id: "tu_1_1", is_error: true, rejected: "blocked", content: [{ type: "text", text }] },
+		{
+			type: "tool_result",
+			tool_use_id: "tu_1_1",
+			is_error: true,
+			rejected: "blocked",
+			content: [{ type: "text", text }],
+		},
 	])
 	expect(calls.admitted()).toEqual([])
 })
@@ -139,20 +154,38 @@ it("keeps the execution budget after a turn full of unattended refusals", async 
 		...request,
 		unattended: { approvals: "refuse", custom_tools: "refuse" },
 	}
-	const input = { text: "x".repeat(MAX_TOOL_INPUT_JSON_LENGTH - JSON.stringify({ text: "" }).length) }
+	const input = {
+		text: "x".repeat(MAX_TOOL_INPUT_JSON_LENGTH - JSON.stringify({ text: "" }).length),
+	}
 	for (let index = 0; index < MAX_TOOL_CALLS_PER_TURN; index++) {
-		await expect(actions.invoke(turn, { ...call, id: `refused-${index}`, arguments: input }, { ...resultTool, execute }, signal()))
-			.resolves.toMatchObject({ kind: "result", result: { isError: true } })
+		await expect(
+			actions.invoke(
+				turn,
+				{ ...call, id: `refused-${index}`, arguments: input },
+				{ ...resultTool, execute },
+				signal(),
+			),
+		).resolves.toMatchObject({ kind: "result", result: { isError: true } })
 	}
 	const reopened = open(snapshot())
-	await expect(reopened.invoke(turn, { ...call, arguments: input }, { ...resultTool, awaits: null, execute }, signal()))
-		.resolves.toEqual({ kind: "result", result })
+	await expect(
+		reopened.invoke(
+			turn,
+			{ ...call, arguments: input },
+			{ ...resultTool, awaits: null, execute },
+			signal(),
+		),
+	).resolves.toEqual({ kind: "result", result })
 	expect(execute).toHaveBeenCalledOnce()
 	expect(calls.admitted()).toEqual([MAX_TOOL_CALLS_PER_TURN + 1])
 	const events = reopened.events(turn)
 	expect(events).toHaveLength(MAX_TOOL_CALLS_PER_TURN * 2)
 	expect(events.at(-2)).toMatchObject({ type: "tool_use", input })
-	expect(events.at(-1)).toMatchObject({ type: "tool_result", is_error: false, content: result.content })
+	expect(events.at(-1)).toMatchObject({
+		type: "tool_result",
+		is_error: false,
+		content: result.content,
+	})
 	expect(calls.admitted()).toEqual([MAX_TOOL_CALLS_PER_TURN + 1])
 })
 
@@ -185,9 +218,9 @@ it("applies built-in workspace permissions to the managed catalog and durable di
 	const tools = host(actions)
 	expect.soft((await tools.list(turn)).map(({ name }) => name)).toEqual(["read", "host_tool"])
 	expect.soft((await tools.list(turn)).map(({ parallel }) => parallel)).toEqual([undefined, true])
-	expect.soft((await tools.listAutomaticallyAllowed(turn)).map(({ name }) => name)).toEqual([
-		"host_tool",
-	])
+	expect
+		.soft((await tools.listAutomaticallyAllowed(turn)).map(({ name }) => name))
+		.toEqual(["host_tool"])
 	const disabled = { ...call, name: "write", id: "write-disabled" }
 	const read = { ...call, name: "read", id: "read-approval" }
 	await expect.soft(tools.call(turn, disabled, signal())).resolves.toMatchObject({
@@ -208,7 +241,10 @@ it("applies built-in workspace permissions to the managed catalog and durable di
 
 	const reopened = open()
 	expect(reopened.answerCall(parked.action.tool_use_id, confirmation)).toBe("delivered")
-	await expect(host(reopened).call(turn, read, signal())).resolves.toEqual({ kind: "result", result })
+	await expect(host(reopened).call(turn, read, signal())).resolves.toEqual({
+		kind: "result",
+		result,
+	})
 	await expect(host(open()).call(turn, read, signal())).resolves.toEqual({ kind: "result", result })
 	expect(executeWorkspace).toHaveBeenCalledOnce()
 	expect(reopened.events(turn)).toMatchObject([
@@ -229,16 +265,18 @@ it("recovers saved discovery calls without shadowing a currently declared tool",
 			createMcp: () => ({
 				publish: () => true,
 				discover: async () => {},
-				managedTools: () => [{
-					name: "mcp__docs__lookup",
-					publicName: "lookup",
-					server: "docs",
-					description: "Look up a report.",
-					parameters: { type: "object" },
-					outputSchema: undefined,
-					permission: "ask",
-					execute: run,
-				}],
+				managedTools: () => [
+					{
+						name: "mcp__docs__lookup",
+						publicName: "lookup",
+						server: "docs",
+						description: "Look up a report.",
+						parameters: { type: "object" },
+						outputSchema: undefined,
+						permission: "ask",
+						execute: run,
+					},
+				],
 				mcpErrors: () => [],
 				legacyDiscovery: () => true,
 				legacySearchableServers: searchable,
@@ -278,20 +316,22 @@ it("recovers saved discovery calls without shadowing a currently declared tool",
 	)
 	const events = actions.events(turn, reported, unavailable)
 	expect(JSON.stringify(events)).not.toContain("mcp__docs__lookup")
-	expect(events).toEqual(expect.arrayContaining([
-		expect.objectContaining({ type: "tool_result", is_error: true }),
-	]))
+	expect(events).toEqual(
+		expect.arrayContaining([expect.objectContaining({ type: "tool_result", is_error: true })]),
+	)
 	expect(run).not.toHaveBeenCalled()
 
 	const ordinary = make()
 	const owned = {
 		...turn,
-		tools: JSON.stringify([{
-			type: "custom",
-			name: "tool_search",
-			description: "An owner-provided search.",
-			input_schema: { type: "object", properties: { query: { type: "string" } } },
-		}]),
+		tools: JSON.stringify([
+			{
+				type: "custom",
+				name: "tool_search",
+				description: "An owner-provided search.",
+				input_schema: { type: "object", properties: { query: { type: "string" } } },
+			},
+		]),
 	}
 	await expect(ordinary.host.call(owned, saved, signal())).resolves.toMatchObject({
 		kind: "paused",
@@ -302,10 +342,14 @@ it("recovers saved discovery calls without shadowing a currently declared tool",
 })
 
 it("recognizes a saved schema lookup only when its declaration is unambiguous", () => {
-	expect(legacyConnectorDeclarations([legacyDescribeTool]).get(legacyDescribeTool.name)).toBe("describe")
+	expect(legacyConnectorDeclarations([legacyDescribeTool]).get(legacyDescribeTool.name)).toBe(
+		"describe",
+	)
 	const different = { ...legacyDescribeTool, parameters: { type: "object" } }
 	expect(legacyConnectorDeclarations([different]).size).toBe(0)
-	expect(legacyConnectorDeclarations([legacyDescribeTool, different]).get(legacyDescribeTool.name)).toBe("ambiguous")
+	expect(
+		legacyConnectorDeclarations([legacyDescribeTool, different]).get(legacyDescribeTool.name),
+	).toBe("ambiguous")
 })
 
 const caption = { type: "text", text: "See chart." } as const
@@ -323,7 +367,13 @@ const placeholder = "[image/png image]"
 const json = JSON.stringify(structured)
 
 it.each([
-	{ name: "text", blocks: [caption], isError: false, model: [caption.text], published: [caption.text] },
+	{
+		name: "text",
+		blocks: [caption],
+		isError: false,
+		model: [caption.text],
+		published: [caption.text],
+	},
 	{
 		name: "text and image",
 		blocks: [caption, image],
@@ -621,7 +671,8 @@ it("replays inline images between their original captions", async () => {
 		result: { content, isError: false },
 	})
 	expect(open(snapshot()).stepToolImages(selected, [call.id]).get(call.id)).toEqual({
-		content, truncated: false,
+		content,
+		truncated: false,
 	})
 	expect(execute).toHaveBeenCalledOnce()
 })
@@ -640,9 +691,12 @@ it("retains an admitted image for private replay without adding it to public too
 	})
 	const reopened = open(snapshot())
 	expect(reopened.stepToolImages(selected, [call.id]).get(call.id)).toEqual({
-		content: [caption, image], truncated: false,
+		content: [caption, image],
+		truncated: false,
 	})
-	expect(reopened.stepToolImages({ ...selected, turn: 2, operationId: "turn:2" }, [call.id]).size).toBe(0)
+	expect(
+		reopened.stepToolImages({ ...selected, turn: 2, operationId: "turn:2" }, [call.id]).size,
+	).toBe(0)
 	expect(reopened.events(selected)).toMatchObject([
 		{ type: "tool_use", tool_use_id: "tu_1_1" },
 		{ type: "tool_result", tool_use_id: "tu_1_1", truncated: true, content: [caption] },
@@ -662,7 +716,9 @@ it("uses the durable owner image budget after recovery and gives owner images pr
 	const ownerImage = { ...image, data: "A".repeat(80_000) }
 	const maximum = current.ownerToolImageRoom(selected)
 	const answer = {
-		type: "result" as const, text: "This is the owner's image.", is_error: true,
+		type: "result" as const,
+		text: "This is the owner's image.",
+		is_error: true,
 		images: [{ data: ownerImage.data, media_type: "image/png" as const }],
 	}
 	expect(current.answerCall(parked.action.tool_use_id, answer)).toBe("delivered")
@@ -671,13 +727,24 @@ it("uses the durable owner image budget after recovery and gives owner images pr
 	expect(restarted.ownerToolImageRoom(selected)).toBe(maximum - 80_128)
 	await restarted.invoke(selected, call, resultTool, signal())
 	const connector = { ...call, id: "connector-call" }
-	await restarted.invoke(selected, connector, {
-		name: "lookup", server: "reports", awaits: null,
-		execute: async () => ({ content: [caption, { ...image, data: "B".repeat(80_000) }], isError: false }),
-	}, signal())
+	await restarted.invoke(
+		selected,
+		connector,
+		{
+			name: "lookup",
+			server: "reports",
+			awaits: null,
+			execute: async () => ({
+				content: [caption, { ...image, data: "B".repeat(80_000) }],
+				isError: false,
+			}),
+		},
+		signal(),
+	)
 	const projected = restarted.stepToolImages(selected, [call.id, connector.id])
 	expect(projected.get(call.id)).toEqual({
-		content: [{ type: "text", text: answer.text }, ownerImage], truncated: false,
+		content: [{ type: "text", text: answer.text }, ownerImage],
+		truncated: false,
 	})
 	expect(projected.get(connector.id)).toEqual({ content: [caption], truncated: true })
 })
@@ -1092,7 +1159,9 @@ it("keeps published workspace results within the turn budget when an older actio
 	const actions = open()
 	const reads = 32
 	const block = {
-		content: [{ type: "text" as const, text: "x".repeat(MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH / reads) }],
+		content: [
+			{ type: "text" as const, text: "x".repeat(MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH / reads) },
+		],
 		isError: false,
 	}
 	const approved = {
@@ -1215,7 +1284,9 @@ it.each([
 	]) {
 		const unattended = Schema.decodeUnknownSync(Unattended)(attendance)
 		await expect(
-			fixture().open().invoke({ ...turn, unattended }, toolCall, target, signal()),
+			fixture()
+				.open()
+				.invoke({ ...turn, unattended }, toolCall, target, signal()),
 		).resolves.toMatchObject({
 			kind: "result",
 			result: {

@@ -2,17 +2,49 @@ const sessionPrefix = "conformance-"
 
 // Miniflare intercepts these fixture endpoints through its outbound service.
 const durableEndpoints = {
-	pi: { tools: "http://127.0.0.1:38001", approvals: "http://127.0.0.1:38004", limits: "http://127.0.0.1:38007" },
-	deepseek: { tools: "http://127.0.0.1:38002", approvals: "http://127.0.0.1:38005", limits: "http://127.0.0.1:38008" },
-	opencode: { tools: "http://127.0.0.1:38003", approvals: "http://127.0.0.1:38006", limits: "http://127.0.0.1:38009" },
+	pi: {
+		tools: "http://127.0.0.1:38001",
+		approvals: "http://127.0.0.1:38004",
+		limits: "http://127.0.0.1:38007",
+	},
+	deepseek: {
+		tools: "http://127.0.0.1:38002",
+		approvals: "http://127.0.0.1:38005",
+		limits: "http://127.0.0.1:38008",
+	},
+	opencode: {
+		tools: "http://127.0.0.1:38003",
+		approvals: "http://127.0.0.1:38006",
+		limits: "http://127.0.0.1:38009",
+	},
 }
 
 const steppedEndpoints = {
-	custom: { tools: "http://127.0.0.1:38010", approvals: "http://127.0.0.1:38015", limits: "http://127.0.0.1:38020" },
-	codex: { tools: "http://127.0.0.1:38011", approvals: "http://127.0.0.1:38016", limits: "http://127.0.0.1:38021" },
-	"claude-code": { tools: "http://127.0.0.1:38012", approvals: "http://127.0.0.1:38017", limits: "http://127.0.0.1:38022" },
-	antigravity: { tools: "http://127.0.0.1:38013", approvals: "http://127.0.0.1:38018", limits: "http://127.0.0.1:38023" },
-	"grok-build": { tools: "http://127.0.0.1:38014", approvals: "http://127.0.0.1:38019", limits: "http://127.0.0.1:38024" },
+	custom: {
+		tools: "http://127.0.0.1:38010",
+		approvals: "http://127.0.0.1:38015",
+		limits: "http://127.0.0.1:38020",
+	},
+	codex: {
+		tools: "http://127.0.0.1:38011",
+		approvals: "http://127.0.0.1:38016",
+		limits: "http://127.0.0.1:38021",
+	},
+	"claude-code": {
+		tools: "http://127.0.0.1:38012",
+		approvals: "http://127.0.0.1:38017",
+		limits: "http://127.0.0.1:38022",
+	},
+	antigravity: {
+		tools: "http://127.0.0.1:38013",
+		approvals: "http://127.0.0.1:38018",
+		limits: "http://127.0.0.1:38023",
+	},
+	"grok-build": {
+		tools: "http://127.0.0.1:38014",
+		approvals: "http://127.0.0.1:38019",
+		limits: "http://127.0.0.1:38024",
+	},
 }
 
 const endpoints = { ...durableEndpoints, ...steppedEndpoints }

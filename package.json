@@ -2,7 +2,45 @@
 	"name": "@checkfu/harnesses",
 	"version": "0.0.33",
 	"description": "Run Claude Code, Codex, OpenCode, DeepSeek, Pi, Antigravity, Grok Build, or your own agent harness on Cloudflare Workers with durable sessions.",
+	"keywords": [
+		"agent harness",
+		"antigravity",
+		"bring your own harness",
+		"claude code",
+		"cloudflare workers",
+		"codex",
+		"coding agents",
+		"deepseek",
+		"durable objects",
+		"grok build",
+		"opencode",
+		"pi"
+	],
+	"homepage": "https://github.com/checkfu/harnesses#readme",
+	"bugs": {
+		"url": "https://github.com/checkfu/harnesses/issues"
+	},
 	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/checkfu/harnesses.git"
+	},
+	"files": [
+		"dist",
+		"examples/custom-harness",
+		"examples/session-worker",
+		"Providers.md",
+		".dockerignore",
+		"container/Dockerfile",
+		"container/package.json",
+		"container/bun.lock",
+		"container/antigravity-requirements.txt",
+		"container/src",
+		"src/Protocol/ImageInput.ts",
+		"src/Protocol/Limits.ts",
+		"src/Protocol/ModelEffort.ts",
+		"src/Protocol/Native.ts"
+	],
 	"type": "module",
 	"sideEffects": false,
 	"exports": {
@@ -92,13 +130,19 @@
 			"import": "./dist/Pi/PiMcpCaller.js"
 		}
 	},
+	"publishConfig": {
+		"access": "public",
+		"registry": "https://registry.npmjs.org/"
+	},
 	"scripts": {
 		"build": "effect-tsgo tsc -p tsconfig.build.json",
 		"typecheck": "effect-tsgo tsc --noEmit && bun run --cwd container typecheck",
 		"test": "vitest run --exclude 'container/**' --pool=threads --no-allowOnly",
 		"test:container": "bun run --cwd container test",
 		"check:consumer": "node scripts/check-consumer.mjs",
-		"verify": "bun run build && bun run typecheck && bun run test",
+		"format": "oxfmt .",
+		"format:check": "oxfmt --check .",
+		"verify": "bun run format:check && bun run build && bun run typecheck && bun run test",
 		"prepack": "bun run build"
 	},
 	"dependencies": {
@@ -127,6 +171,7 @@
 		"alchemy": "2.0.0-beta.88",
 		"effect": "4.2.1",
 		"fast-check": "4.9.0",
+		"oxfmt": "0.79.0",
 		"rolldown": "1.2.16",
 		"typescript": "7.0.2",
 		"undici": "8.14.0",
@@ -146,57 +191,15 @@
 			"optional": true
 		}
 	},
-	"repository": {
-		"type": "git",
-		"url": "git+https://github.com/checkfu/harnesses.git"
-	},
-	"homepage": "https://github.com/checkfu/harnesses#readme",
-	"bugs": {
-		"url": "https://github.com/checkfu/harnesses/issues"
-	},
-	"keywords": [
-		"agent harness",
-		"coding agents",
-		"cloudflare workers",
-		"durable objects",
-		"claude code",
-		"codex",
-		"opencode",
-		"deepseek",
-		"pi",
-		"antigravity",
-		"grok build",
-		"bring your own harness"
-	],
-	"files": [
-		"dist",
-		"examples/custom-harness",
-		"examples/session-worker",
-		"Providers.md",
-		".dockerignore",
-		"container/Dockerfile",
-		"container/package.json",
-		"container/bun.lock",
-		"container/antigravity-requirements.txt",
-		"container/src",
-		"src/Protocol/ImageInput.ts",
-		"src/Protocol/Limits.ts",
-		"src/Protocol/ModelEffort.ts",
-		"src/Protocol/Native.ts"
-	],
-	"engines": {
-		"node": ">=22.18.0"
-	},
-	"packageManager": "bun@1.4.2",
-	"publishConfig": {
-		"access": "public",
-		"registry": "https://registry.npmjs.org/"
-	},
 	"overrides": {
-		"effect": "4.2.1",
 		"@opencode/util": {
 			"glob": "14.0.6",
 			"minimatch": "11.0.9"
-		}
-	}
+		},
+		"effect": "4.2.1"
+	},
+	"engines": {
+		"node": ">=22.18.0"
+	},
+	"packageManager": "bun@1.4.2"
 }

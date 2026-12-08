@@ -5,7 +5,14 @@ import type { CredentialReference } from "../Providers/Credentials.ts"
 import { providerFailureStatus } from "../Providers/ProviderFailures.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { clampThinkingLevel } from "@earendil-works/pi-ai"
-import type { Api, AssistantMessage, Message, Model, ModelThinkingLevel, ToolCall } from "@earendil-works/pi-ai"
+import type {
+	Api,
+	AssistantMessage,
+	Message,
+	Model,
+	ModelThinkingLevel,
+	ToolCall,
+} from "@earendil-works/pi-ai"
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate"
 import {
 	AssistantEntry,
@@ -101,7 +108,10 @@ export interface PiDurableBackend {
 	readonly reset: Effect.Effect<never>
 	readonly turnCalls?: (turn: number) => TurnCalls
 	readonly toolLimitReached?: (operationId: string) => boolean
-	readonly savedCatalogProjection?: (operationId: string, turn: number) => SavedConnectorResultProjection | undefined
+	readonly savedCatalogProjection?: (
+		operationId: string,
+		turn: number,
+	) => SavedConnectorResultProjection | undefined
 	readonly publishMcp?: (request: HarnessTurnRequest) => Promise<boolean>
 	readonly discoverMcp?: (request: HarnessTurnRequest, signal: AbortSignal) => Promise<void>
 	readonly untilCancelled?: <A>(
@@ -295,8 +305,7 @@ export const readTurnToolEvents = async (
 						delegatedBy.add(entry.byTaskId)
 					}
 					const result =
-						projectSavedCatalog === undefined ||
-						legacyConnectorName(message.toolName) === undefined
+						projectSavedCatalog === undefined || legacyConnectorName(message.toolName) === undefined
 							? message
 							: await projectSavedCatalog(message, askedBy.get(message.toolCallId)?.call, signal)
 					const rejected = rejectionIn(result.details)
@@ -305,10 +314,10 @@ export const readTurnToolEvents = async (
 						result !== message
 							? false
 							: published === undefined
-							? cutBeforeStored(entry) ||
-								detailsWereCut(result.details) ||
-								result.content.some((block) => block.type !== "text")
-							: published.truncated === true
+								? cutBeforeStored(entry) ||
+									detailsWereCut(result.details) ||
+									result.content.some((block) => block.type !== "text")
+								: published.truncated === true
 					bounds.result({
 						id: message.toolCallId,
 						task_id: entry.byTaskId,
@@ -353,8 +362,7 @@ export const readTurnToolEvents = async (
 		}
 		const [input, childConversation] = await Promise.all([
 			pi.commit(
-				(tx) =>
-					tx.submissionByRequest(child.conversation, subagentRequestId(child.owner)),
+				(tx) => tx.submissionByRequest(child.conversation, subagentRequestId(child.owner)),
 				BACKGROUND_CONTEXT,
 			),
 			pi.conversation(child.conversation, BACKGROUND_CONTEXT),
@@ -993,7 +1001,11 @@ const settledOutcome = (
 			return toolLimitFailure(usage)
 		}
 		if (settled.status === "unanswered") {
-			if (settled.reason === "aborted" || settled.reason === "interrupted" || settled.reason === "restart_limit") {
+			if (
+				settled.reason === "aborted" ||
+				settled.reason === "interrupted" ||
+				settled.reason === "restart_limit"
+			) {
 				yield* Effect.promise(() => omitTurnEntries(pi, operationId, restoredLimit))
 				const usage = yield* Effect.promise(() => settleTurnUsage(pi, operationId))
 				return { ok: false, error: { _tag: "TurnInterrupted", model_usage: usage } }

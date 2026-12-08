@@ -1,4 +1,8 @@
-import { MAX_MCP_SERVER_NAME_LENGTH, MAX_MCP_SERVERS, MAX_OPENAPI_TOOLSETS } from "@checkfu/sdk/Schemas"
+import {
+	MAX_MCP_SERVER_NAME_LENGTH,
+	MAX_MCP_SERVERS,
+	MAX_OPENAPI_TOOLSETS,
+} from "@checkfu/sdk/Schemas"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
@@ -72,7 +76,8 @@ export const legacyConnectorDeclarations = (
 				? description === legacyDescribeTool.description &&
 					sameParameters(parameters, legacyDescribeTool.parameters)
 				: (description === searchDescription ||
-						description === `${searchDescription} Pass an exact name to mcp__describe_tool for its schema.`) &&
+						description ===
+							`${searchDescription} Pass an exact name to mcp__describe_tool for its schema.`) &&
 					sameParameters(parameters, searchParameters),
 		)
 		if (canonical) {
@@ -131,10 +136,15 @@ export const legacySearchPage = async (catalog: ConnectorCatalog, input: unknown
 		items,
 		connections,
 		...(page.total === 0
-			? { message: "No matching tools found. Search with one or two keywords from the tool's purpose, or a server name to list its tools." }
+			? {
+					message:
+						"No matching tools found. Search with one or two keywords from the tool's purpose, or a server name to list its tools.",
+				}
 			: {}),
 	}
-	let bytes = encoder.encode(JSON.stringify({ ...result, nextOffset: Number.MAX_SAFE_INTEGER })).byteLength
+	let bytes = encoder.encode(
+		JSON.stringify({ ...result, nextOffset: Number.MAX_SAFE_INTEGER }),
+	).byteLength
 	for (const tool of page.items) {
 		const item = { name: tool.name, description: truncateText(tool.description?.trim() ?? "", 256) }
 		const itemBytes = encoder.encode(JSON.stringify(item)).byteLength + (items.length === 0 ? 0 : 1)

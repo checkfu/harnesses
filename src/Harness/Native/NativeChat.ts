@@ -149,7 +149,13 @@ export const makeNativeChat = (
 				? sessionTitleReply(model)
 				: new Response(null, { status: 403 })
 		}
-		const rejectedImage = rejectMissingNativeImages(scope.inputImages, messages, "chat", scope.active, signal)
+		const rejectedImage = rejectMissingNativeImages(
+			scope.inputImages,
+			messages,
+			"chat",
+			scope.active,
+			signal,
+		)
 		if (rejectedImage !== undefined) return rejectedImage
 		const names = new Set<string>()
 		const allowedTools = tools?.filter((tool) => {
@@ -160,7 +166,8 @@ export const makeNativeChat = (
 				typeof fn["name"] !== "string" ||
 				!scope.names.has(fn["name"]) ||
 				!isObject(fn["parameters"])
-			) return false
+			)
+				return false
 			names.add(fn["name"])
 			return true
 		})
@@ -217,7 +224,8 @@ export const makeNativeChat = (
 								if (typeof delta["content"] === "string") preview?.text(0, delta["content"])
 								const reasoning = delta["reasoning"]
 								const alias = delta["reasoning_content"]
-								if (typeof reasoning === "string" && reasoning !== "") response?.reasoning(reasoning)
+								if (typeof reasoning === "string" && reasoning !== "")
+									response?.reasoning(reasoning)
 								else if (typeof alias === "string") response?.reasoning(alias)
 							}
 						},

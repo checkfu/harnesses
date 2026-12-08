@@ -8,10 +8,22 @@ import { join } from "node:path"
 import { text } from "node:stream/consumers"
 import { it } from "node:test"
 import type * as Schema from "effect/Schema"
-import { hostNoteReply, hostNoteResult } from "../../test/standalone/conformance/host-tool-result.ts"
+import {
+	hostNoteReply,
+	hostNoteResult,
+} from "../../test/standalone/conformance/host-tool-result.ts"
 import { runGrokStep } from "../src/Grok.ts"
-import { assertManagedPrompt, decodeChatRequest, managedHostNote, managedVisionInput } from "./ManagedHostNote.ts"
-import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } from "./NativeDiscovery.ts"
+import {
+	assertManagedPrompt,
+	decodeChatRequest,
+	managedHostNote,
+	managedVisionInput,
+} from "./ManagedHostNote.ts"
+import {
+	assertNoAmbientDiscovery,
+	plantAmbientDiscovery,
+	useAmbientDiscovery,
+} from "./NativeDiscovery.ts"
 
 const executable = process.env["CHECKFU_GROK_BUILD_BIN"]
 
@@ -52,7 +64,13 @@ await it(
 				)
 				const title = body.tools.length === 1 && toolNames[0] === "session_title"
 				const completing = committed !== undefined
-				assertManagedPrompt(body, "user_query", task, committed === undefined ? [] : [committed], !title)
+				assertManagedPrompt(
+					body,
+					"user_query",
+					task,
+					committed === undefined ? [] : [committed],
+					!title,
+				)
 				let oversized = false
 				if (title) {
 					assert.equal(++titleRequests, completing ? 2 : 1)
@@ -158,7 +176,9 @@ await it(
 			assert.deepEqual(failures, [])
 		} catch (error) {
 			if (failures.length === 0) throw error
-			throw new AggregateError(failures, "Grok Build did not follow the host tool scenario.", { cause: error })
+			throw new AggregateError(failures, "Grok Build did not follow the host tool scenario.", {
+				cause: error,
+			})
 		} finally {
 			restore()
 			gateway.closeAllConnections()
