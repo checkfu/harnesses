@@ -118,7 +118,7 @@ describe("turn engine", () => {
 		}
 	})
 
-	it("accounts for blocking compaction and failed attempts exactly once across replay", async () => {
+	it("accounts for blocking compaction and a failed request exactly once across replay", async () => {
 		let summaries = 0
 		let attempts = 0
 		const backend = await createInMemoryPiDurableBackend(
@@ -131,7 +131,8 @@ describe("turn engine", () => {
 				if (prompt === "First") {
 					return makeAssistantReply(model, null, "a".repeat(84_000), 120_000, 1)
 				}
-				if (prompt === "Second" && ++attempts === 1) {
+				if (prompt === "Second") {
+					attempts++
 					const failed = makeAssistantReply(model, null, "", 4, 1)
 					return {
 						...failed,
@@ -148,17 +149,20 @@ describe("turn engine", () => {
 			expect(first).toMatchObject({ ok: true, reply: { input_tokens: 120_000, output_tokens: 1 } })
 			const second = await Effect.runPromise(runPiDurableTurn(backend, turnRequest(2, "Second")))
 			expect(summaries).toBe(1)
-			expect(attempts).toBe(2)
+			expect(attempts).toBe(1)
 			expect(second).toMatchObject({
-				ok: true,
-				reply: {
-					input_tokens: 22,
-					output_tokens: 6,
-					cache_read_input_tokens: 5,
-					cache_creation_input_tokens: 2,
-					cache_creation: {
-						ephemeral_5m_input_tokens: 2,
-						ephemeral_1h_input_tokens: 0,
+				ok: false,
+				error: {
+					error_type: "model_request_failed_error",
+					model_usage: {
+						input_tokens: 16,
+						output_tokens: 4,
+						cache_read_input_tokens: 5,
+						cache_creation_input_tokens: 2,
+						cache_creation: {
+							ephemeral_5m_input_tokens: 2,
+							ephemeral_1h_input_tokens: 0,
+						},
 					},
 				},
 			})
@@ -174,7 +178,36 @@ describe("turn engine", () => {
 			expect(await Effect.runPromise(runPiDurableTurn(backend, turnRequest(1, "First")))).toEqual(
 				first,
 			)
-			expect(attempts).toBe(2)
+			expect(attempts).toBe(1)
+			expect(summaries).toBe(1)
+		} finally {
+			await backend.close()
+		}
+	})
+
+	it("reports provider context overflow without sending a summary or a replacement request", async () => {
+		const requests: Array<string> = []
+		const backend = await createInMemoryPiDurableBackend(makeScriptedPiModels(async (model, context) => {
+			const prompt = extractLastUserText(context)
+			requests.push(prompt)
+			if (prompt === "Does this fit?" && requests.length === 3) {
+				return {
+					...makeAssistantReply(model, null, "", 0, 0),
+					stopReason: "error",
+					errorMessage: "400 Your input exceeds the context window of this model",
+				}
+			}
+			return makeAssistantReply(model, null, "previous detail ".repeat(4500), 40_000, 10_000)
+		}))
+		try {
+			expect(await Effect.runPromise(runPiDurableTurn(backend, turnRequest(1, "First")))).toMatchObject({ ok: true })
+			expect(await Effect.runPromise(runPiDurableTurn(backend, turnRequest(2, "Second")))).toMatchObject({ ok: true })
+			const result = await Effect.runPromise(runPiDurableTurn(backend, turnRequest(3, "Does this fit?")))
+			expect(requests).toEqual(["First", "Second", "Does this fit?"])
+			expect(result).toMatchObject({
+				ok: false,
+				error: { message: expect.stringContaining("exceeds the context window") },
+			})
 		} finally {
 			await backend.close()
 		}
@@ -2067,7 +2100,7 @@ describe("turn engine", () => {
 		}
 	})
 
-	it("retries a rate limit and reports it as one", async () => {
+	it("reports a rate limit after one request", async () => {
 		const failing = failingBackend('429 {"error":{"message":"Rate limit reached"}}')
 		const backend = await failing.backend
 		try {
@@ -2078,13 +2111,13 @@ describe("turn engine", () => {
 					message: "OpenAI returned 429: Rate limit reached",
 				},
 			})
-			expect(failing.calls()).toBe(PI_HARNESS_SETTINGS.retry.maxRetries + 1)
+			expect(failing.calls()).toBe(1)
 		} finally {
 			await backend.close()
 		}
 	})
 
-	it("retries an unavailable provider before failing the turn", async () => {
+	it("reports an unavailable provider after one request", async () => {
 		const failing = failingBackend("503 Service Unavailable")
 		const backend = await failing.backend
 		try {
@@ -2095,7 +2128,7 @@ describe("turn engine", () => {
 					message: "OpenAI returned 503: Service Unavailable",
 				},
 			})
-			expect(failing.calls()).toBe(PI_HARNESS_SETTINGS.retry.maxRetries + 1)
+			expect(failing.calls()).toBe(1)
 		} finally {
 			await backend.close()
 		}

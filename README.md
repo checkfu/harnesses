@@ -26,6 +26,7 @@ For image support, check `harnessCapabilities` from `/session-protocol` and choo
 
 Build `container/Dockerfile` from the installed package. For plain Wrangler Workers, import `makeCloudflareNativeContainer` from `/cloudflare-container` and pass the Durable Object's container, storage and egress entrypoint. Keep one adapter on the Durable Object and submit one step at a time. For Alchemy, use `makeNativeContainer` from `/alchemy`.
 With a matching image, a Durable Object can recover a completed step whose receipt reached storage before the restart. An uncertain step is interrupted without another model request.
+Pi reports an interrupted turn when a restart cuts off its model request. It records the original request and waits for new input.
 
 The Claude Agent SDK, Codex app-server, Antigravity SDK, and Grok Build ACP pass tool requests to the host for approval and execution.
 Codex, Antigravity, and Grok Build run in private working directories and access the workspace through host tools.

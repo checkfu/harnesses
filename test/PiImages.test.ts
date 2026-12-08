@@ -142,7 +142,7 @@ describe("images in a turn", () => {
 		}
 	})
 
-	it("replays the images when a reopened session object recovers the turn", async () => {
+	it("interrupts a started image request after reopening and accepts a new image turn", async () => {
 		seen.length = 0
 		hang = new Promise<void>(() => {})
 		const first = await open()
@@ -156,15 +156,21 @@ describe("images in a turn", () => {
 		const second = await open({ storage: first.storage })
 		try {
 			expect(await Effect.runPromise(recoverPiDurableTurn(second, "turn:1"))).toMatchObject({
+				ok: false,
+				error: { _tag: "TurnInterrupted" },
+			})
+			expect(seen).toHaveLength(1)
+			expect(images(lastUserContent(seen[0]!))).toEqual([
+				{ type: "image", mimeType: png.media_type, data: png.data },
+			])
+			expect(await Effect.runPromise(runPiDurableTurn(second, turn(2, "describe this", [jpeg])))).toMatchObject({
 				ok: true,
 				reply: { text: "described" },
 			})
-			expect(seen.length).toBeGreaterThanOrEqual(2)
-			for (const context of seen) {
-				expect(images(lastUserContent(context))).toEqual([
-					{ type: "image", mimeType: "image/png", data: png.data },
-				])
-			}
+			expect(seen).toHaveLength(2)
+			expect(images(lastUserContent(seen[1]!))).toEqual([
+				{ type: "image", mimeType: jpeg.media_type, data: jpeg.data },
+			])
 		} finally {
 			await second.close()
 		}

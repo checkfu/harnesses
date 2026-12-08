@@ -51,6 +51,7 @@ import { SAVED_CONNECTOR_SEARCH_EXTENSION } from "./PiMcp.ts"
 import type { McpResultWorkspace } from "./PiMcp.ts"
 import { deferSavedTurnCompaction, recordModelRequests } from "./PiModelUsage.ts"
 import { createCheckfuRegistry } from "./PiRefusals.ts"
+import { interruptPiRequestsOnOpen } from "./PiRequestRecovery.ts"
 import { turnCallLog } from "./PiTurnCalls.ts"
 import type { PiProviderRuntimeService } from "./Providers.ts"
 import { subagentExtension } from "./Subagent.ts"
@@ -350,7 +351,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 		)
 		// PiHarness calls this factory again when it reopens after a storage error.
 		const harness = new PiHarnessClass({
-			harness: ({ storage, context, onWake }) => {
+			harness: async ({ storage, context, onWake }) => {
 				const models = previewModelRequests(
 					recordModelRequests(
 						capOutputTokens(
@@ -372,7 +373,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				)
 				registry = createCheckfuRegistry()
 				installTools()
-				return Harness.open(
+				const pi = await Harness.open(
 					storage,
 					{
 						models: deferSavedTurnCompaction(
@@ -392,6 +393,13 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 					},
 					context,
 				)
+				try {
+					await interruptPiRequestsOnOpen(pi, context)
+					return pi
+				} catch (error) {
+					await pi.close(BACKGROUND_CONTEXT).catch(() => undefined)
+					throw error
+				}
 			},
 		})
 		const lifecycle = new LifecycleClass(new PiLifecycleHost(rawCtx)).use(harness)

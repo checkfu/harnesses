@@ -993,7 +993,7 @@ const settledOutcome = (
 			return toolLimitFailure(usage)
 		}
 		if (settled.status === "unanswered") {
-			if (settled.reason === "aborted") {
+			if (settled.reason === "aborted" || settled.reason === "interrupted" || settled.reason === "restart_limit") {
 				yield* Effect.promise(() => omitTurnEntries(pi, operationId, restoredLimit))
 				const usage = yield* Effect.promise(() => settleTurnUsage(pi, operationId))
 				return { ok: false, error: { _tag: "TurnInterrupted", model_usage: usage } }
