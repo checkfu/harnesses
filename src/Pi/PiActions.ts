@@ -47,13 +47,13 @@ import type { HarnessImage } from "../Harness/TurnContract.ts"
 import { TOOL_LIMIT_MESSAGE } from "../Harness/ToolLimit.ts"
 import { contentWithImages, hasImages } from "./PiImages.ts"
 
-export const ToolConfirmationSignal = defineSignal({
+const ToolConfirmationSignal = defineSignal({
 	name: "checkfu.tool_confirmation",
 	version: 1,
 	schema: obj({ allow: bool(), deny_message: str() }),
 })
 
-export const CustomToolResultSignal = defineSignal({
+const CustomToolResultSignal = defineSignal({
 	name: "checkfu.custom_tool_result",
 	version: 1,
 	schema: obj({

@@ -1005,7 +1005,7 @@ export const makeSessionMcp = (options: {
 	}
 }
 
-export type SessionMcp = ReturnType<typeof makeSessionMcp>
+type SessionMcp = ReturnType<typeof makeSessionMcp>
 
 export const durableSessionMcp =
 	(

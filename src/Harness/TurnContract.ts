@@ -109,7 +109,7 @@ export const HarnessTurnReply = Schema.Struct({
 	stop_reason: ModelStopReason,
 })
 
-export const HarnessTurnFailed = Schema.TaggedStruct("TurnFailed", {
+const HarnessTurnFailed = Schema.TaggedStruct("TurnFailed", {
 	error_type: Schema.String,
 	message: Schema.String,
 	terminal: Schema.Boolean,

@@ -78,7 +78,7 @@ const resultOf = async (
 	}
 }
 
-export interface ManagedConnector extends ToolDisplay {
+interface ManagedConnector extends ToolDisplay {
 	readonly name: string
 	readonly publicName: string
 	readonly server: string

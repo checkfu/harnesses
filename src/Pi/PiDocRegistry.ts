@@ -18,7 +18,7 @@ export interface CheckfuPiDocSpec {
 	readonly schema: ServiceFreeSchema
 }
 
-export const ACTIVE_USAGE_DOC_VERSION = 1 as const
+const ACTIVE_USAGE_DOC_VERSION = 1 as const
 const UsageCounters = Schema.Struct({
 	input_tokens: NonNegativeInt,
 	output_tokens: NonNegativeInt,
@@ -36,7 +36,7 @@ export const ActiveUsageState = Schema.Struct({
 })
 export type ActiveUsageState = typeof ActiveUsageState.Type
 
-export const SETTLED_USAGE_DOC_VERSION = 1 as const
+const SETTLED_USAGE_DOC_VERSION = 1 as const
 export const SettledUsageState = ModelUsage
 export type SettledUsageState = typeof SettledUsageState.Type
 

@@ -2,29 +2,10 @@ import type { ModelUsage } from "../Protocol/SessionFields.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { ROOT_CONVERSATION_ID, UsageDoc } from "@earendil-works/pi-durable"
 import type { ConversationId, Cursor, Harness, Tx } from "@earendil-works/pi-durable"
-import {
-	ACTIVE_USAGE_DOC_VERSION,
-	ActiveUsage,
-	ActiveUsageState,
-	CHECKFU_PI_DOCS,
-	OperationTurn,
-	PausedUsage,
-	SETTLED_USAGE_DOC_VERSION,
-	SettledUsage,
-	SettledUsageState,
-} from "./PiDocRegistry.ts"
-import type { CheckfuPiDocSpec, UsageCounters } from "./PiDocRegistry.ts"
+import { ActiveUsage, OperationTurn, PausedUsage, SettledUsage } from "./PiDocRegistry.ts"
+import type { UsageCounters } from "./PiDocRegistry.ts"
 
-export {
-	ACTIVE_USAGE_DOC_VERSION,
-	ActiveUsage,
-	ActiveUsageState,
-	CHECKFU_PI_DOCS,
-	type CheckfuPiDocSpec,
-	SETTLED_USAGE_DOC_VERSION,
-	SettledUsage,
-	SettledUsageState,
-}
+export { ActiveUsage, SettledUsage }
 
 const buildModelUsage = (counts: UsageCounters): ModelUsage => ({
 	input_tokens: counts.input_tokens,

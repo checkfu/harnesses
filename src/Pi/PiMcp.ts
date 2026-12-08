@@ -43,7 +43,7 @@ import { scriptOutputSchema } from "./PiToolSchema.ts"
 import { MODEL_TEXT_LIMITS, boundModelOutput, fitsModelText } from "./PiToolText.ts"
 import { schemaFault } from "./PiSchemaFault.ts"
 
-export const MCP_EXTENSION_PREFIX = "checkfu.mcp."
+const MCP_EXTENSION_PREFIX = "checkfu.mcp."
 
 export { MAX_TOOL_LIST_BYTES } from "./PiMcpTypes.ts"
 
@@ -51,7 +51,7 @@ export const MAX_TOOL_CATALOG_BYTES = 1024 * 1024
 
 const MAX_UNAVAILABLE_REASON_LENGTH = 300
 
-export const mcpToolPrefix = (server: string): string => `mcp__${server}__`
+const mcpToolPrefix = (server: string): string => `mcp__${server}__`
 
 export type McpServerTools =
 	| { readonly status: "listed"; readonly tools: ReadonlyArray<McpToolDescriptor> }
@@ -64,7 +64,7 @@ export type McpServerTools =
 const toolsJson = Schema.fromJsonString(McpToolDescriptors)
 const encodeTools = Schema.encodeSync(toolsJson)
 
-export const mcpErrorType = (kind: McpFailureKind): McpServerErrorType =>
+const mcpErrorType = (kind: McpFailureKind): McpServerErrorType =>
 	kind === "authentication" ? MCP_AUTHENTICATION_FAILED : MCP_CONNECTION_FAILED
 
 export interface McpUnavailable {

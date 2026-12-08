@@ -119,10 +119,6 @@ export const BUILTIN_PROVIDERS = [
 type BuiltinProvider = (typeof BUILTIN_PROVIDERS)[number]
 export type BuiltinProviderId = BuiltinProvider["id"]
 
-export const BUILTIN_PROVIDER_IDS: ReadonlyArray<BuiltinProviderId> = BUILTIN_PROVIDERS.map(
-	(provider) => provider.id,
-)
-
 const BUILTIN_PROVIDER_MAP: ReadonlyMap<string, BuiltinProvider> = new Map(
 	BUILTIN_PROVIDERS.map((provider) => [provider.id, provider]),
 )

@@ -7,32 +7,32 @@ import type {
 	HarnessWorkspaceNativeShell,
 } from "../Workspace/Host.ts"
 
-export class OpenCodeEnvNotFound extends Data.TaggedError("Environment.NotFound")<{
+class OpenCodeEnvNotFound extends Data.TaggedError("Environment.NotFound")<{
 	readonly path: string
 }> {}
 
-export class OpenCodeEnvWrongKind extends Data.TaggedError("Environment.WrongKind")<{
+class OpenCodeEnvWrongKind extends Data.TaggedError("Environment.WrongKind")<{
 	readonly path: string
 	readonly actual: "file" | "directory" | "symlink" | "other"
 }> {}
 
-export class OpenCodeEnvFailed extends Data.TaggedError("Environment.Failed")<{
+class OpenCodeEnvFailed extends Data.TaggedError("Environment.Failed")<{
 	readonly path: string
 	readonly cause: unknown
 }> {}
 
-export interface OpenCodeFileInfo {
+interface OpenCodeFileInfo {
 	readonly type: "file" | "directory" | "symlink" | "other"
 	readonly size: number
 	readonly mtimeMs: number
 }
 
-export interface OpenCodeDirEntry {
+interface OpenCodeDirEntry {
 	readonly name: string
 	readonly type: "file" | "directory" | "symlink" | "other"
 }
 
-export interface OpenCodeFilesDriver {
+interface OpenCodeFilesDriver {
 	readonly read: (
 		path: string,
 		range?: { readonly offset: number; readonly length: number },
@@ -59,7 +59,7 @@ export interface OpenCodeFilesDriver {
 	readonly append: (path: string, bytes: Uint8Array) => Effect.Effect<void, OpenCodeEnvFailed>
 }
 
-export interface OpenCodeSpawnCommand {
+interface OpenCodeSpawnCommand {
 	readonly command: string
 	readonly args?: ReadonlyArray<string>
 	readonly cwd?: string
@@ -68,7 +68,7 @@ export interface OpenCodeSpawnCommand {
 	readonly timeoutMs?: number
 }
 
-export interface OpenCodeSpawnHandle {
+interface OpenCodeSpawnHandle {
 	readonly exitCode: Effect.Effect<number, OpenCodeEnvFailed>
 	readonly stdout: Stream.Stream<Uint8Array, OpenCodeEnvFailed>
 	readonly stderr: Stream.Stream<Uint8Array, OpenCodeEnvFailed>

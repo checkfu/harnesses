@@ -6,12 +6,12 @@ import { createProviderModels, modelPriceEvidence } from "../Providers/Runtime.t
 import type { ModelPriceEvidence } from "../Providers/Runtime.ts"
 import { checkCatalogProviderCredentials } from "./PiCatalog.ts"
 
-export interface PiProviderSessionContext {
+interface PiProviderSessionContext {
 	readonly sessionId: string
 }
 
 /** Operation admitted by the native runtime, available even when the Pi harness reopens. */
-export interface PiProviderOperationContext {
+interface PiProviderOperationContext {
 	readonly currentOperationId: () => string | null
 	readonly managedProviderFetch?: ProviderRuntimeConfig["managedProviderFetch"]
 }

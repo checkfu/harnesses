@@ -17,7 +17,7 @@ export const BUILTIN_TOOL_NAMES = [
 export type BuiltinToolName = (typeof BUILTIN_TOOL_NAMES)[number]
 export const BuiltinToolName = Schema.Literals(BUILTIN_TOOL_NAMES)
 
-export const isBuiltinToolName = Schema.is(BuiltinToolName)
+const isBuiltinToolName = Schema.is(BuiltinToolName)
 
 /** The `mcp_server_name` of a parked call that waits on a person to confirm a built-in tool. */
 export const BUILTIN_TOOL_SERVER = "builtin"

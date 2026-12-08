@@ -3,7 +3,7 @@ import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
 import { HarnessActionAnswer, HarnessParkedCall } from "../TurnContract.ts"
 import type { HarnessToolResult } from "../HarnessTools.ts"
 
-export const DEFAULT_WARM_WAIT_WINDOW_MS = 15_000
+const DEFAULT_WARM_WAIT_WINDOW_MS = 15_000
 
 const WAIT_KEY_PREFIX = "native-wait:"
 const waitStorageKey = (toolUseId: string) => `${WAIT_KEY_PREFIX}${toolUseId}`

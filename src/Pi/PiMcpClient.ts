@@ -21,7 +21,7 @@ import type {
 	McpToolDescriptor,
 } from "./PiMcpTypes.ts"
 
-export const MAX_STRUCTURED_CHARS = 262_144
+const MAX_STRUCTURED_CHARS = 262_144
 
 const passesOut = (name: string): boolean => {
 	const lower = name.toLowerCase()
@@ -164,7 +164,7 @@ const speaksAnotherProtocol = (error: McpClientError): boolean => {
 	)
 }
 
-export const MCP_PROTOCOLS = [
+const MCP_PROTOCOLS = [
 	McpProtocol.v2026_07_28,
 	McpProtocol.v2025_11_25,
 	McpProtocol.v2025_06_18,

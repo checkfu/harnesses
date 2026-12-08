@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import { clampToolTitle } from "../Protocol/ToolEventBounds.ts"
 import type { ToolDisplay } from "../Protocol/ToolEventBounds.ts"
 
-export const McpToolAnnotations = Schema.Struct({
+const McpToolAnnotations = Schema.Struct({
 	readOnlyHint: Schema.optionalKey(Schema.Boolean),
 	destructiveHint: Schema.optionalKey(Schema.Boolean),
 	idempotentHint: Schema.optionalKey(Schema.Boolean),

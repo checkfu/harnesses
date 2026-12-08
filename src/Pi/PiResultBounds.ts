@@ -267,7 +267,7 @@ export const storedRowBytes = (
 	call: CalledAs = UNNAMED,
 ): number => Math.max(...limits.map((each) => rowBytes(result, each, call)))
 
-export type NestedForm = "structured" | "value"
+type NestedForm = "structured" | "value"
 
 export interface Nested {
 	readonly forms: ReadonlyArray<NestedForm>
