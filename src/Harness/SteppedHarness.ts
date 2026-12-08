@@ -320,7 +320,7 @@ export const openSteppedHarness = (
 							operation_id: request.operationId,
 							model: first.modelId,
 							...(request.effort === undefined ? {} : { effort: request.effort }),
-							system: first.system,
+							system: request.system,
 							...(request.systemContext === undefined
 								? {}
 								: { system_context: request.systemContext }),

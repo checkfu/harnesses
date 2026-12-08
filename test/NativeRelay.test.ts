@@ -187,6 +187,7 @@ it.each([
 					}),
 				}),
 			)
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
 		try {
 			const result = await attempt()
 			expect(result.status).toBe(200)
@@ -194,6 +195,11 @@ it.each([
 			assert(typeof body === "string")
 			const { reasoning, reasoning_effort } = JSON.parse(body)
 			expect({ reasoning, reasoning_effort }).toEqual(route.expected)
+			if ("effort" in route && Object.keys(route.expected).length === 0) {
+				expect(warn).toHaveBeenCalledWith(expect.stringContaining("not supported on chat gateway"))
+			} else {
+				expect(warn).not.toHaveBeenCalled()
+			}
 			if (ending === "partial frame") {
 				await expect(result.text()).rejects.toThrow("partial stream frame")
 			} else {
@@ -231,6 +237,7 @@ it.each([
 				expect(fetchUpstream).toHaveBeenCalledTimes(1)
 			}
 		} finally {
+			warn.mockRestore()
 			lease.close()
 			closePreview()
 		}

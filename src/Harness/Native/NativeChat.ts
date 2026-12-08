@@ -118,6 +118,9 @@ const chatReasoning = (binding: NativeChatBinding, effort: AgentEffort | undefin
 	if (format === "reasoning_effort") {
 		return { reasoning_effort: effort === "xhigh" || effort === "max" ? "high" : effort }
 	}
+	console.warn(
+		`Reasoning effort "${effort}" is not supported on chat gateway ${binding.provider} (${binding.endpoint.origin}); omitting effort from request.`,
+	)
 	return {}
 }
 

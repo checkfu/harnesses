@@ -81,6 +81,8 @@ const anthropicFields = [
 	"max_tokens",
 	"thinking",
 	"output_config",
+	"context_management",
+	"cache_control",
 	"temperature",
 	"top_p",
 	"top_k",

@@ -1589,3 +1589,64 @@ it.each([
 		}
 	},
 )
+
+it("preserves curated Anthropic context_management and cache_control while dropping unapproved fields", async () => {
+	const messagesModel = "claude-sonnet-4-6"
+	const settle = vi.fn(async () => {})
+	const received = [
+		'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_cm","type":"message","role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":0}}}\n\n',
+		'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+		'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+		'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+		'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n',
+		'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+	].join("")
+	const send = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+		new Response(received, { headers: { "content-type": "text/event-stream" } }),
+	)
+	try {
+		const relay = makeNativeModel(
+			{
+				format: "anthropic-messages",
+				provider: "anthropic",
+				model: messagesModel,
+				endpoint: new URL("https://api.anthropic.com/v1/messages"),
+				headers: { "x-api-key": "test" },
+			},
+			{
+				session: "sess_00000000000000000000000000000002",
+				turn: 1,
+				model: messagesModel,
+				pricing: providerModelPrice("anthropic", messagesModel),
+				history: [],
+				names: new Set(),
+				active: () => true,
+				signal: AbortSignal.timeout(10_000),
+				record: { begin: async () => {}, settle },
+				checkpoint: async () => {},
+				observed: () => {},
+			},
+		)
+		const reply = await relay(
+			new Request("http://checkfu-native.internal/v1/messages", {
+				method: "POST",
+				body: JSON.stringify({
+					model: messagesModel,
+					stream: true,
+					messages: [{ role: "user", content: "hi" }],
+					context_management: { edits: [{ type: "clear_tool_uses_20250919" }] },
+					cache_control: { type: "ephemeral" },
+					metadata: { user_id: "should-be-dropped" },
+				}),
+			}),
+		)
+		expect(reply.status).toBe(200)
+		await reply.text()
+		const sentBody = JSON.parse(String(send.mock.calls[0]?.[1]?.body))
+		expect(sentBody.context_management).toEqual({ edits: [{ type: "clear_tool_uses_20250919" }] })
+		expect(sentBody.cache_control).toEqual({ type: "ephemeral" })
+		expect(sentBody.metadata).toBeUndefined()
+	} finally {
+		send.mockRestore()
+	}
+})

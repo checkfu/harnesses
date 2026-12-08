@@ -625,3 +625,35 @@ it("omits a failed resumed DeepSeek turn and its resolved result from later prom
 		await provider.close()
 	}
 })
+
+it("applies updated per-turn system prompts on subsequent turns", async () => {
+	const provider = await startScriptedMessagesServer(() => ({ text: "Acknowledged." }))
+	try {
+		const turn1: HarnessTurnRequest = {
+			...first,
+			system: "First turn system prompt.",
+		}
+		const { driver } = await fixture(provider.baseUrl, undefined, undefined, undefined, undefined, turn1)
+		const { signal } = new AbortController()
+		await driver.submit(turn1, signal)
+		await expect(driver.settle(turn1, signal)).resolves.toMatchObject({ ok: true })
+		const turn2: HarnessTurnRequest = {
+			...turn1,
+			turn: 2,
+			operationId: "turn:2",
+			system: "Second turn updated system prompt.",
+			text: "Follow up.",
+		}
+		await driver.submit(turn2, signal)
+		await expect(driver.settle(turn2, signal)).resolves.toMatchObject({ ok: true })
+		expect(provider.calls).toHaveLength(2)
+		expect(JSON.stringify(decodePrompt(provider.calls[0]?.body ?? "{}").system)).toContain(
+			"First turn system prompt.",
+		)
+		const secondSystem = JSON.stringify(decodePrompt(provider.calls[1]?.body ?? "{}").system)
+		expect(secondSystem).toContain("Second turn updated system prompt.")
+		expect(secondSystem).not.toContain("First turn system prompt.")
+	} finally {
+		await provider.close()
+	}
+})
