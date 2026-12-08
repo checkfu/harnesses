@@ -84,6 +84,27 @@ export const CLAUDE_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"Write",
 ])
 
+/** Explicit allowlist of Codex G2 native built-in tool names. */
+export const CODEX_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"apply_patch",
+	"exec_command",
+	"grep_files",
+	"list_dir",
+	"local_shell",
+	"read_file",
+	"shell",
+	"shell_command",
+	"update_plan",
+	"view_image",
+	"write_stdin",
+])
+
+const CODEX_NATIVE_TOOL_TYPES: ReadonlySet<string> = new Set([
+	"local_shell",
+	"apply_patch",
+	"custom",
+])
+
 const WEB_SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set(["WebSearch", "web_search"])
 
 const allowedTool = (value: unknown, names: ReadonlySet<string>): value is Schema.JsonObject =>
@@ -243,8 +264,20 @@ const providerBody = (
 					return true
 				}
 				if (provider === "openai") {
+					if (
+						scope.allowNativeTools === true &&
+						isObject(tool) &&
+						typeof tool["type"] === "string" &&
+						CODEX_NATIVE_TOOL_TYPES.has(tool["type"])
+					) {
+						return true
+					}
+					const nameAllowed =
+						allowedTool(tool, scope.names) ||
+						(scope.allowNativeTools === true && allowedTool(tool, CODEX_NATIVE_TOOL_NAMES))
 					return (
-						allowedTool(tool, scope.names) &&
+						nameAllowed &&
+						isObject(tool) &&
 						tool["type"] === "function" &&
 						isObject(tool["parameters"])
 					)
@@ -301,13 +334,32 @@ const providerBody = (
 	}
 }
 
-const validateOutputItem = (item: unknown, names: ReadonlySet<string>) => {
-	if (
-		!isObject(item) ||
-		(item["type"] === "function_call"
-			? !allowedTool(item, names)
-			: !["message", "reasoning"].some((kind) => kind === item["type"]))
-	) {
+const validateOutputItem = (
+	item: unknown,
+	names: ReadonlySet<string>,
+	allowNativeTools = false,
+	allowWebSearch = false,
+) => {
+	if (!isObject(item)) {
+		throw new Error("Codex provider returned an item outside the admitted tool catalog.")
+	}
+	const type = item["type"]
+	if (type === "function_call") {
+		if (
+			!allowedTool(item, names) &&
+			!(allowNativeTools && allowedTool(item, CODEX_NATIVE_TOOL_NAMES))
+		) {
+			throw new Error("Codex provider returned an item outside the admitted tool catalog.")
+		}
+		return
+	}
+	if (type === "web_search_call" && allowWebSearch) {
+		return
+	}
+	if (allowNativeTools && (type === "local_shell_call" || type === "custom_tool_call")) {
+		return
+	}
+	if (!["message", "reasoning"].some((kind) => kind === type)) {
 		throw new Error("Codex provider returned an item outside the admitted tool catalog.")
 	}
 }
@@ -322,14 +374,14 @@ const validateOutput = (
 		event["type"] === "response.output_item.added" ||
 		event["type"] === "response.output_item.done"
 	) {
-		validateOutputItem(event["item"], names)
+		validateOutputItem(event["item"], names, allowNativeTools, allowWebSearch)
 	}
 	const native = event["response"]
 	if (isObject(native)) {
 		const output = native["output"]
 		if (Schema.is(Schema.Array(Schema.Json))(output)) {
 			for (const item of output) {
-				validateOutputItem(item, names)
+				validateOutputItem(item, names, allowNativeTools, allowWebSearch)
 			}
 		}
 	}

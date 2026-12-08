@@ -232,7 +232,9 @@ export const makeNativeRelay = (options: {
 			let thinking: string | undefined
 			let credentialRejected = false
 			let imagesRejected = false
-			const claudeG2 = lease.step.harness === "claude-code" && lease.step.nativeTools === true
+			const g2Native =
+				(lease.step.harness === "claude-code" || lease.step.harness === "codex") &&
+				lease.step.nativeTools === true
 			const scope: NativeModelScope = {
 				session,
 				turn: lease.step.turn,
@@ -241,7 +243,7 @@ export const makeNativeRelay = (options: {
 				history: lease.step.history,
 				toolContent: lease.toolContent,
 				latestToolResultId: lease.step.results.at(-1)?.id,
-				...(claudeG2
+				...(g2Native
 					? {
 							allowNativeTools: true,
 							allowWebSearch: lease.step.allowWebSearch === true,
@@ -318,13 +320,26 @@ export const makeNativeRelay = (options: {
 							lease.step.effort,
 						)
 					: makeNativeModel(lease.binding, scope)
+			let modelQueue: Promise<unknown> = Promise.resolve()
+			const serializedModel = (request: Request): Promise<Response> => {
+				const next = modelQueue.then(
+					() => fetchModel(request),
+					() => fetchModel(request),
+				)
+				modelQueue = next.then(
+					() => undefined,
+					() => undefined,
+				)
+				return next
+			}
 			const current = {
 				...lease,
 				token,
 				tools,
 				fetchModel: async (request: Request) => {
 					if (imagesRejected) return new Response(null, { status: 422 })
-					return ending?.type === "refusal" ? stoppedAfterProviderRefusal() : fetchModel(request)
+					if (ending?.type === "refusal") return stoppedAfterProviderRefusal()
+					return g2Native ? serializedModel(request) : fetchModel(request)
 				},
 			} satisfies Lease
 			admitted = current
@@ -362,11 +377,14 @@ export const makeNativeRelay = (options: {
 				return empty(404)
 			}
 			try {
-				if (url.pathname === "/mcp" && lease.step.harness === "claude-code") {
+				if (url.pathname === "/mcp") {
 					if (lease.checkfuMcp !== undefined) {
 						return await lease.checkfuMcp.fetch(request)
 					}
-					return await mcp(request, lease, () => admitted === lease && !lease.signal.aborted)
+					if (lease.step.harness === "claude-code") {
+						return await mcp(request, lease, () => admitted === lease && !lease.signal.aborted)
+					}
+					return empty(404)
 				}
 				if (request.method !== "POST") {
 					return empty(405)

@@ -35,6 +35,7 @@ const harnessRecords = {
 	"mcp-turn": McpTurnAdmission,
 	"model-binding": ModelBinding,
 	"native-claude-session": Schema.String,
+	"native-codex-thread": Schema.String,
 	"native-observed-tools": ObservedToolLedgerSnapshot,
 	"native-step-receipt": NativeStepCheckpoint,
 	"native-wait": NativeWaitRecord,

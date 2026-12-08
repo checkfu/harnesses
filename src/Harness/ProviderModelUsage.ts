@@ -93,6 +93,7 @@ const openAICounts = (
 	inputTokens: unknown,
 	outputTokens: unknown,
 	details: unknown,
+	webSearchRequests = 0,
 ): ProviderTokenCounts | undefined => {
 	if (details !== undefined && details !== null && !isObject(details)) {
 		return undefined
@@ -107,6 +108,7 @@ const openAICounts = (
 				input_tokens: input - cached,
 				output_tokens: output,
 				cache_read_input_tokens: cached,
+				...(webSearchRequests > 0 ? { web_search_requests: webSearchRequests } : {}),
 			}
 }
 
@@ -643,6 +645,12 @@ export const meteredModelStream = (
 							type === "response.incomplete" ||
 							type === "response.failed"
 						) {
+							const openAIWebSearches =
+								provider === "openai" && isObject(native) && Array.isArray(native["output"])
+									? (native["output"] as ReadonlyArray<unknown>).filter(
+											(entry) => isObject(entry) && entry["type"] === "web_search_call",
+										).length
+									: 0
 							const counts =
 								type === "message_stop"
 									? provider === "anthropic"
@@ -653,6 +661,7 @@ export const meteredModelStream = (
 												usage["input_tokens"],
 												usage["output_tokens"],
 												usage["input_tokens_details"],
+												openAIWebSearches,
 											)
 										: undefined
 							const outputLimited =

@@ -6,9 +6,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { nativeToolAliases } from "../../src/Protocol/Native.ts"
+import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
 import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
+import { mkdir } from "node:fs/promises"
 
 const provider = "checkfu"
 const routeToken = "CHECKFU_CODEX_ROUTE_TOKEN"
@@ -29,6 +31,16 @@ const decodeThread = Schema.decodeUnknownSync(
 			type: Schema.Literal("readOnly"),
 			networkAccess: Schema.Literal(false),
 		}),
+	}),
+)
+
+const decodeNativeThread = Schema.decodeUnknownSync(
+	Schema.Struct({
+		thread: Schema.Struct({ id: Schema.String, cliVersion: Schema.String }),
+		cwd: Schema.String,
+		model: Schema.String,
+		modelProvider: Schema.String,
+		approvalPolicy: Schema.Literal("never"),
 	}),
 )
 
@@ -55,6 +67,13 @@ export interface CodexStepRequest {
 	}>
 	readonly relay: { readonly origin: string; readonly token: string }
 	readonly signal: AbortSignal
+	/** When set, runs Codex in G2 native mode with persistent thread, workspace-write, and native tools. */
+	readonly nativeMode?: {
+		readonly workspaceDir: string
+		readonly allowWebSearch: boolean
+		readonly codexHome?: string
+		readonly threadId?: string
+	}
 }
 
 type ToolCall = {
@@ -62,9 +81,21 @@ type ToolCall = {
 	readonly id: string
 	readonly name: string
 	readonly arguments: Schema.JsonObject
+	readonly observedTools?: ReadonlyArray<NativeObservedTool>
+	readonly codexThreadId?: string
 }
 
-export type CodexStepResult = { readonly type: "reply"; readonly text: string } | ToolCall
+export type CodexStepResult =
+	| {
+			readonly type: "reply"
+			readonly text: string
+			readonly observedTools?: ReadonlyArray<NativeObservedTool>
+			readonly codexThreadId?: string
+	  }
+	| ToolCall
+
+const toJsonObject = (value: unknown): Schema.JsonObject =>
+	Schema.is(Schema.JsonObject)(value) ? value : { value: String(value ?? "") }
 
 const modelMessage = (role: "user" | "assistant", text: string) => ({
 	type: "message",
@@ -108,11 +139,19 @@ const historyItems = (
 }
 
 export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStepResult> => {
-	const { model, effort, instructions, tools, relay, signal, results } = request
+	const { model, effort, instructions, tools, relay, signal, results, nativeMode } = request
 	signal.throwIfAborted()
-	// The host supplies workspace tools. A private cwd also keeps repository
-	// instructions, skills, hooks, and MCP configuration out of app-server.
-	const cwd = await mkdtemp(join(await realpath(tmpdir()), "checkfu-codex-"))
+	const isG2Native = nativeMode !== undefined
+	const tempDir =
+		isG2Native && nativeMode.codexHome !== undefined
+			? undefined
+			: await mkdtemp(join(await realpath(tmpdir()), "checkfu-codex-"))
+	const cwd = nativeMode?.workspaceDir ?? tempDir!
+	const codexHome = nativeMode?.codexHome ?? tempDir!
+	if (isG2Native) {
+		await mkdir(cwd, { recursive: true })
+		await mkdir(codexHome, { recursive: true })
+	}
 	const binding = `model_providers.${provider}`
 	const catalog = nativeToolAliases(tools)
 	const names = new Map(catalog.map(({ name, alias }) => [alias, name]))
@@ -136,13 +175,13 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			// App Server warms up plugins before opening a thread.
 			"features.plugins=false",
 			"skills.bundled.enabled=false",
-			"skills.include_instructions=false",
+			`skills.include_instructions=${isG2Native ? "true" : "false"}`,
 		],
 		env: {
 			...environment,
-			HOME: cwd,
+			HOME: codexHome,
 			PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
-			CODEX_HOME: cwd,
+			CODEX_HOME: codexHome,
 			CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG: "1",
 			[routeToken]: relay.token,
 		},
@@ -152,6 +191,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 	let threadId: string | undefined
 	let requestedTurn: string | undefined
 	let waiting = false
+	const observedTools: Array<NativeObservedTool> = []
 	const messages = new Map<
 		string,
 		{ readonly text: string; readonly phase: "commentary" | "final_answer" | undefined }
@@ -192,17 +232,61 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			id: params.callId,
 			name,
 			arguments: arguments_,
+			...(observedTools.length === 0 ? {} : { observedTools }),
+			...(isG2Native && threadId !== undefined ? { codexThreadId: threadId } : {}),
 		})
 		return closeTool.promise
 	})
 	native.onNotification("item/completed", (params) => {
 		const { item } = params
-		if (params.threadId === threadId && item.type === "agentMessage") {
+		if (params.threadId !== threadId) {
+			return
+		}
+		if (item.type === "agentMessage") {
 			const prior = messages.get(item.id)
 			if (prior?.phase === "final_answer" && item.phase !== "final_answer") {
 				return
 			}
 			messages.set(item.id, { text: item.text, phase: item.phase ?? prior?.phase })
+			return
+		}
+		if (!isG2Native) {
+			return
+		}
+		if (item.type === "commandExecution") {
+			observedTools.push({
+				id: item.id,
+				name: "shell",
+				input: { command: item.command, cwd: item.cwd },
+				output: item.aggregatedOutput ?? "",
+				isError: item.status === "failed" || (item.exitCode !== null && item.exitCode !== 0),
+			})
+		} else if (item.type === "fileChange") {
+			observedTools.push({
+				id: item.id,
+				name: "apply_patch",
+				input: {
+					paths: item.changes.map((change) => change.path),
+				},
+				output: item.changes.map((change) => `${change.kind.type}: ${change.path}`).join("\n"),
+				isError: item.status === "failed",
+			})
+		} else if (item.type === "webSearch") {
+			observedTools.push({
+				id: item.id,
+				name: "web_search",
+				input: { query: item.query },
+				output: JSON.stringify(item.action ?? {}),
+				isError: false,
+			})
+		} else if (item.type === "mcpToolCall") {
+			observedTools.push({
+				id: item.id,
+				name: `${item.server}:${item.tool}`,
+				input: toJsonObject(item.arguments),
+				output: item.error !== null ? item.error.message : JSON.stringify(item.result ?? {}),
+				isError: item.status === "failed" || item.error !== null,
+			})
 		}
 	})
 	native.onNotification("turn/completed", (params) => {
@@ -221,6 +305,8 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			text: (final.length === 0 ? observed : final)
 				.flatMap(({ text }) => (text === "" ? [] : [text]))
 				.join("\n\n"),
+			...(observedTools.length === 0 ? {} : { observedTools }),
+			...(isG2Native && threadId !== undefined ? { codexThreadId: threadId } : {}),
 		})
 	})
 	native.onError((error) => completion.reject(error))
@@ -229,51 +315,147 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		await native.connect()
 		signal.throwIfAborted()
 		const options = { signal }
-		const thread = decodeThread(
-			await native.request(
-				"thread/start",
-				{
-					cwd,
-					model,
-					modelProvider: provider,
-					sandbox: "read-only",
-					approvalPolicy: "never",
-					ephemeral: true,
-					developerInstructions: instructions,
-					config: {
-						web_search: "disabled",
-						features: {
-							memories: false,
-							multi_agent: false,
-							apps: false,
-							plugins: false,
-							browser_use: false,
-							computer_use: false,
-							view_image: false,
-							image_generation: false,
-							shell_tool: false,
-						},
-					},
-					dynamicTools: catalog.map(({ name, alias, description, parameters }) => ({
-						type: "function",
-						name: alias,
-						description: `Checkfu tool ${name}. ${description}`,
-						inputSchema: parameters,
-					})),
+		const dynamicTools = catalog.map(({ name, alias, description, parameters }) => ({
+			type: "function" as const,
+			name: alias,
+			description: `Checkfu tool ${name}. ${description}`,
+			inputSchema: parameters,
+		}))
+		let resumedExistingThread = false
+		if (isG2Native) {
+			const g2Config = {
+				web_search: nativeMode.allowWebSearch ? ("live" as const) : ("disabled" as const),
+				features: {
+					memories: false,
+					multi_agent: false,
+					apps: false,
+					plugins: false,
+					browser_use: false,
+					computer_use: false,
+					image_generation: false,
 				},
-				options,
-			),
-		)
-		if (
-			thread.thread.cliVersion !== codexVersion ||
-			thread.model !== model ||
-			thread.modelProvider !== provider ||
-			thread.cwd !== cwd
-		) {
-			throw new Error("Codex returned an unexpected model, path, or runtime version.")
+			}
+			let thread: typeof decodeNativeThread extends (x: unknown) => infer R ? R : never
+			if (nativeMode.threadId !== undefined) {
+				try {
+					thread = decodeNativeThread(
+						await native.request(
+							"thread/resume",
+							{
+								threadId: nativeMode.threadId,
+								cwd,
+								model,
+								modelProvider: provider,
+								sandbox: "workspace-write",
+								approvalPolicy: "never",
+								developerInstructions: instructions,
+								config: g2Config,
+							},
+							options,
+						),
+					)
+					resumedExistingThread = true
+				} catch {
+					thread = decodeNativeThread(
+						await native.request(
+							"thread/start",
+							{
+								cwd,
+								model,
+								modelProvider: provider,
+								sandbox: "workspace-write",
+								approvalPolicy: "never",
+								ephemeral: false,
+								developerInstructions: instructions,
+								config: g2Config,
+								...(dynamicTools.length === 0 ? {} : { dynamicTools }),
+							},
+							options,
+						),
+					)
+				}
+			} else {
+				thread = decodeNativeThread(
+					await native.request(
+						"thread/start",
+						{
+							cwd,
+							model,
+							modelProvider: provider,
+							sandbox: "workspace-write",
+							approvalPolicy: "never",
+							ephemeral: false,
+							developerInstructions: instructions,
+							config: g2Config,
+							...(dynamicTools.length === 0 ? {} : { dynamicTools }),
+						},
+						options,
+					),
+				)
+			}
+			if (
+				thread.thread.cliVersion !== codexVersion ||
+				thread.model !== model ||
+				thread.modelProvider !== provider
+			) {
+				throw new Error("Codex returned an unexpected model, path, or runtime version.")
+			}
+			threadId = thread.thread.id
+		} else {
+			const thread = decodeThread(
+				await native.request(
+					"thread/start",
+					{
+						cwd,
+						model,
+						modelProvider: provider,
+						sandbox: "read-only",
+						approvalPolicy: "never",
+						ephemeral: true,
+						developerInstructions: instructions,
+						config: {
+							web_search: "disabled",
+							features: {
+								memories: false,
+								multi_agent: false,
+								apps: false,
+								plugins: false,
+								browser_use: false,
+								computer_use: false,
+								view_image: false,
+								image_generation: false,
+								shell_tool: false,
+							},
+						},
+						dynamicTools,
+					},
+					options,
+				),
+			)
+			if (
+				thread.thread.cliVersion !== codexVersion ||
+				thread.model !== model ||
+				thread.modelProvider !== provider ||
+				thread.cwd !== cwd
+			) {
+				throw new Error("Codex returned an unexpected model, path, or runtime version.")
+			}
+			threadId = thread.thread.id
 		}
-		threadId = thread.thread.id
-		const items = historyItems(request, aliases)
+		const items = resumedExistingThread
+			? results.flatMap(({ id, name, arguments: input, text, isError }) => {
+					const alias = aliases.get(name)
+					if (alias === undefined) return []
+					return [
+						{ type: "function_call", call_id: id, name: alias, arguments: JSON.stringify(input) },
+						{
+							type: "function_call_output",
+							call_id: id,
+							output: isError ? `Tool error: ${text}` : text,
+						},
+					]
+				})
+			: historyItems(request, aliases)
 		if (items.length > 0) {
 			await native.request("thread/inject_items", { threadId, items }, options)
 		}
@@ -312,7 +494,9 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			await native.close()
 		} finally {
 			closeTool.resolve({ success: false, contentItems: [] })
-			await rm(cwd, { recursive: true, force: true })
+			if (tempDir !== undefined) {
+				await rm(tempDir, { recursive: true, force: true })
+			}
 		}
 	}
 }

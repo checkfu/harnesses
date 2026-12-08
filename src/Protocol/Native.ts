@@ -20,6 +20,7 @@ export const NATIVE_CODEX_USER_IMAGES = "codex-user-images"
 export const NATIVE_MANAGED_USER_IMAGES = "managed-user-images"
 export const NATIVE_CLAUDE_USER_IMAGES = "claude-user-images"
 export const NATIVE_CLAUDE_G2 = "claude-g2"
+export const NATIVE_CODEX_G2 = "codex-g2"
 export const NATIVE_USER_IMAGE_FEATURE = {
 	codex: NATIVE_CODEX_USER_IMAGES,
 	"claude-code": NATIVE_CLAUDE_USER_IMAGES,
@@ -135,6 +136,10 @@ export const NativeStepRequest = Schema.Union([
 	Schema.Struct({
 		...NativeStepFields,
 		harness: Schema.Literal("codex"),
+		nativeTools: Schema.optionalKey(Schema.Boolean),
+		workspaceDir: Schema.optionalKey(NonEmpty),
+		allowWebSearch: Schema.optionalKey(Schema.Boolean),
+		codexThreadId: Schema.optionalKey(NonEmpty),
 	}),
 	Schema.Struct({
 		...NativeStepFields,
@@ -168,12 +173,14 @@ export const NativeToolCall = Schema.Struct({
 	type: Schema.Literal("tool_call"),
 	...ToolCallFields,
 	observedTools: Schema.optionalKey(Schema.Array(NativeObservedTool)),
+	codexThreadId: Schema.optionalKey(NonEmpty),
 })
 export const NativeStepResult = Schema.Union([
 	Schema.Struct({
 		type: Schema.Literal("reply"),
 		text: Schema.String,
 		observedTools: Schema.optionalKey(Schema.Array(NativeObservedTool)),
+		codexThreadId: Schema.optionalKey(NonEmpty),
 	}),
 	NativeToolCall,
 ])
