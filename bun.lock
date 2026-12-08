@@ -5,7 +5,7 @@
     "": {
       "name": "@checkfu/harnesses",
       "dependencies": {
-        "@checkfu/deepseek-durable-objects": "https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/aa3884f8427abc09109f3a710bb6a529e9b8760a",
+        "@checkfu/deepseek-durable-objects": "https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/f190a3587b705c6eef16761bd0fcc8843a2de1a7",
         "@checkfu/integrations": "0.0.7",
         "@checkfu/sdk": "0.0.3",
         "@cloudflare/computer": "0.11.4",
@@ -185,7 +185,7 @@
 
     "@cfworker/json-schema": ["@cfworker/json-schema@4.1.7", "", {}, "sha512-X/SpuO5UlfOsqkKSBKSlBUjp7oO22MspkhhqeaoU8aKOF6m8SR5Lue0kX/jujURN4xEvHa0ntWA2V3/DmXqN6w=="],
 
-    "@checkfu/deepseek-durable-objects": ["@checkfu/deepseek-durable-objects@https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/aa3884f8427abc09109f3a710bb6a529e9b8760a", { "peerDependencies": { "agents": "^0.35.0" }, "optionalPeers": ["agents"] }, "sha512-bxQxC9TfSoJ7IItkcJ7H9QH/XgCiD83H0kJSt+t3SiNHuph1zkOwnhtzKIA6zpDmBvhreWIphx1OhhMmkfgsoA=="],
+    "@checkfu/deepseek-durable-objects": ["@checkfu/deepseek-durable-objects@https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/f190a3587b705c6eef16761bd0fcc8843a2de1a7", { "peerDependencies": { "agents": "^0.35.0" }, "optionalPeers": ["agents"] }, "sha512-vzIjoScq7furtHuChBB+yFzbFtQetq/enUMyVGX+1rhiLCv0ivCxx/ypcr2zNiUsrX1t2aBNEQkc1PjKJMeubg=="],
 
     "@checkfu/integrations": ["@checkfu/integrations@0.0.7", "", {}, "sha512-ckbDewhC822dOElS3tZeAbF1EutmZ7gVaacskM5B3KG5t1uTVINwiKJgaG4ObUAVnmrf2HhC/oLrqGLyxLIzfA=="],
 

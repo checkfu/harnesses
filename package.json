@@ -102,7 +102,7 @@
 		"prepack": "bun run build"
 	},
 	"dependencies": {
-		"@checkfu/deepseek-durable-objects": "https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/aa3884f8427abc09109f3a710bb6a529e9b8760a",
+		"@checkfu/deepseek-durable-objects": "https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/f190a3587b705c6eef16761bd0fcc8843a2de1a7",
 		"@checkfu/integrations": "0.0.7",
 		"@checkfu/sdk": "0.0.3",
 		"@cloudflare/computer": "0.11.4",
