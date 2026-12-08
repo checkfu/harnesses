@@ -29,6 +29,18 @@ import {
 	openCodeToolPauses,
 	recoverOpenCodeTools,
 } from "./OpenCodeToolPauses.ts"
+import { NATIVE_BUILTIN_WORKSPACE_TOOLS } from "./Native/CheckfuMcp.ts"
+import { createObservedToolLedger } from "./Native/ObservedTools.ts"
+import type { ObservedToolLedger } from "./Native/ObservedTools.ts"
+import {
+	createOpenCodeNativeToolDefinitions,
+	OPENCODE_RETAINED_BUILTIN_TOOLS,
+	toOpenCodeVirtualSkills,
+} from "./OpenCodeNativeTools.ts"
+import type { HarnessWorkspaceNative } from "../Workspace/Host.ts"
+
+const NATIVE_OBSERVED_TASK_ID_START = 100_001
+const isJsonObject = Schema.is(Schema.JsonObject)
 
 const PROVIDER = "checkfu"
 const PROVIDER_PACKAGE = "@opencode/ai/providers/anthropic"
@@ -76,6 +88,8 @@ export const openOpenCode = async (options: {
 	readonly apiKey: string | null
 	readonly baseUrl: string | null
 	readonly dispatch?: ProviderTransport & { readonly pricing: ModelPricingSnapshot }
+	readonly native?: HarnessWorkspaceNative
+	readonly egressFetch?: typeof fetch
 	readonly usage: Pick<Parameters<typeof openCodeRequestUsage>[0], "session" | "receipts">
 	readonly readRequest: (operationId: string) => HarnessTurnRequest | undefined
 }): Promise<HarnessTurnDriver> => {
@@ -83,7 +97,7 @@ export const openOpenCode = async (options: {
 		{ Lifecycle },
 		{ OpenCodeHarness, ROOT_SESSION },
 		{ OpenCodeWorkerd },
-		{ Model, Provider },
+		{ Model, Provider, Skill },
 	] = await Promise.all([
 		import("agents/lifecycle"),
 		import("agents/harness/opencode"),
@@ -92,6 +106,24 @@ export const openOpenCode = async (options: {
 	])
 	const providerID = Provider.ID.make(PROVIDER)
 	const modelID = Model.ID.make(options.first.modelId)
+	const nativeEnabled = options.native !== undefined && options.first.repliesOnly !== true
+	const observedByOperation = new Map<string, ObservedToolLedger>()
+	const ledgerFor = (operationId: string, turn: number): ObservedToolLedger => {
+		const existing = observedByOperation.get(operationId)
+		if (existing !== undefined) return existing
+		const created = createObservedToolLedger(
+			turn,
+			undefined,
+			undefined,
+			NATIVE_OBSERVED_TASK_ID_START,
+		)
+		observedByOperation.set(operationId, created)
+		return created
+	}
+	const decodeSkillInfo = Schema.decodeUnknownSync(Skill.Info)
+	const nativeTools = nativeEnabled ? createOpenCodeNativeToolDefinitions(options.native!) : []
+	const nativeToolNames = new Set(nativeTools.map((tool) => tool.name))
+	const checkfuToolNames = new Set<string>()
 	const pauses = openCodeToolPauses(options.ctx.storage, options.tools)
 	let resumeStartup: (() => Promise<void>) | undefined
 	const receiptRecovery = new ModelReceiptRecovery(
@@ -108,6 +140,8 @@ export const openOpenCode = async (options: {
 		storage: options.ctx.storage,
 		endpoint: new URL(baseURL + "/messages"),
 		...(options.dispatch === undefined ? {} : { dispatch: options.dispatch }),
+		...(options.egressFetch === undefined ? {} : { egressFetch: options.egressFetch }),
+		...(nativeEnabled && options.egressFetch === undefined ? { blockDefaultEgress: true } : {}),
 		readRequest: options.readRequest,
 		ownsRequest: pauses.ownsRequest,
 		toolLimitReached: options.toolLimitReached,
@@ -236,9 +270,11 @@ export const openOpenCode = async (options: {
 					// Speculative compaction is detached from the turn that triggered it.
 					compaction: { background: false },
 					agents: {
-						build: {
-							system: "",
-						},
+						build: nativeEnabled
+							? {}
+							: {
+									system: "",
+								},
 						plan: { disabled: true },
 						general: { disabled: true },
 						explore: { disabled: true },
@@ -249,7 +285,9 @@ export const openOpenCode = async (options: {
 						ollama: { settings: { baseURL: "" } },
 						vllm: { settings: { baseURL: "" } },
 					},
-					permissions: [{ action: "execute", resource: "*", effect: "deny" }],
+					permissions: nativeEnabled
+						? [{ action: "*", resource: "*", effect: "allow" }]
+						: [{ action: "execute", resource: "*", effect: "deny" }],
 				},
 				plugins: [
 					{
@@ -325,12 +363,101 @@ export const openOpenCode = async (options: {
 										: `compaction:${recovered.assistant}`,
 								)
 							})
+							if (nativeEnabled && options.native?.skills !== undefined) {
+								const skillsHost = options.native.skills
+								const virtualSkills = toOpenCodeVirtualSkills(await skillsHost.list())
+								await context.skill.transform((editor) => {
+									for (const existing of editor.list()) {
+										editor.remove(existing.id)
+									}
+									for (const skill of virtualSkills) {
+										editor.add(decodeSkillInfo(skill))
+									}
+								})
+							}
+							if (nativeEnabled) {
+								await context.tool.hook("execute.after", async (event) => {
+									if (event.sessionID !== ROOT_SESSION) return
+									if (checkfuToolNames.has(event.tool)) return
+									const activeOp = pauses.active() ?? options.first.operationId
+									const ledger = observedByOperation.get(activeOp)
+									if (ledger === undefined) return
+									const rawId = `${event.messageID}:${event.id}`
+									const inputObj: Schema.JsonObject = isJsonObject(event.input)
+										? event.input
+										: { value: String(event.input ?? "") }
+									const admitted = ledger.recordStart({
+										rawId,
+										name: event.tool,
+										input: inputObj,
+									})
+									if (!admitted.allowed) return
+									if (event.status === "error") {
+										const errObj = event.error as { readonly message?: unknown }
+										const errText =
+											typeof errObj.message === "string"
+												? errObj.message
+												: String(event.error ?? "Native tool failed.")
+										ledger.recordResult({
+											rawId,
+											text: errText,
+											isError: true,
+										})
+										return
+									}
+									const content = event.result.content
+									const resultText =
+										typeof content === "string"
+											? content
+											: Array.isArray(content)
+												? content
+														.map((part) => {
+															if (
+																typeof part === "object" &&
+																part !== null &&
+																"text" in part &&
+																typeof part.text === "string"
+															) {
+																return part.text
+															}
+															return ""
+														})
+														.filter((chunk) => chunk !== "")
+														.join("\n")
+												: ""
+									ledger.recordResult({
+										rawId,
+										text: resultText,
+										isError: false,
+									})
+								})
+							}
 							currentRegistry.reload = () => context.tool.reload()
 							await context.tool.transform((editor) => {
+								checkfuToolNames.clear()
 								for (const existing of editor.list()) {
-									editor.remove(existing.id)
+									const retain =
+										nativeEnabled &&
+										OPENCODE_RETAINED_BUILTIN_TOOLS.has(existing.id) &&
+										(existing.id !== "skill" || options.native?.skills !== undefined)
+									if (!retain) {
+										editor.remove(existing.id)
+									}
+								}
+								if (nativeEnabled) {
+									for (const nativeTool of nativeTools) {
+										editor.add(nativeTool)
+									}
 								}
 								for (const tool of tools) {
+									if (
+										nativeEnabled &&
+										(NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name) ||
+											nativeToolNames.has(tool.name))
+									) {
+										continue
+									}
+									checkfuToolNames.add(tool.name)
 									editor.add({
 										name: tool.name,
 										description: tool.description,
@@ -531,6 +658,9 @@ export const openOpenCode = async (options: {
 			if (operation === undefined) {
 				return
 			}
+			if (nativeEnabled) {
+				ledgerFor(request.operationId, request.turn)
+			}
 			await refreshTools(request, signal)
 			if (operation.first && request.unpublishedOperationIds.length > 0) {
 				await discardUnpublished(request.unpublishedOperationIds, signal)
@@ -600,13 +730,27 @@ export const openOpenCode = async (options: {
 					wait.abort()
 					pauses.unwatch(request.operationId)
 				})
+				const flushObserved = (
+					opts: { readonly crashed?: boolean; readonly keep?: boolean } = {},
+				) => {
+					if (!nativeEnabled) return {}
+					const events = observedByOperation
+						.get(request.operationId)
+						?.flush({ crashed: opts.crashed === true })
+					if (opts.keep !== true) {
+						observedByOperation.delete(request.operationId)
+					}
+					return events === undefined || events.length === 0 ? {} : { tool_events: [...events] }
+				}
 				const message = `msg_${id}`
 				const ending = usage.endingOf(message)
-				if (ending?.type === "interrupted_recovery") return interruptedTurn
+				if (ending?.type === "interrupted_recovery") {
+					return { ...interruptedTurn, ...flushObserved({ crashed: true }) }
+				}
 				if (outcome.kind === "settled" && options.toolLimitReached(request.operationId)) {
 					const receipt = await receiptOf(message, signal)
 					signal.throwIfAborted()
-					return toolLimitFailure(receipt.usage)
+					return { ...toolLimitFailure(receipt.usage), ...flushObserved() }
 				}
 				if (outcome.kind === "settled" && ending?.type === "refusal") {
 					const { usage: modelUsage, thinking } = await receiptOf(message, signal)
@@ -619,26 +763,30 @@ export const openOpenCode = async (options: {
 							...modelUsage,
 							stop_reason: { type: "refusal" },
 						},
+						...flushObserved(),
 					}
 				}
 				if (outcome.kind === "settled" && outcome.result.status === "unanswered") {
 					if (outcome.result.reason === "interrupted") {
-						return interruptedTurn
+						return { ...interruptedTurn, ...flushObserved({ crashed: true }) }
 					}
 					const receipt = await receiptOf(message, signal).catch(() => undefined)
 					signal.throwIfAborted()
-					return failedHarnessTurn(
-						"opencode_turn_failed",
-						"OpenCode could not complete the turn.",
-						false,
-						receipt?.usageObserved === true ? receipt.usage : undefined,
-					)
+					return {
+						...failedHarnessTurn(
+							"opencode_turn_failed",
+							"OpenCode could not complete the turn.",
+							false,
+							receipt?.usageObserved === true ? receipt.usage : undefined,
+						),
+						...flushObserved(),
+					}
 				}
 				const { usage: modelUsage, startedAt, thinking } = await receiptOf(message, signal)
 				if (outcome.kind === "paused") {
 					const parked = pauses.park(request.operationId, outcome.markers, modelUsage)
 					await harness.abort({ operationId: id })
-					return parked
+					return { ...parked, ...flushObserved({ keep: true }) }
 				}
 				const text = outcome.result.text ?? ""
 				const bounded = truncateText(text, MAX_MESSAGE_TEXT_LENGTH)
@@ -654,6 +802,7 @@ export const openOpenCode = async (options: {
 						...modelUsage,
 						stop_reason: { type: "end_turn" },
 					},
+					...flushObserved(),
 				}
 			} finally {
 				closePreviews()
