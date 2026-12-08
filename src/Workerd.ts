@@ -1,4 +1,3 @@
-import { deepSeekWorkerdBuild } from "@checkfu/deepseek-durable-objects/workerd"
 import type { Plugin } from "rolldown"
 
 const packageImporter = import.meta.filename
@@ -17,4 +16,4 @@ const harnessEffect: Plugin = {
 	},
 }
 
-export const harnessWorkerdPlugins: ReadonlyArray<Plugin> = [harnessEffect, deepSeekWorkerdBuild]
+export const harnessWorkerdPlugins: ReadonlyArray<Plugin> = [harnessEffect]
