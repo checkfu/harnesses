@@ -55,15 +55,12 @@ jobs:
   downstream:
     name: Checkfu against this commit
     if: github.event_name != 'pull_request'
+    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       BUN_CONFIG_HTTP_IDLE_TIMEOUT: "30"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          path: candidate
-          persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: checkfu/checkfu
@@ -76,14 +73,10 @@ jobs:
         with:
           node-version-file: checkfu/.node-version
           package-manager-cache: false
-      - name: Pack the candidate
-        working-directory: candidate
-        run: |
-          bun install --frozen-lockfile
-          bun install --cwd container --frozen-lockfile
-          bun run build
-          mkdir -p "$RUNNER_TEMP/pack"
-          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pack" --silent
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-package
+          path: ${{ runner.temp }}/pack
       - name: Run Checkfu's typecheck and API tests on it
         working-directory: checkfu
         run: |
