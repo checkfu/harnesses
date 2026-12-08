@@ -88,7 +88,7 @@ jobs:
         working-directory: checkfu
         run: |
           tarball="$(ls "$RUNNER_TEMP"/pack/*.tgz)"
-          jq --arg pin "file:$tarball" '.workspaces.catalog["@checkfu/harnesses"] = $pin' package.json > package.next.json
+          jq --tab --arg pin "file:$tarball" '.workspaces.catalog["@checkfu/harnesses"] = $pin' package.json > package.next.json
           mv package.next.json package.json
           bun install
           bun run typecheck
