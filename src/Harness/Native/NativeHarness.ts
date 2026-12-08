@@ -3,6 +3,7 @@ import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../../Protocol
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
 import { nativeStepReceiptToken, NativeStepImagesUnsupported } from "../../Protocol/Native.ts"
 import type {
+	NativeObservedTool,
 	NativeStepDispatch,
 	NativeStepRequest,
 	NativeStepResult,
@@ -173,8 +174,21 @@ export const openNativeHarness = (options: {
 		}
 		return content
 	}
-	const closeTranscript = (operation: string) => {
-		if (claudeG2Enabled) {
+	const resetPersistentSessions = () => {
+		const claudeSession = persistentClaudeSession()
+		if (claudeSession !== undefined) {
+			options.relay.clear(claudeSession)
+			storage.kv.delete(PERSISTENT_CLAUDE_SESSION_KEY)
+		}
+		storage.kv.delete(PERSISTENT_CODEX_THREAD_KEY)
+		storage.kv.delete(PERSISTENT_GROK_SESSION_KEY)
+		storage.kv.delete(PERSISTENT_ANTIGRAVITY_SESSION_KEY)
+	}
+	const closeTranscript = (operation: string, resetPersistent = false) => {
+		if (claudeG2Enabled || g2Enabled) {
+			if (resetPersistent) {
+				resetPersistentSessions()
+			}
 			return
 		}
 		const session = retainedSession(operation)
@@ -332,6 +346,23 @@ export const openNativeHarness = (options: {
 					await storage.sync()
 				}
 				const observedLedger = g2Enabled ? ledgerFor(turn.operationId, turn.turn) : undefined
+				const recordObservedTool = (tool: NativeObservedTool) => {
+					if (observedLedger === undefined || observedLedger.toolUseIdOf(tool.id) !== undefined) {
+						return
+					}
+					const admitted = observedLedger.recordStart({
+						rawId: tool.id,
+						name: tool.name,
+						input: tool.input,
+					})
+					if (admitted.allowed) {
+						observedLedger.recordResult({
+							rawId: tool.id,
+							text: tool.output,
+							isError: tool.isError,
+						})
+					}
+				}
 				signal.throwIfAborted()
 				let completion: NativeStepReceipt | undefined
 				const receipt =
@@ -354,6 +385,7 @@ export const openNativeHarness = (options: {
 					...(images === undefined ? {} : { inputImageCount: images.length }),
 					signal,
 					...(receipt === undefined ? {} : { receipt }),
+					...(observedLedger === undefined ? {} : { recordObservedTool }),
 					startPreview: () => options.startPreview?.(turn.operationId),
 					observed: (count) =>
 						storage.kv.put(
@@ -391,18 +423,7 @@ export const openNativeHarness = (options: {
 					}
 					if (observedLedger !== undefined && response?.observedTools !== undefined) {
 						for (const tool of response.observedTools) {
-							const admitted = observedLedger.recordStart({
-								rawId: tool.id,
-								name: tool.name,
-								input: tool.input,
-							})
-							if (admitted.allowed) {
-								observedLedger.recordResult({
-									rawId: tool.id,
-									text: tool.output,
-									isError: tool.isError,
-								})
-							}
+							recordObservedTool(tool)
 						}
 					}
 					return response === undefined && completion !== undefined
@@ -451,14 +472,14 @@ export const openNativeHarness = (options: {
 			if (result.ok === "paused") {
 				return { ...result, model_usage, ...withObserved }
 			}
-			closeTranscript(turn.operationId)
+			closeTranscript(turn.operationId, !result.ok)
 			return result.ok
 				? { ...result, reply: { ...result.reply, ...model_usage }, ...withObserved }
 				: { ...result, error: { ...result.error, model_usage }, ...withObserved }
 		},
 		abort: async (operation) => {
 			const closed = await driver.abort(operation)
-			closeTranscript(operation)
+			closeTranscript(operation, true)
 			return closed
 		},
 	}

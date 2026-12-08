@@ -9,6 +9,7 @@ import {
 	NATIVE_RELAY_ORIGIN,
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_STEP_RECEIPT_HEADER,
+	NativeObservedTool,
 	NativeStepWireResult,
 	NativeTranscriptAppend,
 	NativeTranscriptKey,
@@ -76,10 +77,14 @@ interface Lease {
 		readonly record: (result: NativeStepResult) => Promise<void>
 	}
 	readonly checkfuMcp?: ReturnType<typeof createCheckfuMcpHandler>
+	readonly recordObservedTool?: (tool: typeof NativeObservedTool.Type) => void
 	readonly tools: ReturnType<typeof nativeToolAliases>
 }
 
 const decodeAppend = Schema.decodeUnknownSync(Schema.fromJsonString(NativeTranscriptAppend))
+const decodeObservedTool = Schema.decodeUnknownSync(Schema.fromJsonString(NativeObservedTool), {
+	onExcessProperty: "error",
+})
 const decodeStepReceipt = Schema.decodeUnknownSync(Schema.fromJsonString(NativeStepWireResult), {
 	onExcessProperty: "error",
 })
@@ -434,6 +439,21 @@ export const makeNativeRelay = (options: {
 						return empty(404)
 					}
 					await receipt.record(result)
+					return empty(204)
+				}
+				if (url.pathname === "/observed-tool") {
+					if (
+						lease.recordObservedTool === undefined ||
+						admitted !== lease ||
+						lease.signal.aborted
+					) {
+						return empty(404)
+					}
+					const tool = decodeObservedTool(await leaseBody(request, lease, MAX_STEP_RECEIPT_BYTES))
+					if (admitted !== lease || lease.signal.aborted) {
+						return empty(404)
+					}
+					lease.recordObservedTool(tool)
 					return empty(204)
 				}
 				if (lease.binding.format === "chat-completions") {

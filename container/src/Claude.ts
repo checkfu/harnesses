@@ -17,6 +17,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
+import { forwardedHarnessEnv, linkHarnessSkills, reportObservedTool } from "./HarnessEnv.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const claudeCodeVersion = "2.1.332"
@@ -242,31 +243,38 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		if (!isG2Native) return {}
 		if (input.hook_event_name === "PostToolUse" && !input.tool_name.startsWith(toolPrefix)) {
 			const toolInput = Schema.is(Schema.JsonObject)(input.tool_input) ? input.tool_input : {}
-			observedTools.push({
+			const entry: NativeObservedTool = {
 				id: input.tool_use_id,
 				name: input.tool_name,
 				input: toolInput,
 				output: serializeToolOutput(input.tool_response),
 				isError: false,
-			})
+			}
+			observedTools.push(entry)
+			await reportObservedTool(relay.origin, relay.token, entry, signal)
 		} else if (
 			input.hook_event_name === "PostToolUseFailure" &&
 			!input.tool_name.startsWith(toolPrefix)
 		) {
 			const toolInput = Schema.is(Schema.JsonObject)(input.tool_input) ? input.tool_input : {}
-			observedTools.push({
+			const entry: NativeObservedTool = {
 				id: input.tool_use_id,
 				name: input.tool_name,
 				input: toolInput,
 				output: input.error,
 				isError: true,
-			})
+			}
+			observedTools.push(entry)
+			await reportObservedTool(relay.origin, relay.token, entry, signal)
 		}
 		return {}
 	}
 	try {
 		signal.throwIfAborted()
 		const homeDir = nativeMode?.homeDir ?? configDir
+		if (isG2Native) {
+			await linkHarnessSkills(join(homeDir, ".claude", "skills"), join(configDir, "skills"))
+		}
 		const options: Options = {
 			abortController,
 			cwd: effectiveCwd,
@@ -323,6 +331,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 					: {}),
 			},
 			env: {
+				...forwardedHarnessEnv(),
 				HOME: homeDir,
 				PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
 				CLAUDE_CONFIG_DIR: configDir,

@@ -154,6 +154,10 @@ await it(
 					sendJson(response, { jsonrpc: "2.0", id: body["id"], result: {} })
 					return
 				}
+				if (pathname === "/observed-tool" && request.method === "POST") {
+					response.writeHead(204).end()
+					return
+				}
 				assert.equal(pathname, "/v1/messages")
 				const tools = Array.isArray(body["tools"])
 					? (body["tools"] as ReadonlyArray<Schema.JsonObject>).map((t) => String(t["name"] ?? ""))
@@ -331,6 +335,10 @@ await it(
 						return
 					}
 					sendJson(response, { jsonrpc: "2.0", id: body["id"], result: {} })
+					return
+				}
+				if (pathname === "/observed-tool" && request.method === "POST") {
+					response.writeHead(204).end()
 					return
 				}
 				assert.equal(pathname, "/v1/messages")

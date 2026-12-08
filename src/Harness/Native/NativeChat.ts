@@ -99,7 +99,11 @@ const validateChatTool = (
 				throw new Error("The Chat Completions route returned an invalid tool call.")
 			}
 			const index = call["index"]
-			if (!allowParallel && index !== 0) {
+			if (
+				index < 0 ||
+				(!allowParallel && index !== 0) ||
+				(allowParallel && !current.has(index) && index !== current.size)
+			) {
 				throw new Error("The Chat Completions route returned an invalid tool call.")
 			}
 			const fn = call["function"]

@@ -64,6 +64,7 @@ const runStep = (
 								allowWebSearch: step.allowWebSearch === true,
 								stateDir: nativeStateDir(workspaceDir, "antigravity"),
 								skillsPaths: ["/mnt/skills"],
+								observedToolRelay: relay,
 								...disabledBuiltins,
 								...(step.antigravityConversationId === undefined
 									? {}
