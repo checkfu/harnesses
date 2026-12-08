@@ -17,7 +17,7 @@ const controlToken = process.env["CHECKFU_NATIVE_CONTROL_TOKEN"]
 if (controlToken === undefined || controlToken.length === 0) {
 	throw new Error("The Checkfu engine needs a control token.")
 }
-const runStep = (step: NativeStepRequest, signal: AbortSignal): Promise<NativeStepResult> => {
+const runStep = (step: NativeStepRequest, signal: AbortSignal, lazyAntigravity = false): Promise<NativeStepResult> => {
 	const relay = { origin: NATIVE_RELAY_ORIGIN, token: step.relayToken }
 	if (step.harness === "codex") {
 		return runCodexStep({ ...step, relay, signal })
@@ -27,6 +27,7 @@ const runStep = (step: NativeStepRequest, signal: AbortSignal): Promise<NativeSt
 			{
 				...step,
 				python: "/opt/checkfu-antigravity/bin/python",
+				lazyTools: lazyAntigravity,
 				modelUrl: new URL(`/model/${encodeURIComponent(step.relayToken)}/v1`, relay.origin),
 			},
 			signal,

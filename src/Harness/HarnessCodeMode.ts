@@ -14,7 +14,8 @@ import { SCRIPT_DEADLINE, SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
 import { scriptOutputSchema } from "../Pi/PiToolSchema.ts"
 import { toolParameters } from "../Workspace/Tools.ts"
 import type { WorkspaceTool, WorkspaceToolCall } from "../Workspace/Tools.ts"
-import { connectorCallTool, decodeConnectorCall, largeConnectorCatalog } from "./ConnectorCall.ts"
+import { connectorCallTool, decodeConnectorCall } from "./ConnectorCall.ts"
+import { toolDeclarationsExceedBudget } from "../Protocol/Limits.ts"
 import type { ConnectorCatalog } from "./ConnectorCall.ts"
 import { modelToolText } from "./HarnessTools.ts"
 import type { HarnessToolDeclaration, HarnessToolHost } from "./HarnessTools.ts"
@@ -344,7 +345,7 @@ export const withHarnessCodeMode = (
 			const names = new Set(catalog.tools.map(({ name }) => name))
 			if (
 				request.harness === "grok-build" ||
-				!largeConnectorCatalog(available.filter(({ name }) => names.has(name)))
+				!toolDeclarationsExceedBudget(available.filter(({ name }) => names.has(name)))
 			) {
 				return [...available, ...script]
 			}

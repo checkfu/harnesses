@@ -3,6 +3,8 @@ import {
 	MAX_NATIVE_CAPABILITIES_BYTES,
 	MAX_NATIVE_REQUEST_BYTES,
 	NATIVE_HARNESS_PORT,
+	NATIVE_ANTIGRAVITY_LAZY_HEADER,
+	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 	NATIVE_FAILURE_HEADER,
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_RECEIPTS,
@@ -24,6 +26,7 @@ import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import { readNativeBody } from "./NativeBody.ts"
+import { toolDeclarationsExceedBudget } from "../../Protocol/Limits.ts"
 
 export class NativeContainerUnavailable extends Data.TaggedError("NativeContainerUnavailable")<{
 	readonly reason:
@@ -139,6 +142,9 @@ export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.
 						return yield* Effect.fail(new NativeStepImagesUnsupported())
 					}
 					const receiptToken = features.has(NATIVE_STEP_RECEIPTS) ? request[nativeStepReceiptToken] : undefined
+					const lazyAntigravity = step.harness === "antigravity" &&
+						features.has(NATIVE_ANTIGRAVITY_LAZY_TOOLS) &&
+						toolDeclarationsExceedBudget(step.tools)
 					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...step, protocol })
 					if (protocol !== undefined && limit.encode(body).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
@@ -157,6 +163,7 @@ export const makeNativeTransport = <E, R>(machine: NativeMachine<E, R>): Effect.
 									authorization: `Bearer ${token}`,
 									"content-type": "application/json",
 									...(receiptToken === undefined ? {} : { [NATIVE_STEP_RECEIPT_HEADER]: receiptToken }),
+									...(lazyAntigravity ? { [NATIVE_ANTIGRAVITY_LAZY_HEADER]: "1" } : {}),
 								},
 								body,
 								redirect: "manual",

@@ -32,18 +32,3 @@ export interface ConnectorCatalog {
 	readonly tools: ReadonlyArray<ConnectorEntry>
 	readonly connections: ReadonlyArray<ConnectorDiscovery>
 }
-
-const encoder = new TextEncoder()
-
-const MODEL_CATALOG_BYTES = 32 * 1024
-
-export const largeConnectorCatalog = (declarations: ReadonlyArray<ConnectorEntry>): boolean => {
-	let bytes = 2
-	for (const declaration of declarations) {
-		bytes += encoder.encode(JSON.stringify(declaration)).byteLength + 1
-		if (bytes > MODEL_CATALOG_BYTES) {
-			return true
-		}
-	}
-	return false
-}

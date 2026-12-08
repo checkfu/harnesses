@@ -1,6 +1,7 @@
 import * as Equal from "effect/Equal"
 import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
+import { toolDeclarationsExceedBudget } from "../../Protocol/Limits.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import {
 	antigravityFunctionPrefix,
@@ -205,9 +206,10 @@ export const makeNativeRelay = (options: {
 				lease.step.harness === "grok-build"
 					? ["GetMcpTools", "CallMcpTool"]
 					: lease.step.harness === "antigravity"
-						? antigravityToolAliases(lease.step.tools).map(
-								({ alias }) => antigravityFunctionPrefix + alias,
-							)
+					? [
+							...antigravityToolAliases(lease.step.tools).map(({ alias }) => antigravityFunctionPrefix + alias),
+							...(toolDeclarationsExceedBudget(lease.step.tools) ? ["call_mcp_tool", "read_resource"] : []),
+						]
 						: tools.map(({ alias }) =>
 								lease.step.harness === "claude-code" ? `mcp__checkfu__${alias}` : alias,
 							)

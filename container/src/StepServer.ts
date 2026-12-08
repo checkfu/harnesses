@@ -8,6 +8,8 @@ import {
 	isNativeStepReceiptToken,
 	MAX_NATIVE_REQUEST_BYTES,
 	NATIVE_FAILURE_HEADER,
+	NATIVE_ANTIGRAVITY_LAZY_HEADER,
+	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 	NATIVE_CODEX_USER_IMAGES,
 	NATIVE_MANAGED_USER_IMAGES,
 	NATIVE_CLAUDE_USER_IMAGES,
@@ -41,12 +43,13 @@ const readRequest = async (request: IncomingMessage) => {
 
 export const createNativeStepServer = (
 	controlToken: string,
-	runStep: (step: NativeStepRequest, signal: AbortSignal) => Promise<NativeStepResult>,
+	runStep: (step: NativeStepRequest, signal: AbortSignal, lazyAntigravity?: boolean) => Promise<NativeStepResult>,
 	complete?: (step: NativeStepRequest, body: string, token: string, signal: AbortSignal) => Promise<void>,
 ) => {
 	const capabilities = JSON.stringify({
 		protocol: [NATIVE_STEP_PROTOCOL, NATIVE_STEP_PROTOCOL],
 		features: [
+			NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 			NATIVE_CODEX_USER_IMAGES,
 			NATIVE_MANAGED_USER_IMAGES,
 			NATIVE_CLAUDE_USER_IMAGES,
@@ -91,7 +94,11 @@ export const createNativeStepServer = (
 		void (async () => {
 			const { protocol, ...step } = await readRequest(request)
 			const hasImages = (step.images?.length ?? 0) > 0
-			if (protocol === undefined && (receipt !== undefined || hasImages)) {
+			const lazy = request.headers[NATIVE_ANTIGRAVITY_LAZY_HEADER]
+			if (
+				(protocol === undefined && (receipt !== undefined || hasImages || lazy !== undefined)) ||
+				(lazy !== undefined && (lazy !== "1" || step.harness !== "antigravity"))
+			) {
 				response.writeHead(400).end()
 				return
 			}
@@ -101,7 +108,7 @@ export const createNativeStepServer = (
 			}
 			lastTurn = step.turn
 			lastStep = step.results.length
-			const result = await runStep(step, signal)
+			const result = lazy === undefined ? await runStep(step, signal) : await runStep(step, signal, true)
 			signal.throwIfAborted()
 			const encoding = encodeNativeStepResult(result, protocol)
 			if (encoding._tag === "Failure") {

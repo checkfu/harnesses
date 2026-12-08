@@ -20,11 +20,12 @@ async def run(request):
             command_execution=False,
             subagents=False,
             mcp=True,
+            mcp_max_output_bytes=request.get("max_mcp_output_bytes"),
         ),
         mcp_servers=[
             types.McpStreamableHttpServer(
                 name="checkfu",
-                force_all_tools_eager=True,
+                force_all_tools_eager=not request.get("lazy_tools", False),
                 url=request["mcp_url"],
                 headers={"Authorization": "Bearer " + request["mcp_token"]},
             )

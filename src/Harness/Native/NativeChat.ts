@@ -148,15 +148,18 @@ export const makeNativeChat = (
 		}
 		const rejectedImage = rejectMissingNativeImages(scope.inputImages, messages, "chat", scope.active, signal)
 		if (rejectedImage !== undefined) return rejectedImage
+		const names = new Set<string>()
 		const allowedTools = tools?.filter((tool) => {
 			const fn = tool["function"]
-			return (
-				tool["type"] === "function" &&
-				isObject(fn) &&
-				typeof fn["name"] === "string" &&
-				scope.names.has(fn["name"]) &&
-				isObject(fn["parameters"])
-			)
+			if (
+				tool["type"] !== "function" ||
+				!isObject(fn) ||
+				typeof fn["name"] !== "string" ||
+				!scope.names.has(fn["name"]) ||
+				!isObject(fn["parameters"])
+			) return false
+			names.add(fn["name"])
+			return true
 		})
 		const payload = {
 			model,
@@ -203,7 +206,7 @@ export const makeNativeChat = (
 							) {
 								reportedCost = usage["cost"]
 							}
-							toolName = validateChatTool(scope.names, event, toolName)
+							toolName = validateChatTool(names, event, toolName)
 							const choices = event["choices"]
 							const first: unknown = Array.isArray(choices) ? choices[0] : undefined
 							const delta = isObject(first) ? first["delta"] : undefined
