@@ -1,6 +1,6 @@
 {
 	"name": "@checkfu/harnesses",
-	"version": "0.0.36",
+	"version": "0.0.37",
 	"description": "Run Claude Code, Codex, OpenCode, DeepSeek, Pi, Antigravity, Grok Build, or your own agent harness on Cloudflare Workers with durable sessions.",
 	"keywords": [
 		"agent harness",
@@ -39,7 +39,8 @@
 		"src/Protocol/ImageInput.ts",
 		"src/Protocol/Limits.ts",
 		"src/Protocol/ModelEffort.ts",
-		"src/Protocol/Native.ts"
+		"src/Protocol/Native.ts",
+		"src/Protocol/NativeToolAllowlists.ts"
 	],
 	"type": "module",
 	"sideEffects": false,

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { text } from "node:stream/consumers"
 import { it } from "node:test"
+import { ANTIGRAVITY_NATIVE_TOOL_NAMES } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { runAntigravityStep } from "../src/Antigravity.ts"
 import { decodeChatRequest } from "./ManagedHostNote.ts"
 
@@ -45,6 +46,12 @@ await it(
 					toolNames.includes("search_web") || toolNames.includes("web_search"),
 					false,
 					`Web search must be disabled when allowWebSearch is false: ${toolNames.join(",")}`,
+				)
+				const unlisted = toolNames.filter((name) => !ANTIGRAVITY_NATIVE_TOOL_NAMES.has(name))
+				assert.deepEqual(
+					unlisted,
+					[],
+					`Every built-in Antigravity tool must be admitted by ANTIGRAVITY_NATIVE_TOOL_NAMES: ${unlisted.join(",")}`,
 				)
 				const replyText = requests === 1 ? "antigravity-g2-turn-1" : "antigravity-g2-turn-2"
 				const chunk = (delta: object, finish_reason: string | null) =>
