@@ -17,6 +17,7 @@ import { canonicalSessionOf } from "../Harness/RuntimeConversation.ts"
 import { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
 import { toolLimitLog } from "../Harness/ToolLimit.ts"
 import { makeProviderUsageReceipts } from "../Harness/ProviderUsageReceipts.ts"
+import type { ProviderUsageRecorder } from "../Harness/ProviderUsageReceipts.ts"
 import type { PreviewPacket } from "../Harness/TurnPreviews.ts"
 import type {
 	HarnessTurnOutcome,
@@ -33,7 +34,7 @@ import { piWorkspaceExtension } from "../Workspace/PiWorkspace.ts"
 import { MCP_TURN_KEY, PiAdmittedExecution } from "./Admission.ts"
 import { loadToolSurface, scriptOutputEnv, withScriptBounds } from "./Codemode.ts"
 import type { ScriptOutputLocation } from "./Codemode.ts"
-import type { ModelUsageRecorder } from "./ModelUsageCalls.ts"
+import type { ModelUsageRecorder, SettleUsageInput } from "./ModelUsageCalls.ts"
 import { PI_HARNESS_SETTINGS, capOutputTokens } from "./PiContextBudget.ts"
 import { actionsExtension, customToolsExtension } from "./PiActions.ts"
 import {
@@ -111,6 +112,7 @@ const ADMITTED_EXECUTION = "workspace-execution"
 const decodeAdmittedExecution = Schema.decodeUnknownSync(Schema.UndefinedOr(PiAdmittedExecution))
 const AGENT_TOOLS = "agent-tools"
 const UNATTENDED = "unattended"
+const MODEL_RECEIPT = "pi-pending-model-receipt"
 const decodeUnattended = Schema.decodeUnknownOption(Unattended)
 
 export const makePiHarnessBackend = (
@@ -219,12 +221,14 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			{ Lifecycle: LifecycleClass },
 			{ PiHarness: PiHarnessClass },
 			{ RemoteCodemodeSandbox },
+			{ ModelReceiptRecovery },
 			withToolSurface,
 		] = yield* Effect.promise(() =>
 			Promise.all([
 				import("agents/lifecycle"),
 				import("agents/harness/pi"),
 				import("@earendil-works/pi-codemode/portable"),
+				import("../Harness/ModelReceiptRecovery.ts"),
 				loadToolSurface(),
 			]),
 		)
@@ -344,11 +348,31 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			)
 		}
 
-		const modelUsage = makeProviderUsageReceipts(
-			rawCtx.storage,
-			"pi-pending-model-receipt",
-			options.usage,
-		)
+		const modelUsage = makeProviderUsageReceipts(rawCtx.storage, MODEL_RECEIPT, options.usage)
+		const hasUnpricedReceipt = () => {
+			const pending = rawCtx.storage.kv.get<SettleUsageInput>(MODEL_RECEIPT)
+			return pending?.usage_known === false && pending.cost.type === "unknown"
+		}
+		const receiptRecovery = new ModelReceiptRecovery("checkfu-pi-receipt-recovery", async () => {
+			if (hasUnpricedReceipt()) await modelUsage.recover()
+		})
+		const scheduleReceiptRecovery = async () => {
+			// A lost acknowledgement can replay a budget write for priced usage.
+			if (hasUnpricedReceipt() && receiptRecovery.nextAttemptAt() === undefined) {
+				await receiptRecovery.schedule()
+			}
+		}
+		const meteredUsage: ProviderUsageRecorder = {
+			...modelUsage,
+			settle: async (input) => {
+				try {
+					await modelUsage.settle(input)
+				} catch (error) {
+					await scheduleReceiptRecovery()
+					throw error
+				}
+			},
+		}
 		// PiHarness calls this factory again when it reopens after a storage error.
 		const harness = new PiHarnessClass({
 			harness: async ({ storage, context, onWake }) => {
@@ -360,7 +384,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 						sessionId,
 						admittedTurn,
 						(model) => sessionProviders.pricingFor(model),
-						modelUsage,
+						meteredUsage,
 						currentToolLimitReached,
 					),
 					sessionId,
@@ -402,7 +426,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 				}
 			},
 		})
-		const lifecycle = new LifecycleClass(new PiLifecycleHost(rawCtx)).use(harness)
+		const lifecycle = new LifecycleClass(new PiLifecycleHost(rawCtx)).use(harness).use(receiptRecovery)
 		const fence = new SqliteTurnFence({
 			exec: (query, ...bindings) => rawCtx.storage.sql.exec(query, ...bindings),
 		})
@@ -501,7 +525,13 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			alarm: () =>
 				Effect.promise(async () => {
 					try {
-						await modelUsage.recover()
+						if (receiptRecovery.nextAttemptAt() === undefined) {
+							await modelUsage.recover()
+						}
+					} catch (error) {
+						if (!hasUnpricedReceipt()) throw error
+						// The turn can stop before its receipt reaches the API Worker.
+						await scheduleReceiptRecovery()
 					} finally {
 						await lifecycle.alarm()
 					}

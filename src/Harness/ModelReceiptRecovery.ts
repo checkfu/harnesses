@@ -1,24 +1,25 @@
 import { LifecycleCapability } from "agents/lifecycle"
 
-const job = "checkfu-opencode-receipt-recovery"
 const retryDelayMs = 30_000
 
-export class OpenCodeReceiptRecovery extends LifecycleCapability {
+export class ModelReceiptRecovery extends LifecycleCapability {
+	readonly #job: string
 	readonly #recover: () => Promise<void>
 
-	constructor(recover: () => Promise<void>) {
+	constructor(job: string, recover: () => Promise<void>) {
 		super(job)
+		this.#job = job
 		this.#recover = recover
 	}
 
 	nextAttemptAt(): number | undefined {
-		return this.lifecycle.jobs.get(job)?.time
+		return this.lifecycle.jobs.get(this.#job)?.time
 	}
 
 	async schedule(): Promise<void> {
 		await this.lifecycle.jobs.push({
-			id: job,
-			fn: job,
+			id: this.#job,
+			fn: this.#job,
 			time: Date.now(),
 			singleflight: true,
 			retry: { maxAttempts: 1 },

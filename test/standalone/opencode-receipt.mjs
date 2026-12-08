@@ -1,11 +1,11 @@
 import { DurableObject } from "cloudflare:workers"
-import { makeHarnessSession } from "@checkfu/harnesses"
+import { makeHarnessSession, staticPiProviderRuntime } from "@checkfu/harnesses"
 import { emptyTokenCounts } from "@checkfu/harnesses/usage"
 import * as Effect from "effect/Effect"
 import { Lifecycle, LifecycleCapability } from "agents/lifecycle"
 import { ROOT_SESSION } from "agents/harness/opencode"
 
-const receiptCases = ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog"]
+const receiptCases = ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog", "pi"]
 export const receiptPath = "/opencode-receipt/"
 const recoveryJob = "checkfu-opencode-receipt-recovery"
 const wakeJob = "opencode-wake:" + ROOT_SESSION
@@ -13,7 +13,6 @@ const wakeJob = "opencode-wake:" + ROOT_SESSION
 /** @typedef {import("@checkfu/harnesses").HarnessTurnRequest} HarnessTurnRequest */
 /** @typedef {import("@checkfu/harnesses/usage").SettleUsageInput} SettleUsageInput */
 
-const receiptKey = "checkfu/opencode/pending-model-receipt"
 /** @type {HarnessTurnRequest} */
 const request = {
 	harness: "opencode",
@@ -55,6 +54,9 @@ class PriorOpenCodeJobs extends LifecycleCapability {
 
 export class OpenCodeReceiptProbe extends DurableObject {
 	#storage = this.ctx.storage
+	#pi = this.ctx.id.name === "pi"
+	#receiptKey = this.#pi ? "pi-pending-model-receipt" : "checkfu/opencode/pending-model-receipt"
+	#recoveryJob = this.#pi ? "checkfu-pi-receipt-recovery" : recoveryJob
 	/** @type {Array<{ receipt: SettleUsageInput, fromJob: boolean }>} */
 	#settlements = []
 	/** @type {Array<string>} */
@@ -71,31 +73,38 @@ export class OpenCodeReceiptProbe extends DurableObject {
 	}
 
 	#jobs() {
+		const exists = this.#storage.sql.exec(
+			"SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cf_agents_jobs'",
+		).toArray().length > 0
+		if (!exists) return []
 		return Array.from(this.#storage.sql.exec("SELECT id, running FROM cf_agents_jobs"))
 	}
 
-	#session = Effect.runPromise(makeHarnessSession({
-		harness: "opencode",
-		state: this.ctx,
-		providerConfig: {
+	#open() {
+		/** @type {import("@checkfu/harnesses").AlternateSessionOptions["providerConfig"]} */
+		const providerConfig = {
 			env: { ANTHROPIC_API_KEY: "fixture" },
 			managedProviderFetch: () => async () => {
 				this.#providerDispatches++
 				throw new Error("The receipt alarm dispatched to the model provider.")
 			},
-		},
-		usage: {
+		}
+		/** @type {import("@checkfu/harnesses").HarnessSessionOptions["usage"]} */
+		const usage = {
 			begin: async () => {
 				this.#modelStarts++
 				throw new Error("The receipt alarm attempted another model request.")
 			},
 			settle: async (receipt) => {
-				const fromJob = this.#jobs().some(({ id, running }) => id === recoveryJob && running === 1)
+				const fromJob = this.#jobs().some(
+					({ id, running }) => id === this.#recoveryJob && running === 1,
+				)
 				this.#settlements.push({ receipt, fromJob })
 				if (!fromJob) throw new Error("The ledger is unavailable outside its scheduled retry.")
 			},
-		},
-		workspace: () => ({
+		}
+		/** @returns {import("@checkfu/harnesses").PiWorkspace} */
+		const workspace = () => ({
 			declarations: async () => [],
 			enter: async () => {
 				throw new Error("A cancelled turn opened the workspace.")
@@ -104,24 +113,47 @@ export class OpenCodeReceiptProbe extends DurableObject {
 				throw new Error("A cancelled turn dispatched a tool.")
 			},
 			saveToolResultFiles: async () => false,
-		}),
-		createMcp: () => ({
-			publish: () => true,
-			discover: async () => {
-				this.#toolDiscoveries++
-				this.#catalogBeforeSettlement ||= this.#storage.kv.get(receiptKey) !== undefined
-				if (
-					this.#storage.kv.get("fixture-case") === "cold-catalog" &&
-					this.#toolDiscoveries > 1
-				) {
-					return
-				}
-				throw new Error("The tool catalog is unavailable.")
-			},
-			managedTools: () => [],
-			mcpErrors: () => [],
-		}),
-	}))
+			writeScriptOutput: async () => undefined,
+		})
+		const host = { state: this.ctx, usage, workspace }
+		if (this.#pi) {
+			return Effect.runPromise(
+				makeHarnessSession({
+					...host,
+					harness: "pi",
+					providers: staticPiProviderRuntime(providerConfig),
+					codeMode: () => {
+						throw new Error("Receipt recovery cannot use Code Mode.")
+					},
+				}),
+			)
+		}
+		return Effect.runPromise(
+			makeHarnessSession({
+				...host,
+				harness: "opencode",
+				providerConfig,
+				createMcp: () => ({
+					publish: () => true,
+					discover: async () => {
+						this.#toolDiscoveries++
+						this.#catalogBeforeSettlement ||= this.#storage.kv.get(this.#receiptKey) !== undefined
+						if (
+							this.#storage.kv.get("fixture-case") === "cold-catalog" &&
+							this.#toolDiscoveries > 1
+						) {
+							return
+						}
+						throw new Error("The tool catalog is unavailable.")
+					},
+					managedTools: () => [],
+					mcpErrors: () => [],
+				}),
+			}),
+		)
+	}
+
+	#session = this.#open()
 
 	/** @override @param {Request} incoming */
 	async fetch(incoming) {
@@ -138,7 +170,7 @@ export class OpenCodeReceiptProbe extends DurableObject {
 			jobs: this.#jobs().map(({ id }) => id),
 			modelStarts: this.#modelStarts,
 			providerDispatches: this.#providerDispatches,
-			pending: this.#storage.kv.get(receiptKey) !== undefined,
+			pending: this.#storage.kv.get(this.#receiptKey) !== undefined,
 			settlements: this.#settlements,
 			toolDiscoveries: this.#toolDiscoveries,
 		})
@@ -146,26 +178,6 @@ export class OpenCodeReceiptProbe extends DurableObject {
 
 	/** @param {string} mode */
 	async #prepare(mode) {
-		const { operationId } = request
-		this.#storage.kv.put("fixture-case", mode)
-		this.#storage.kv.put("checkfu-session-harness", "opencode")
-		this.#storage.kv.put("harness-last-operation", operationId)
-		this.#storage.kv.put("harness-operation:" + operationId, request)
-		this.#storage.kv.put("harness-outcome:" + operationId, { ok: false, error: { _tag: "TurnInterrupted" } })
-		this.#storage.kv.put("checkfu/opencode/active-operation", operationId)
-		const cancelled = !this.#catalogOutage()
-		this.#storage.kv.put("checkfu/opencode/segment:" + operationId, {
-			status: cancelled ? "cancelled" : "running",
-			number: 1,
-		})
-		if (cancelled) {
-			this.#storage.sql.exec("CREATE TABLE IF NOT EXISTS checkfu_cancelled_ops (operation_id TEXT PRIMARY KEY)")
-			this.#storage.sql.exec("INSERT INTO checkfu_cancelled_ops (operation_id) VALUES (?)", operationId)
-		}
-		if (mode === "warm" || mode === "idle-close") {
-			await Effect.runPromise((await this.#session).alarm())
-		}
-
 		const session = this.ctx.id.name
 		if (session === undefined) throw new Error("The receipt fixture requires a named object.")
 		/** @type {SettleUsageInput} */
@@ -176,8 +188,40 @@ export class OpenCodeReceiptProbe extends DurableObject {
 			...emptyTokenCounts,
 			cost: { type: "unknown", micro_usd: null },
 		}
+		if (mode === "pi") {
+			this.#storage.kv.put(this.#receiptKey, receipt)
+			await this.#storage.setAlarm(Date.now())
+			return receipt
+		}
+		const { operationId } = request
+		this.#storage.kv.put("fixture-case", mode)
+		this.#storage.kv.put("checkfu-session-harness", "opencode")
+		this.#storage.kv.put("harness-last-operation", operationId)
+		this.#storage.kv.put("harness-operation:" + operationId, request)
+		this.#storage.kv.put("harness-outcome:" + operationId, {
+			ok: false,
+			error: { _tag: "TurnInterrupted" },
+		})
+		this.#storage.kv.put("checkfu/opencode/active-operation", operationId)
+		const cancelled = !this.#catalogOutage()
+		this.#storage.kv.put("checkfu/opencode/segment:" + operationId, {
+			status: cancelled ? "cancelled" : "running",
+			number: 1,
+		})
+		if (cancelled) {
+			this.#storage.sql.exec(
+				"CREATE TABLE IF NOT EXISTS checkfu_cancelled_ops (operation_id TEXT PRIMARY KEY)",
+			)
+			this.#storage.sql.exec(
+				"INSERT INTO checkfu_cancelled_ops (operation_id) VALUES (?)",
+				operationId,
+			)
+		}
+		if (mode === "warm" || mode === "idle-close") {
+			await Effect.runPromise((await this.#session).alarm())
+		}
 
-		if (mode !== "idle-close") this.#storage.kv.put(receiptKey, receipt)
+		if (mode !== "idle-close") this.#storage.kv.put(this.#receiptKey, receipt)
 		const prior = new PriorOpenCodeJobs()
 		new Lifecycle(this).use(prior)
 		if (this.#catalogOutage()) await prior.wakeSession()

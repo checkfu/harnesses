@@ -12,7 +12,7 @@ import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type { CapabilityStartContext, LifecycleJobContext } from "agents/lifecycle"
-import { OpenCodeReceiptRecovery } from "./OpenCodeReceiptRecovery.ts"
+import { ModelReceiptRecovery } from "./ModelReceiptRecovery.ts"
 import { openCodeRequestUsage } from "./OpenCodeRequestUsage.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
 import type { StartRuntimePreview } from "./TurnPreviews.ts"
@@ -94,7 +94,7 @@ export const openOpenCode = async (options: {
 	const modelID = Model.ID.make(options.first.modelId)
 	const pauses = openCodeToolPauses(options.ctx.storage, options.tools)
 	let resumeStartup: (() => Promise<void>) | undefined
-	const receiptRecovery = new OpenCodeReceiptRecovery(async () => {
+	const receiptRecovery = new ModelReceiptRecovery("checkfu-opencode-receipt-recovery", async () => {
 		await options.usage.receipts.recover()
 		await resumeStartup?.()
 	})
