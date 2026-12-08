@@ -6,8 +6,8 @@ import type {
 	nativeToolAliases,
 } from "../../src/Protocol/Native.ts"
 import { managedStepPrompt } from "../../src/Protocol/Native.ts"
-import { MAX_TOOL_INPUT_JSON_LENGTH } from "../../src/Protocol/Limits.ts"
 import { openStepMcp } from "./StepMcp.ts"
+import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 type Step = Pick<VendorStepRequest, "instructions" | "input" | "history" | "tools" | "results" | "images">
 
@@ -48,12 +48,8 @@ export const runManagedStep = async (
 			if (name === undefined) {
 				throw new Error("The engine called an unavailable Checkfu tool.")
 			}
-			if (JSON.stringify(arguments_).length > MAX_TOOL_INPUT_JSON_LENGTH) {
-				return {
-					text: `The arguments to ${name} are over ${MAX_TOOL_INPUT_JSON_LENGTH} characters. Send a shorter call.`,
-					isError: true,
-				}
-			}
+			const refusal = toolArgumentRefusal(name, arguments_)
+			if (refusal !== undefined) return { text: refusal, isError: true }
 			observed.resolve({ type: "tool_call", id: randomUUID(), name, arguments: arguments_ })
 			// An error response during shutdown lets the runner continue the model turn
 			// while the host is still collecting the tool call for approval.
