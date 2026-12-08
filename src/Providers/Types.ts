@@ -5,11 +5,7 @@ import type {
 	ThinkingLevelMap,
 } from "@earendil-works/pi-ai"
 
-export const WIRE_FORMATS = [
-	"anthropic-messages",
-	"openai-responses",
-	"openai-completions",
-] as const
+const WIRE_FORMATS = ["anthropic-messages", "openai-responses", "openai-completions"] as const
 
 export type WireFormat = (typeof WIRE_FORMATS)[number]
 

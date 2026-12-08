@@ -204,7 +204,7 @@ const decodeOutputPath = Schema.decodeUnknownOption(
 	Schema.Struct({ fullOutputPath: Schema.String }),
 )
 
-export const markSavedOutput = (result: ToolExecutionResult): ToolExecutionResult | undefined => {
+const markSavedOutput = (result: ToolExecutionResult): ToolExecutionResult | undefined => {
 	const diagnostics = result.diagnostics ?? []
 	return Option.isSome(decodeOutputPath(result.details)) &&
 		!diagnostics.some((diagnostic) => diagnostic.code === "truncated")
@@ -212,7 +212,7 @@ export const markSavedOutput = (result: ToolExecutionResult): ToolExecutionResul
 		: undefined
 }
 
-export interface ScriptSurfaceOptions {
+interface ScriptSurfaceOptions {
 	readonly deadline?: ScriptDeadline
 	readonly limits?: ScriptLimits
 }

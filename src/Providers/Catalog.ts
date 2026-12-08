@@ -37,7 +37,6 @@ export {
 export { parseLoopbackBaseUrl, parseProviderBaseUrl } from "./Fetch.ts"
 export {
 	BUILTIN_PROVIDERS,
-	BUILTIN_PROVIDER_IDS,
 	CLOUDFLARE_ACCOUNT_ID_ENV,
 	CLOUDFLARE_AI_API_KEY_ENV,
 	CLOUDFLARE_GATEWAY_ID_ENV,
@@ -50,13 +49,12 @@ export {
 	defineProvider,
 	findProvider,
 	inferProviderForApiKey,
-	isBuiltinProviderId,
 	providerRequiredConfigEnvs,
 	providerRequiredSecretEnvs,
 	shouldBindCloudflareAiGateway,
 } from "./Providers.ts"
-export type { BuiltinProviderId } from "./Providers.ts"
-export { DEFAULT_MIN_CONTEXT_WINDOW, MAX_MODEL_ID_LENGTH, WIRE_FORMATS } from "./Types.ts"
+
+export { DEFAULT_MIN_CONTEXT_WINDOW, MAX_MODEL_ID_LENGTH } from "./Types.ts"
 export type {
 	CloudflareAiBindingLike,
 	ProviderCredentialCheck,
@@ -141,5 +139,3 @@ export const formatSupportedProviders = (customProviders?: ReadonlyArray<Provide
 	allProviders(customProviders)
 		.map((provider) => provider.id)
 		.join(", ")
-
-export { BUILTIN_PROVIDERS as DEFAULT_PROVIDERS }

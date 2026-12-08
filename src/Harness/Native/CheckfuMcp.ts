@@ -15,10 +15,10 @@ import type { ObservedToolLedger } from "./ObservedTools.ts"
 import type { makeWaitOrchestrator } from "./WaitOrchestrator.ts"
 
 export const CHECKFU_MCP_DEFERRED_META = "checkfu/deferred"
-export const CHECKFU_MCP_TOOL_USE_ID_META = "checkfu/toolUseId"
+const CHECKFU_MCP_TOOL_USE_ID_META = "checkfu/toolUseId"
 
 /** Built-in workspace tools owned natively by G2 container harnesses rather than Checkfu MCP. */
-export const NATIVE_BUILTIN_WORKSPACE_TOOLS: ReadonlySet<string> = new Set([
+const NATIVE_BUILTIN_WORKSPACE_TOOLS: ReadonlySet<string> = new Set([
 	"apply_patch",
 	"bash",
 	"edit",
@@ -36,14 +36,14 @@ export const NATIVE_BUILTIN_WORKSPACE_TOOLS: ReadonlySet<string> = new Set([
 	"write",
 ])
 
-export interface CheckfuMemoryEntry {
+interface CheckfuMemoryEntry {
 	readonly key: string
 	readonly sha256: string
 	readonly content?: string
 	readonly bytes?: number
 }
 
-export interface CheckfuMemoryBridge {
+interface CheckfuMemoryBridge {
 	readonly read: (key: string, signal: AbortSignal) => Promise<CheckfuMemoryEntry | undefined>
 	readonly write: (key: string, content: string, signal: AbortSignal) => Promise<CheckfuMemoryEntry>
 	readonly list: (
@@ -53,7 +53,7 @@ export interface CheckfuMemoryBridge {
 	readonly delete: (key: string, signal: AbortSignal) => Promise<boolean>
 }
 
-export interface CheckfuFilesBridge {
+interface CheckfuFilesBridge {
 	readonly readUpload: (
 		path: string,
 		options: { readonly offset?: number; readonly limitBytes?: number },

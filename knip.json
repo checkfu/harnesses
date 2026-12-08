@@ -1,0 +1,37 @@
+{
+	"$schema": "https://unpkg.com/knip@6/schema.json",
+	"workspaces": {
+		".": {
+			"entry": [
+				"src/Alchemy.ts",
+				"src/ContainerImage.ts",
+				"src/Harness/Native/CloudflareNativeContainer.ts",
+				"src/Harness/Native/NativeContainer.ts",
+				"src/Host/Mcp.ts",
+				"src/Host/OpenApi.ts",
+				"src/Host/Pi.ts",
+				"src/Host/ProviderRuntime.ts",
+				"src/Host/Providers.ts",
+				"src/Host/SessionProtocol.ts",
+				"src/Host/StorageManifest.ts",
+				"src/Host/Usage.ts",
+				"src/Host/Workspace.ts",
+				"src/Pi/PiMcpCaller.ts",
+				"src/Protocol/CustomEndpoint.ts",
+				"src/Protocol/CustomHarness.ts",
+				"src/Protocol/Native.ts",
+				"src/Testing/OpenAIResponses.ts",
+				"src/Testing/Pi.ts",
+				"src/Workerd.ts",
+				"src/index.ts",
+				"scripts/*.ts"
+			],
+			"project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.{ts,mts}"]
+		},
+		"container": {
+			"entry": ["test/*.test.ts"],
+			"project": ["src/**/*.ts", "test/**/*.ts"]
+		}
+	},
+	"ignoreDependencies": ["@effect/language-service"]
+}

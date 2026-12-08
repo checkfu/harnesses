@@ -3,7 +3,6 @@ import type { Api, AssistantMessage } from "@earendil-works/pi-ai"
 export const DEFAULT_REFUSAL_TEXT = "The model refused to complete the request."
 export const OPENAI_INCOMPLETE_CONTENT_FILTER_ERROR = "Response incomplete: content_filter"
 export const OPENAI_COMPLETIONS_CONTENT_FILTER_ERROR = "Provider finish_reason: content_filter"
-export const OPENAI_REFUSAL_ERROR = DEFAULT_REFUSAL_TEXT
 export const ANTHROPIC_DEFAULT_REFUSAL_ERROR = "The model refused to complete the request"
 export const ANTHROPIC_SENSITIVE_ERROR = "Provider stopped with: sensitive"
 
@@ -29,7 +28,7 @@ export const isWireFormatRefusalStopReason = (
 export const isRefusalAssistantMessage = (message: AssistantMessage): boolean =>
 	isWireFormatRefusalStopReason(message.api, message.rawStopReason)
 
-export const preservesExplicitRefusalContent = (message: AssistantMessage): boolean =>
+const preservesExplicitRefusalContent = (message: AssistantMessage): boolean =>
 	(message.api === "openai-responses" || message.api === "openai-completions") &&
 	message.rawStopReason === "refusal"
 

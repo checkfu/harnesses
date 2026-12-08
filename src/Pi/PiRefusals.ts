@@ -29,7 +29,7 @@ import type { HarnessTurnOutcome } from "../Harness/TurnContract.ts"
 import { resultBoundsExtension } from "./PiResultBounds.ts"
 import { rejectionProvenanceExtension } from "./PiRejection.ts"
 
-export { DEFAULT_REFUSAL_TEXT, isRefusalAssistantMessage }
+export { isRefusalAssistantMessage }
 
 const ABORTED_ERROR: TurnFailed = {
 	_tag: "TurnFailed",
@@ -60,7 +60,7 @@ const refusalFallbackText = (message: AssistantMessage): string => {
 	return DEFAULT_REFUSAL_TEXT
 }
 
-export const normalizeRefusalAssistantMessage = (message: AssistantMessage): AssistantMessage =>
+const normalizeRefusalAssistantMessage = (message: AssistantMessage): AssistantMessage =>
 	normalizeWireRefusalAssistantMessage(message, logRefusalFallback)
 
 export const createCheckfuRegistry = () => {

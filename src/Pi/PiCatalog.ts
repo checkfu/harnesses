@@ -1,16 +1,11 @@
 import {
 	BUILTIN_PROVIDERS,
-	CUSTOM_PROVIDERS_ENV,
-	CUSTOM_PROVIDER_CATALOG_ENV,
 	DEFAULT_PROVIDER_MODELS,
 	allProviders,
 	checkProviderCredentials,
 	findProvider,
 	formatSupportedProviders,
-	parseCustomProviderCatalog,
-	parseCustomProvidersManifest,
 	resolveModelSpecifier,
-	serializeCustomProviderCatalog,
 } from "../Providers/Catalog.ts"
 import type {
 	ProviderRuntimeConfig,
@@ -19,14 +14,7 @@ import type {
 } from "../Providers/Catalog.ts"
 import { PI_DEFAULT_COMPACTION_MIN_CONTEXT_WINDOW } from "./PiContextBudget.ts"
 
-export {
-	CUSTOM_PROVIDERS_ENV,
-	CUSTOM_PROVIDER_CATALOG_ENV,
-	allProviders,
-	parseCustomProviderCatalog,
-	parseCustomProvidersManifest,
-	serializeCustomProviderCatalog,
-}
+export { allProviders }
 
 export const PROVIDER_API_KEY_ENV: Readonly<Record<string, string>> = Object.fromEntries(
 	BUILTIN_PROVIDERS.flatMap((provider) =>

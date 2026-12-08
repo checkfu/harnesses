@@ -1,4 +1,4 @@
-export const TOOL_RESULT_FILES_PATH = "/workspace/.checkfu/tool-results"
+const TOOL_RESULT_FILES_PATH = "/workspace/.checkfu/tool-results"
 
 export interface ToolResultFile {
 	readonly name: string
