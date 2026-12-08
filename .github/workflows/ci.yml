@@ -92,7 +92,9 @@ jobs:
           mv package.next.json package.json
           bun install
           bun run typecheck
-          bun x turbo run test --filter=@checkfu/api
+          # The persisted-shape lock fails by design when a stored shape changes, until Checkfu
+          # cuts its lock in the pin bump; that pull request is its gate.
+          bun x turbo run test --filter=@checkfu/api -- --exclude test/Persisted.lock.test.ts
 
   publish:
     name: Publish verified release
