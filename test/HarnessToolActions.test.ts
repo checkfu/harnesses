@@ -13,11 +13,49 @@ import { makeManagedToolHost } from "../src/Harness/ManagedToolHost.ts"
 import {
 	legacyConnectorDeclarations,
 	legacyDescribeTool,
+	legacySearchPage,
 } from "../src/Harness/LegacyConnectorDiscovery.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome } from "../src/Pi/PiMcpTypes.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
+
+it("keeps saved tool_search rankings and pagination compatible", async () => {
+	const catalog = {
+		tools: [
+			{ name: "mcp__docs__findReport" },
+			{ name: "mcp__docs__getReport" },
+			{ name: "mcp__docs__searchReport" },
+			{ name: "mcp__docs__parse", description: "Search reports." },
+			{ name: "mcp__docs__unrelated" },
+		],
+		connections: [{ name: "docs", status: "listed" as const }],
+	}
+	const query = "please Ｓearch reports"
+	const connections = catalog.connections
+	await expect(legacySearchPage(catalog, { query, limit: 2 })).resolves.toEqual({
+		names: ["mcp__docs__searchReport", "mcp__docs__findReport"],
+		text: JSON.stringify({
+			items: [
+				{ name: "mcp__docs__searchReport", description: "" },
+				{ name: "mcp__docs__findReport", description: "" },
+			],
+			connections,
+			nextOffset: 2,
+		}),
+	})
+	await expect(legacySearchPage(catalog, { query, limit: 2, offset: 2 })).resolves.toEqual({
+		names: ["mcp__docs__getReport", "mcp__docs__parse"],
+		text: JSON.stringify({
+			items: [
+				{ name: "mcp__docs__getReport", description: "" },
+				{ name: "mcp__docs__parse", description: "Search reports." },
+			],
+			connections,
+			nextOffset: null,
+		}),
+	})
+})
 
 const request: HarnessTurnRequest = {
 	harness: "custom",

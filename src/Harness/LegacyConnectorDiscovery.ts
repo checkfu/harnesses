@@ -115,8 +115,8 @@ export const legacySearchPage = async (catalog: ConnectorCatalog, input: unknown
 		return undefined
 	}
 	const { query, limit = 8, offset = 0 } = parsed
-	const { searchToolCatalog } = await import("@checkfu/integrations/tool-catalog")
-	const page = searchToolCatalog(catalog.tools, query, { offset, limit, match: "ranked" })
+	const { searchLegacyConnectors } = await import("./LegacyConnectorSearch.ts")
+	const page = searchLegacyConnectors(catalog.tools, query, offset, limit)
 	const connections = catalog.connections
 		.slice(0, MAX_MCP_SERVERS + MAX_OPENAPI_TOOLSETS)
 		.map(({ name, status, reason }) => ({
