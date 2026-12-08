@@ -97,7 +97,7 @@ for (const stdout of ["ignore", "inherit"] as const) {
 
 const python = process.env["CHECKFU_ANTIGRAVITY_PYTHON"]
 if (python !== undefined) {
-	await it("continues with a committed result from an OpenAPI tool with type unions", { timeout: 40_000 }, async () => {
+	await it("refuses oversized arguments and continues with a committed OpenAPI tool result", { timeout: 75_000 }, async () => {
 		const name = "mcp__orders__lookup"
 		const args = { path: { id: "order-42" } }
 		const receipt = hostNoteResult("42")
@@ -111,13 +111,22 @@ if (python !== undefined) {
 				assert.equal(request.url, "/v1/chat/completions")
 				const body = decodeChatRequest(await text(request))
 				const completing = committed !== undefined
-				assert.equal(++requests, completing ? 2 : 1)
+				const oversized = ++requests === 1
+				if (!oversized && !completing) {
+					const refusal = body.messages.findLast(({ role }) => role === "tool")
+					assert.ok(refusal)
+					assert.match(JSON.stringify(refusal.content), /over 16384 characters/u)
+				}
+				assert.ok(requests <= 3)
 				assertManagedPrompt(body, "USER_REQUEST", task, committed === undefined ? [] : [committed], true)
 				const toolCalls = [{
 					index: 0,
-					id: "call_lookup",
+					id: oversized ? "call_oversized_lookup" : "call_lookup",
 					type: "function",
-					function: { name: antigravityFunctionPrefix + name, arguments: JSON.stringify(args) },
+					function: {
+						name: antigravityFunctionPrefix + name,
+						arguments: JSON.stringify(oversized ? { path: { id: "x".repeat(17_000) } } : args),
+					},
 				}]
 				const chunk = (delta: object, finish_reason: string | null) =>
 					`data: ${JSON.stringify({
@@ -171,19 +180,19 @@ if (python !== undefined) {
 			}
 			const call = await runAntigravityStep(
 				{ ...request, results: [] },
-				AbortSignal.timeout(15_000),
+				AbortSignal.timeout(30_000),
 			)
 			assert.equal(call.type, "tool_call")
 			assert.equal(call.name, name)
 			assert.deepEqual(call.arguments, args)
-			assert.equal(requests, 1)
+			assert.equal(requests, 2)
 			committed = managedHostNote(call, "42")
 			const reply = await runAntigravityStep(
 				{ ...request, results: [{ ...call, text: receipt, isError: false }] },
-				AbortSignal.timeout(15_000),
+				AbortSignal.timeout(30_000),
 			)
 			assert.deepEqual(reply, { type: "reply", text: hostNoteReply })
-			assert.equal(requests, 2)
+			assert.equal(requests, 3)
 			assert.deepEqual(failures, [])
 		} catch (error) {
 			if (failures.length === 0) throw error

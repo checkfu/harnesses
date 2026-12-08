@@ -16,6 +16,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
+import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const claudeCodeVersion = "2.1.332"
 const toolPrefix = "mcp__checkfu__"
@@ -148,9 +149,20 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 			refused = "claude_replay_mismatch"
 			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
 		}
-		if (!toolAliases.has(call.alias) || called !== undefined) {
+		const name = toolAliases.get(call.alias)
+		if (name === undefined || called !== undefined) {
 			refused = "claude_parallel_tool"
 			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
+		}
+		const refusal = toolArgumentRefusal(name, call.arguments)
+		if (refusal !== undefined) {
+			return {
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					permissionDecision: "deny",
+					permissionDecisionReason: refusal,
+				},
+			}
 		}
 		called = call
 		return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "defer" } }

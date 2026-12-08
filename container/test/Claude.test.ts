@@ -23,6 +23,7 @@ const lookups = ["42", "43", "44"].map((order) => ({
 	arguments: { order },
 	receipt: hostNoteResult(order),
 }))
+const oversizedLookup = { id: "toolu_oversized_receipt", arguments: { order: "x".repeat(17_000) }, receipt: "" }
 const reply = hostNoteReply
 const image = {
 	media_type: "image/png",
@@ -111,7 +112,7 @@ const streamClaude = (response: ServerResponse, next: (typeof lookups)[number] |
 for (const mode of ["text", "text and image", "image only"] as const) {
 	await it(
 		`resumes Claude tool calls with exact receipts and the original input (${mode})`,
-		{ timeout: 60_000 },
+		{ timeout: 75_000 },
 		async () => {
 			const fixture = await mkdtemp(join(tmpdir(), "checkfu-claude-test-"))
 			const cwd = join(fixture, "workspace")
@@ -129,6 +130,7 @@ for (const mode of ["text", "text and image", "image only"] as const) {
 			const failures: Array<unknown> = []
 			const replayed: Array<string> = []
 			let admitted: (typeof lookups)[number] | undefined
+			const refusesOversized = mode === "text"
 			const server = createServer((request, response) => {
 				void (async () => {
 					assert.equal(request.headers.authorization, `Bearer ${token}`)
@@ -181,13 +183,26 @@ for (const mode of ["text", "text and image", "image only"] as const) {
 					assert.deepEqual(attachments, mode === "text" ? [] : [
 						{ type: "image", source: { type: "base64", ...image } },
 					])
-					const step = providerRequests.length
+					const requestIndex = providerRequests.length
+					providerRequests.push(raw)
+					if (refusesOversized && requestIndex === 0) {
+						streamClaude(response, oversizedLookup)
+						return
+					}
+					const step = requestIndex - Number(refusesOversized)
+					if (refusesOversized && step === 0) {
+						const refusal = messages.flatMap(({ content }) => content).find(
+							(part) => part["type"] === "tool_result" && part["tool_use_id"] === oversizedLookup.id,
+						)
+						assert.ok(refusal)
+						assert.equal(refusal?.["is_error"], true)
+						assert.match(JSON.stringify(refusal), /over 16384 characters/u)
+					}
 					assert.equal(replayed.length, step)
 					for (const lookup of lookups.slice(0, step)) {
 						assert.ok(raw.includes(`"tool_use_id":"${lookup.id}"`))
 						assert.ok(raw.includes(lookup.receipt))
 					}
-					providerRequests.push(raw)
 					streamClaude(response, lookups[step])
 				})().catch((error: unknown) => {
 					failures.push(error)
@@ -213,7 +228,7 @@ for (const mode of ["text", "text and image", "image only"] as const) {
 					relay: { origin, token },
 					toolAliases: new Map([[alias, "lookup_order"]]),
 					transcript,
-					signal: AbortSignal.timeout(45_000),
+					signal: AbortSignal.timeout(60_000),
 				}
 				let outcome = await runClaudeStep({
 					...request,
@@ -227,6 +242,7 @@ for (const mode of ["text", "text and image", "image only"] as const) {
 				assert.deepEqual(replayed, [])
 				assert.ok(entries.size > 0)
 				for (const lookup of lookups) {
+					assert.equal(outcome.type === "tool_call" ? outcome.id : undefined, lookup.id)
 					assert.deepEqual(outcome, {
 						type: "tool_call",
 						id: lookup.id,
@@ -246,7 +262,7 @@ for (const mode of ["text", "text and image", "image only"] as const) {
 					lookups.map(({ id }) => id),
 				)
 				assert.deepEqual(failures, [])
-				assert.equal(providerRequests.length, lookups.length + 1)
+				assert.equal(providerRequests.length, lookups.length + 1 + Number(refusesOversized))
 			} catch (error) {
 				throw new AggregateError(
 					[error, ...failures],

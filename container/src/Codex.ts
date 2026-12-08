@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url"
 import { nativeToolAliases } from "../../src/Protocol/Native.ts"
 import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
+import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const provider = "checkfu"
 const routeToken = "CHECKFU_CODEX_ROUTE_TOKEN"
@@ -179,13 +180,18 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			reject("Codex requested an unavailable or repeated tool call.")
 			return closeTool.promise
 		}
+		const arguments_ = decodeArguments(params.arguments)
+		const refusal = toolArgumentRefusal(name, arguments_)
+		if (refusal !== undefined) {
+			return { success: false, contentItems: [{ type: "inputText", text: refusal }] }
+		}
 		waiting = true
 		requestedTurn = params.turnId
 		completion.resolve({
 			type: "tool_call",
 			id: params.callId,
 			name,
-			arguments: decodeArguments(params.arguments),
+			arguments: arguments_,
 		})
 		return closeTool.promise
 	})

@@ -18,12 +18,60 @@ const token = "test-codex-route-token"
 const receipt = hostNoteResult("42")
 const input = "Find the receipt for order 42."
 const argumentsOfCall = { order: "42" }
+const oversizedCallId = "call_oversized_order"
+const oversizedArguments = { order: "x".repeat(17_000) }
 const commentary = "Checking the recorded order."
 const finalText = hostNoteReply
 const image = {
 	media_type: "image/png",
 	data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
 } as const
+
+await it(
+	"refuses oversized tool arguments and admits a shorter call in the same Codex step",
+	{ timeout: 60_000 },
+	async () => {
+		const provider = await startFakeOpenAIResponsesServer(({ body, toolNames }) => {
+			const name = toolNames.find((name) => name.endsWith(toolName))
+			assert.ok(name !== undefined)
+			assert.ok(Array.isArray(body.input))
+			const output = body.input.find((item) =>
+				item !== null && typeof item === "object" && "type" in item &&
+				item.type === "function_call_output" && "call_id" in item && item.call_id === oversizedCallId,
+			)
+			if (output === undefined) {
+				return { kind: "tool_call", name, arguments: oversizedArguments, callId: oversizedCallId }
+			}
+			assert.match(JSON.stringify(output), /over 16384 characters/u)
+			return { kind: "tool_call", name, arguments: argumentsOfCall, callId }
+		})
+		try {
+			const result = await runCodexStep({
+				model: "gpt-5.4",
+				instructions: "Use the Checkfu order lookup tool.",
+				input,
+				history: [],
+				tools: [{
+					name: toolName,
+					description: "Find an order.",
+					parameters: {
+						type: "object",
+						properties: { order: { type: "string" } },
+						required: ["order"],
+					},
+				}],
+				results: [],
+				relay: { origin: provider.baseUrl, token },
+				signal: AbortSignal.timeout(45_000),
+			})
+			assert.equal(result.type === "tool_call" ? result.id : undefined, callId)
+			assert.deepEqual(result, { type: "tool_call", id: callId, name: toolName, arguments: argumentsOfCall })
+			assert.equal(provider.requests.length, 2)
+		} finally {
+			await provider.close()
+		}
+	},
+)
 
 await it(
 	"continues Codex with the original image and retained result in a new App Server process",

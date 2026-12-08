@@ -16,10 +16,10 @@ import { assertNoAmbientDiscovery, plantAmbientDiscovery, useAmbientDiscovery } 
 const executable = process.env["CHECKFU_GROK_BUILD_BIN"]
 
 await it(
-	"parks a Grok Build MCP call and starts a fresh process with the committed result",
+	"refuses oversized arguments and starts a fresh Grok Build process with the committed MCP result",
 	{
 		skip: executable === undefined,
-		timeout: 120_000,
+		timeout: 150_000,
 	},
 	async () => {
 		assert.ok(executable)
@@ -53,11 +53,18 @@ await it(
 				const title = body.tools.length === 1 && toolNames[0] === "session_title"
 				const completing = committed !== undefined
 				assertManagedPrompt(body, "user_query", task, committed === undefined ? [] : [committed], !title)
+				let oversized = false
 				if (title) {
 					assert.equal(++titleRequests, completing ? 2 : 1)
 				} else {
-					assert.equal(++taskRequests, completing ? 2 : 1)
+					oversized = ++taskRequests === 1
+					assert.ok(taskRequests <= 3)
 					assert.ok(toolNames.includes("CallMcpTool"))
+					if (!oversized && !completing) {
+						const refusal = body.messages.findLast(({ role }) => role === "tool")
+						assert.ok(refusal)
+						assert.match(JSON.stringify(refusal.content), /over 16384 characters/u)
+					}
 				}
 				const delta =
 					title || completing
@@ -67,14 +74,14 @@ await it(
 								tool_calls: [
 									{
 										index: 0,
-										id: "fixture-tool",
+										id: oversized ? "fixture-oversized-tool" : "fixture-tool",
 										type: "function",
 										function: {
 											name: "CallMcpTool",
 											arguments: JSON.stringify({
 												server: "checkfu",
 												toolName: "request_receipt",
-												arguments: { order: "42" },
+												arguments: { order: oversized ? "x".repeat(17_000) : "42" },
 											}),
 										},
 									},
@@ -133,19 +140,19 @@ await it(
 				],
 				results: [],
 			}
-			const first = await runGrokStep(step, AbortSignal.timeout(50_000))
+			const first = await runGrokStep(step, AbortSignal.timeout(65_000))
 			assert.equal(first.type, "tool_call")
 			assert.equal(first.name, "request_receipt")
 			assert.deepEqual(first.arguments, { order: "42" })
-			assert.equal(taskRequests, 1)
+			assert.equal(taskRequests, 2)
 			assert.equal(titleRequests, 1)
 			committed = managedHostNote(first, "42")
 			const second = await runGrokStep(
 				{ ...step, results: [{ ...first, text: receipt, isError: false }] },
-				AbortSignal.timeout(50_000),
+				AbortSignal.timeout(65_000),
 			)
 			assert.deepEqual(second, { type: "reply", text: hostNoteReply })
-			assert.equal(taskRequests, 2)
+			assert.equal(taskRequests, 3)
 			assert.equal(titleRequests, 2)
 			assert.deepEqual(ambientRequests, [])
 			assert.deepEqual(failures, [])
