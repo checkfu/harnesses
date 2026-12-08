@@ -33,6 +33,7 @@ const NATIVE_OBSERVED_TOOL_LIMIT = 1_000
 const PERSISTENT_CLAUDE_SESSION_KEY = "native-claude-session"
 const PERSISTENT_CODEX_THREAD_KEY = "native-codex-thread"
 const PERSISTENT_GROK_SESSION_KEY = "native-grok-session"
+const PERSISTENT_ANTIGRAVITY_SESSION_KEY = "native-antigravity-session"
 
 type RawObject = WorkerObjectState
 type NativeLease = ReturnType<ReturnType<typeof makeNativeRelay>["open"]>
@@ -124,7 +125,11 @@ export const openNativeHarness = (options: {
 		options.harness === "grok-build" &&
 		options.g2Native?.enabled === true &&
 		options.first.repliesOnly !== true
-	const g2Enabled = claudeG2Enabled || codexG2Enabled || grokG2Enabled
+	const antigravityG2Enabled =
+		options.harness === "antigravity" &&
+		options.g2Native?.enabled === true &&
+		options.first.repliesOnly !== true
+	const g2Enabled = claudeG2Enabled || codexG2Enabled || grokG2Enabled || antigravityG2Enabled
 	const observedByOperation = new Map<string, ObservedToolLedger>()
 	const ledgerFor = (operation: string, turn: number): ObservedToolLedger => {
 		const existing = observedByOperation.get(operation)
@@ -141,6 +146,8 @@ export const openNativeHarness = (options: {
 	const persistentClaudeSession = () => storage.kv.get<string>(PERSISTENT_CLAUDE_SESSION_KEY)
 	const persistentCodexThread = () => storage.kv.get<string>(PERSISTENT_CODEX_THREAD_KEY)
 	const persistentGrokSession = () => storage.kv.get<string>(PERSISTENT_GROK_SESSION_KEY)
+	const persistentAntigravitySession = () =>
+		storage.kv.get<string>(PERSISTENT_ANTIGRAVITY_SESSION_KEY)
 	const retainedSession = (operation: string) => storage.kv.get<string>(sessionKey(operation))
 	const usage = (operation: string, segment: number): ModelUsage =>
 		storage.kv.get<ModelUsage>(usageKey(operation, segment)) ?? zeroUsage
@@ -226,6 +233,9 @@ export const openNativeHarness = (options: {
 				const existingPersistentSession = claudeG2Enabled ? persistentClaudeSession() : undefined
 				const existingCodexThread = codexG2Enabled ? persistentCodexThread() : undefined
 				const existingGrokSession = grokG2Enabled ? persistentGrokSession() : undefined
+				const existingAntigravitySession = antigravityG2Enabled
+					? persistentAntigravitySession()
+					: undefined
 				const engine =
 					options.harness === "claude-code"
 						? claudeG2Enabled
@@ -269,7 +279,19 @@ export const openNativeHarness = (options: {
 											? {}
 											: { grokSessionId: existingGrokSession }),
 									}
-								: { harness: options.harness }
+								: options.harness === "antigravity" && antigravityG2Enabled
+									? {
+											harness: options.harness,
+											nativeTools: true as const,
+											...(options.g2Native?.workspaceDir === undefined
+												? {}
+												: { workspaceDir: options.g2Native.workspaceDir }),
+											allowWebSearch: options.g2Native?.allowWebSearch === true,
+											...(existingAntigravitySession === undefined
+												? {}
+												: { antigravityConversationId: existingAntigravitySession }),
+										}
+									: { harness: options.harness }
 				if ("nativeSession" in engine && engine.nativeSession !== undefined) {
 					if (claudeG2Enabled) {
 						storage.kv.put(PERSISTENT_CLAUDE_SESSION_KEY, engine.nativeSession)
@@ -345,6 +367,10 @@ export const openNativeHarness = (options: {
 					}
 					if (grokG2Enabled && response?.grokSessionId !== undefined) {
 						storage.kv.put(PERSISTENT_GROK_SESSION_KEY, response.grokSessionId)
+						await storage.sync()
+					}
+					if (antigravityG2Enabled && response?.antigravityConversationId !== undefined) {
+						storage.kv.put(PERSISTENT_ANTIGRAVITY_SESSION_KEY, response.antigravityConversationId)
 						await storage.sync()
 					}
 					if (observedLedger !== undefined && response?.observedTools !== undefined) {

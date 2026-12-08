@@ -13,7 +13,8 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runManagedStep } from "./ManagedStep.ts"
 import { toolSchemaUri } from "./StepMcp.ts"
-import { antigravityToolAliases } from "../../src/Protocol/Native.ts"
+import { antigravityToolAliases, NativeObservedTool } from "../../src/Protocol/Native.ts"
+import type { NativeStepResult } from "../../src/Protocol/Native.ts"
 import { antigravityToolSchema } from "./AntigravityToolSchema.ts"
 
 const processLayer = NodeChildProcessSpawner.layer.pipe(
@@ -24,7 +25,13 @@ const maxResponseBytes = 1024 * 1024
 const forceKillAfter = "1 second"
 const script = fileURLToPath(new URL("./antigravity.py", import.meta.url))
 const decode = Schema.decodeUnknownSync(
-	Schema.fromJsonString(Schema.Struct({ text: Schema.String })),
+	Schema.fromJsonString(
+		Schema.Struct({
+			text: Schema.String,
+			conversation_id: Schema.optionalKey(Schema.String),
+			observed_tools: Schema.optionalKey(Schema.Array(NativeObservedTool)),
+		}),
+	),
 )
 
 class AntigravityProcessError extends Data.TaggedError("AntigravityProcessError")<{
@@ -35,13 +42,19 @@ interface AntigravityInput {
 	readonly model: string
 	readonly model_url: string
 	readonly state_directory: string
+	readonly save_directory: string
 	readonly instructions: string
 	readonly prompt: string
 	readonly images?: NonNullable<Parameters<typeof runManagedStep>[0]["images"]>
-	readonly mcp_url: string
-	readonly mcp_token: string
+	readonly mcp_url?: string
+	readonly mcp_token?: string
 	readonly lazy_tools: boolean
 	readonly max_mcp_output_bytes: number | null
+	readonly native_mode?: boolean
+	readonly allow_web_search?: boolean
+	readonly workspace_dir?: string
+	readonly conversation_id?: string
+	readonly skills_paths?: ReadonlyArray<string>
 }
 
 const runSdk = async (
@@ -83,7 +96,7 @@ const runSdk = async (
 				message: "Antigravity could not complete the Checkfu step.",
 			})
 		}
-		return decode(Buffer.concat(chunks, bytes).toString("utf8")).text
+		return decode(Buffer.concat(chunks, bytes).toString("utf8"))
 	})
 	try {
 		return await Effect.runPromise(readResponse.pipe(Effect.scoped, Effect.provide(processLayer)), {
@@ -101,13 +114,78 @@ export const runAntigravityStep = async (
 		readonly model: string
 		readonly modelUrl: URL
 		readonly lazyTools?: boolean
+		readonly nativeMode?: {
+			readonly workspaceDir: string
+			readonly allowWebSearch: boolean
+			readonly stateDir?: string
+			readonly conversationId?: string
+			readonly mcpUrl?: string
+			readonly mcpToken?: string
+			readonly skillsPaths?: ReadonlyArray<string>
+		}
 	},
 	signal: AbortSignal,
-) => {
+): Promise<NativeStepResult> => {
+	if (step.nativeMode !== undefined) {
+		const {
+			workspaceDir,
+			allowWebSearch,
+			stateDir,
+			conversationId,
+			mcpUrl,
+			mcpToken,
+			skillsPaths,
+		} = step.nativeMode
+		const persistentState = stateDir ?? join(workspaceDir, "..", ".checkfu-antigravity-state")
+		const saveDir = join(persistentState, "saves")
+		await mkdir(workspaceDir, { recursive: true })
+		await mkdir(persistentState, { recursive: true, mode: 0o700 })
+		await mkdir(saveDir, { recursive: true, mode: 0o700 })
+		const lazyTools = step.lazyTools === true
+		const hasCheckfuTools = step.tools.length > 0 && mcpUrl !== undefined && mcpToken !== undefined
+		const outcome = await runSdk(
+			step.python,
+			persistentState,
+			workspaceDir,
+			{
+				model: step.model,
+				model_url: step.modelUrl.href,
+				state_directory: persistentState,
+				save_directory: saveDir,
+				instructions: step.instructions,
+				prompt: step.input,
+				...(step.images === undefined ? {} : { images: step.images }),
+				...(hasCheckfuTools ? { mcp_url: mcpUrl, mcp_token: mcpToken } : {}),
+				lazy_tools: lazyTools,
+				max_mcp_output_bytes: lazyTools ? 32_768 : null,
+				native_mode: true,
+				allow_web_search: allowWebSearch,
+				workspace_dir: workspaceDir,
+				...(conversationId === undefined ? {} : { conversation_id: conversationId }),
+				...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),
+			},
+			signal,
+		)
+		return {
+			type: "reply",
+			text: outcome.text,
+			...(outcome.conversation_id !== undefined && outcome.conversation_id !== ""
+				? { antigravityConversationId: outcome.conversation_id }
+				: {}),
+			...(outcome.observed_tools !== undefined && outcome.observed_tools.length > 0
+				? { observedTools: outcome.observed_tools }
+				: {}),
+		}
+	}
+
 	const home = await mkdtemp(join(tmpdir(), "checkfu-antigravity-"))
 	try {
 		const cwd = join(home, "workspace")
+		const stateDirectory = join(home, "state")
+		const saveDirectory = join(home, "saves")
 		await mkdir(cwd)
+		await mkdir(stateDirectory, { recursive: true })
+		await mkdir(saveDirectory, { recursive: true })
 		const tools = antigravityToolAliases(step.tools).map((tool) => ({
 			...tool,
 			parameters: antigravityToolSchema(tool.parameters),
@@ -116,36 +194,39 @@ export const runAntigravityStep = async (
 		return await runManagedStep(
 			step,
 			signal,
-			({ instructions, prompt, mcp, toolNames, signal }) =>
-				runSdk(
-					step.python,
-					home,
-					cwd,
-					{
-						model: step.model,
-						model_url: step.modelUrl.href,
-						state_directory: join(home, "state"),
-						instructions: [
-							instructions,
-							toolNames.size === 0
-								? undefined
-								: "Use Checkfu's MCP tools for all workspace operations.",
-							lazyTools
-								? `Read a tool's input schema with read_resource on the checkfu server at ${toolSchemaUri}<tool-name>. If it returns schema_chunk, follow next_uri while needed. Then call it with call_mcp_tool.`
-								: undefined,
-							"The supplied completed tool calls are authoritative. Continue the task using those results.",
-						]
-							.filter(Boolean)
-							.join("\n\n"),
-						prompt,
-						...(step.images === undefined ? {} : { images: step.images }),
-						mcp_url: mcp.url,
-						mcp_token: mcp.token,
-						lazy_tools: lazyTools,
-						max_mcp_output_bytes: lazyTools ? 32_768 : null,
-					},
-					signal,
-				),
+			async ({ instructions, prompt, mcp, toolNames, signal }) =>
+				(
+					await runSdk(
+						step.python,
+						home,
+						cwd,
+						{
+							model: step.model,
+							model_url: step.modelUrl.href,
+							state_directory: stateDirectory,
+							save_directory: saveDirectory,
+							instructions: [
+								instructions,
+								toolNames.size === 0
+									? undefined
+									: "Use Checkfu's MCP tools for all workspace operations.",
+								lazyTools
+									? `Read a tool's input schema with read_resource on the checkfu server at ${toolSchemaUri}<tool-name>. If it returns schema_chunk, follow next_uri while needed. Then call it with call_mcp_tool.`
+									: undefined,
+								"The supplied completed tool calls are authoritative. Continue the task using those results.",
+							]
+								.filter(Boolean)
+								.join("\n\n"),
+							prompt,
+							...(step.images === undefined ? {} : { images: step.images }),
+							mcp_url: mcp.url,
+							mcp_token: mcp.token,
+							lazy_tools: lazyTools,
+							max_mcp_output_bytes: lazyTools ? 32_768 : null,
+						},
+						signal,
+					)
+				).text,
 			tools,
 			lazyTools,
 		)

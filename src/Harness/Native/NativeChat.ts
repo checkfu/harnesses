@@ -96,6 +96,47 @@ const GROK_WEB_SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"x_search",
 ])
 
+export const ANTIGRAVITY_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"view_file",
+	"view_file_outline",
+	"view_code_item",
+	"write_to_file",
+	"replace_file_content",
+	"multi_replace_file_content",
+	"delete_file",
+	"list_dir",
+	"find_by_name",
+	"grep_search",
+	"run_command",
+	"command_status",
+	"send_command_input",
+	"read_terminal",
+	"read_file",
+	"write_file",
+	"edit_file",
+	"apply_patch",
+	"bash",
+	"shell",
+	"glob",
+	"grep",
+	"read_url_content",
+	"view_content_chunk",
+	"call_mcp_tool",
+	"list_resources",
+	"read_resource",
+	"task_boundary",
+	"notify_user",
+	"generate_image",
+	"read_skill",
+	"list_skills",
+])
+
+const ANTIGRAVITY_WEB_SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"search_web",
+	"web_search",
+	"WebSearch",
+])
+
 const isAllowedGrokChatTool = (
 	name: string,
 	scope: Pick<NativeModelScope, "names" | "allowNativeTools" | "allowWebSearch">,
@@ -105,6 +146,17 @@ const isAllowedGrokChatTool = (
 	if (name.startsWith("checkfu__")) return true
 	if (GROK_NATIVE_TOOL_NAMES.has(name)) return true
 	return scope.allowWebSearch === true && GROK_WEB_SEARCH_TOOL_NAMES.has(name)
+}
+
+const isAllowedAntigravityChatTool = (
+	name: string,
+	scope: Pick<NativeModelScope, "names" | "allowNativeTools" | "allowWebSearch">,
+): boolean => {
+	if (scope.names.has(name)) return true
+	if (scope.allowNativeTools !== true) return false
+	if (name.startsWith("mcp_checkfu_") || name.startsWith("mcp__checkfu__")) return true
+	if (ANTIGRAVITY_NATIVE_TOOL_NAMES.has(name)) return true
+	return scope.allowWebSearch === true && ANTIGRAVITY_WEB_SEARCH_TOOL_NAMES.has(name)
 }
 
 const validateChatTool = (
@@ -222,9 +274,11 @@ const chatReasoning = (binding: NativeChatBinding, effort: AgentEffort | undefin
 export const makeNativeChat = (
 	binding: NativeChatBinding,
 	scope: NativeModelScope,
-	grokBuild: boolean,
+	harness: boolean | "grok-build" | "antigravity",
 	effort?: AgentEffort,
 ) => {
+	const grokBuild = harness === true || harness === "grok-build"
+	const antigravity = harness === "antigravity"
 	const dispatch = makeNativeDispatch(binding.provider, scope)
 	return async (request: Request): Promise<Response> => {
 		const signal = AbortSignal.any([request.signal, scope.signal])
@@ -259,7 +313,11 @@ export const makeNativeChat = (
 				tool["type"] !== "function" ||
 				!isObject(fn) ||
 				typeof fn["name"] !== "string" ||
-				!(grokBuild ? isAllowedGrokChatTool(fn["name"], scope) : scope.names.has(fn["name"])) ||
+				!(grokBuild
+					? isAllowedGrokChatTool(fn["name"], scope)
+					: antigravity
+						? isAllowedAntigravityChatTool(fn["name"], scope)
+						: scope.names.has(fn["name"])) ||
 				!isObject(fn["parameters"])
 			)
 				return false

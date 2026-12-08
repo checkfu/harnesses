@@ -22,6 +22,7 @@ export const NATIVE_CLAUDE_USER_IMAGES = "claude-user-images"
 export const NATIVE_CLAUDE_G2 = "claude-g2"
 export const NATIVE_CODEX_G2 = "codex-g2"
 export const NATIVE_GROK_G2 = "grok-g2"
+export const NATIVE_ANTIGRAVITY_G2 = "antigravity-g2"
 export const NATIVE_USER_IMAGE_FEATURE = {
 	codex: NATIVE_CODEX_USER_IMAGES,
 	"claude-code": NATIVE_CLAUDE_USER_IMAGES,
@@ -133,6 +134,7 @@ export const VendorStepRequest = Schema.Struct({
 	workspaceDir: Schema.optionalKey(NonEmpty),
 	allowWebSearch: Schema.optionalKey(Schema.Boolean),
 	grokSessionId: Schema.optionalKey(NonEmpty),
+	antigravityConversationId: Schema.optionalKey(NonEmpty),
 })
 export type VendorStepRequest = typeof VendorStepRequest.Type
 
@@ -180,6 +182,7 @@ export const NativeToolCall = Schema.Struct({
 	observedTools: Schema.optionalKey(Schema.Array(NativeObservedTool)),
 	codexThreadId: Schema.optionalKey(NonEmpty),
 	grokSessionId: Schema.optionalKey(NonEmpty),
+	antigravityConversationId: Schema.optionalKey(NonEmpty),
 })
 export const NativeStepResult = Schema.Union([
 	Schema.Struct({
@@ -188,6 +191,7 @@ export const NativeStepResult = Schema.Union([
 		observedTools: Schema.optionalKey(Schema.Array(NativeObservedTool)),
 		codexThreadId: Schema.optionalKey(NonEmpty),
 		grokSessionId: Schema.optionalKey(NonEmpty),
+		antigravityConversationId: Schema.optionalKey(NonEmpty),
 	}),
 	NativeToolCall,
 ])

@@ -34,6 +34,7 @@ const harnessRecords = {
 	"mcp-errors": McpTurnErrors,
 	"mcp-turn": McpTurnAdmission,
 	"model-binding": ModelBinding,
+	"native-antigravity-session": Schema.String,
 	"native-claude-session": Schema.String,
 	"native-codex-thread": Schema.String,
 	"native-grok-session": Schema.String,

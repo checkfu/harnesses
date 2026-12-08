@@ -235,7 +235,8 @@ export const makeNativeRelay = (options: {
 			const g2Native =
 				(lease.step.harness === "claude-code" ||
 					lease.step.harness === "codex" ||
-					lease.step.harness === "grok-build") &&
+					lease.step.harness === "grok-build" ||
+					lease.step.harness === "antigravity") &&
 				lease.step.nativeTools === true
 			const scope: NativeModelScope = {
 				session,
@@ -318,7 +319,11 @@ export const makeNativeRelay = (options: {
 					? makeNativeChat(
 							lease.binding,
 							scope,
-							lease.step.harness === "grok-build",
+							lease.step.harness === "grok-build"
+								? "grok-build"
+								: lease.step.harness === "antigravity"
+									? "antigravity"
+									: false,
 							lease.step.effort,
 						)
 					: makeNativeModel(lease.binding, scope)
