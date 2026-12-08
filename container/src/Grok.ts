@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ContentBlock, McpServerHttp } from "@agentclientprotocol/sdk"
+import type { NativeStepResult } from "../../src/Protocol/Native.ts"
 import { runAcpSession } from "./AcpSession.ts"
 import { runManagedStep } from "./ManagedStep.ts"
 
@@ -16,6 +17,19 @@ const isMcpCall = (input: unknown, title: string) =>
 	"tool_name" in input &&
 	input.tool_name === title
 
+const isWebSearchTitle = (title: string | undefined): boolean => {
+	if (title === undefined) return false
+	const lower = title.toLowerCase()
+	return (
+		lower === "websearch" ||
+		lower === "web_search" ||
+		lower === "search_web" ||
+		lower === "searchweb" ||
+		lower === "xsearch" ||
+		lower === "x_search"
+	)
+}
+
 interface GrokSessionOptions {
 	readonly executable: string
 	readonly cwd: string
@@ -24,13 +38,19 @@ interface GrokSessionOptions {
 	readonly relay: { readonly baseUrl: URL; readonly token: string }
 	readonly mcp: Omit<McpServerHttp, "name">
 	readonly toolNames: ReadonlySet<string>
-	readonly instructions: string
+	readonly instructions?: string
 	readonly prompt: ReadonlyArray<ContentBlock>
 	readonly signal: AbortSignal
+	readonly nativeMode?: {
+		readonly allowWebSearch: boolean
+		readonly sessionId?: string
+	}
 }
 
 const runGrokSession = async (options: GrokSessionOptions) => {
-	const { cwd, home, model, relay, mcp, signal } = options
+	const { cwd, home, model, relay, mcp, signal, nativeMode } = options
+	const isG2Native = nativeMode !== undefined
+	const allowWebSearch = nativeMode?.allowWebSearch === true
 	const profile = join(home, ".grok")
 	await mkdir(profile, { recursive: true, mode: 0o700 })
 	await writeFile(
@@ -44,7 +64,7 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 			'api_backend = "chat_completions"',
 			`env_key = "${routeTokenEnv}"`,
 			"max_retries = 0",
-			"supports_backend_search = false",
+			`supports_backend_search = ${allowWebSearch ? "true" : "false"}`,
 			"[cli]",
 			"auto_update = false",
 			"use_leader = false",
@@ -69,19 +89,19 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 		{ mode: 0o600 },
 	)
 	const tools = new Set([...options.toolNames].map((name) => `checkfu__${name}`))
+	const args = [
+		...(allowWebSearch ? [] : ["--disable-web-search"]),
+		...(isG2Native ? [] : ["--tools", ""]),
+		"agent",
+		"--no-leader",
+		"--model",
+		profileModel,
+		"stdio",
+	]
 	return runAcpSession({
 		process: {
 			executable: options.executable,
-			args: [
-				"--disable-web-search",
-				"--tools",
-				"",
-				"agent",
-				"--no-leader",
-				"--model",
-				profileModel,
-				"stdio",
-			],
+			args,
 			cwd,
 			env: {
 				HOME: home,
@@ -93,14 +113,27 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 			},
 			signal,
 		},
-		mcpServers: [{ ...mcp, name: "checkfu", type: "http" }],
-		systemPrompt: options.instructions,
+		mcpServers:
+			isG2Native && options.toolNames.size === 0 ? [] : [{ ...mcp, name: "checkfu", type: "http" }],
+		...(options.instructions === undefined ? {} : { systemPrompt: options.instructions }),
+		...(nativeMode?.sessionId === undefined ? {} : { resumeSessionId: nativeMode.sessionId }),
 		prompt: options.prompt,
-		allowTool: ({ toolCall }) =>
-			toolCall.kind === "other" &&
-			typeof toolCall.title === "string" &&
-			tools.has(toolCall.title) &&
-			isMcpCall(toolCall.rawInput, toolCall.title),
+		observeNativeTools: isG2Native,
+		allowTool: ({ toolCall }) => {
+			const title = typeof toolCall.title === "string" ? toolCall.title : undefined
+			if (isG2Native) {
+				if (!allowWebSearch && isWebSearchTitle(title)) {
+					return false
+				}
+				return true
+			}
+			return (
+				toolCall.kind === "other" &&
+				title !== undefined &&
+				tools.has(title) &&
+				isMcpCall(toolCall.rawInput, title)
+			)
+		},
 	})
 }
 
@@ -109,9 +142,60 @@ export const runGrokStep = async (
 		readonly executable: string
 		readonly model: string
 		readonly relay: GrokSessionOptions["relay"]
+		readonly nativeMode?: {
+			readonly workspaceDir: string
+			readonly allowWebSearch: boolean
+			readonly homeDir?: string
+			readonly sessionId?: string
+		}
 	},
 	signal: AbortSignal,
-) => {
+): Promise<NativeStepResult> => {
+	if (step.nativeMode !== undefined) {
+		const { workspaceDir, allowWebSearch, homeDir, sessionId } = step.nativeMode
+		const persistentHome = homeDir ?? join(workspaceDir, "..", ".checkfu-grok-home")
+		await mkdir(workspaceDir, { recursive: true })
+		await mkdir(persistentHome, { recursive: true, mode: 0o700 })
+		const promptText =
+			step.instructions !== "" && sessionId === undefined
+				? `${step.instructions}\n\n${step.input}`
+				: step.input
+		const result = await runGrokSession({
+			executable: step.executable,
+			cwd: workspaceDir,
+			home: persistentHome,
+			model: step.model,
+			relay: step.relay,
+			mcp: {
+				url: new URL("/mcp", step.relay.baseUrl.origin).href,
+				headers: [{ name: "Authorization", value: `Bearer ${step.relay.token}` }],
+			},
+			toolNames: new Set(step.tools.map((tool) => tool.name)),
+			prompt: [
+				{ type: "text", text: promptText },
+				...(step.images ?? []).map(({ data, media_type }) => ({
+					type: "image" as const,
+					data,
+					mimeType: media_type,
+				})),
+			],
+			signal,
+			nativeMode: {
+				allowWebSearch,
+				...(sessionId === undefined ? {} : { sessionId }),
+			},
+		})
+		if (result.stopReason !== "end_turn") {
+			throw new Error("Grok Build did not finish the Checkfu step.")
+		}
+		return {
+			type: "reply",
+			text: result.text,
+			grokSessionId: result.sessionId,
+			...(result.observedTools.length > 0 ? { observedTools: result.observedTools } : {}),
+		}
+	}
+
 	const home = await mkdtemp(join(tmpdir(), "checkfu-grok-"))
 	try {
 		const cwd = join(home, "workspace")

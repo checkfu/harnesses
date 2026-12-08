@@ -36,6 +36,7 @@ const harnessRecords = {
 	"model-binding": ModelBinding,
 	"native-claude-session": Schema.String,
 	"native-codex-thread": Schema.String,
+	"native-grok-session": Schema.String,
 	"native-observed-tools": ObservedToolLedgerSnapshot,
 	"native-step-receipt": NativeStepCheckpoint,
 	"native-wait": NativeWaitRecord,

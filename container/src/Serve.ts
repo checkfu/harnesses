@@ -56,6 +56,15 @@ const runStep = (
 				...step,
 				executable: "/opt/checkfu-grok/grok",
 				relay: { baseUrl: new URL("/v1", relay.origin), token: relay.token },
+				...(step.nativeTools === true
+					? {
+							nativeMode: {
+								workspaceDir: step.workspaceDir ?? "/workspace",
+								allowWebSearch: step.allowWebSearch === true,
+								...(step.grokSessionId === undefined ? {} : { sessionId: step.grokSessionId }),
+							},
+						}
+					: {}),
 			},
 			signal,
 		)
