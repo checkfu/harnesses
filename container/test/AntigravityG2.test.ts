@@ -125,6 +125,11 @@ await it(
 			assert.equal(requests, 2)
 			assert.deepEqual(failures, [])
 			console.log("antigravity-g2-advertised-tools:", advertisedTools[0]?.join(","))
+		} catch (error) {
+			if (failures.length === 0) throw error
+			throw new AggregateError(failures, "Antigravity G2 did not follow the native scenario.", {
+				cause: error,
+			})
 		} finally {
 			provider.closeAllConnections()
 			await new Promise<void>((resolve) => {

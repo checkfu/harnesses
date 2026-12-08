@@ -8,6 +8,7 @@ import sys
 from google.antigravity import Agent, LocalOpenAIAgentConfig, types
 
 CHECKFU_MCP_TOOL_NAMES = {"call_mcp_tool", "read_resource", "list_resources"}
+WEB_SEARCH_TOOL_CANDIDATES = ("search_web", "web_search", "google_search")
 
 
 def _is_checkfu_mcp_tool(name):
@@ -42,6 +43,17 @@ def _serialize_output(value):
         return str(value)
 
 
+def _valid_disabled_tools(candidates):
+    accepted = []
+    for name in candidates:
+        try:
+            types.CapabilitiesConfig(disabled_tools=[name])
+            accepted.append(name)
+        except Exception:
+            pass
+    return accepted
+
+
 def _build_config(request, conversation_id):
     native_mode = bool(request.get("native_mode", False))
     allow_web_search = bool(request.get("allow_web_search", False))
@@ -63,14 +75,15 @@ def _build_config(request, conversation_id):
         )
 
     if native_mode:
-        disabled = [] if allow_web_search else ["search_web", "web_search"]
-        capabilities = types.CapabilitiesConfig(
-            agent_behavior="autonomous",
-            enable_subagents=False,
-            enabled_tools=None,
-            disabled_tools=disabled if disabled else None,
-            mcp_max_output_bytes=request.get("max_mcp_output_bytes"),
-        )
+        disabled = [] if allow_web_search else _valid_disabled_tools(WEB_SEARCH_TOOL_CANDIDATES)
+        capabilities_kwargs = {
+            "agent_behavior": "autonomous",
+            "enable_subagents": False,
+            "mcp_max_output_bytes": request.get("max_mcp_output_bytes"),
+        }
+        if disabled:
+            capabilities_kwargs["disabled_tools"] = disabled
+        capabilities = types.CapabilitiesConfig(**capabilities_kwargs)
     else:
         capabilities = types.CapabilitiesConfig(
             agent_behavior="autonomous",
@@ -88,9 +101,6 @@ def _build_config(request, conversation_id):
         "capabilities": capabilities,
         "mcp_servers": mcp_servers,
     }
-    workspace_dir = request.get("workspace_dir")
-    if native_mode and workspace_dir:
-        config_kwargs["workspaces"] = [workspace_dir]
     skills_paths = request.get("skills_paths")
     if native_mode and skills_paths:
         existing_skills = [p for p in skills_paths if os.path.isdir(p)]
@@ -106,6 +116,19 @@ def _build_config(request, conversation_id):
                     config_kwargs["session_continuation_mode"] = mode
                     break
 
+    workspace_dir = request.get("workspace_dir")
+    if native_mode and workspace_dir:
+        try:
+            return LocalOpenAIAgentConfig(**config_kwargs, workspaces=[workspace_dir])
+        except Exception:
+            workspace_cls = getattr(types, "Workspace", None)
+            if workspace_cls is not None:
+                try:
+                    return LocalOpenAIAgentConfig(
+                        **config_kwargs, workspaces=[workspace_cls(path=workspace_dir)]
+                    )
+                except Exception:
+                    pass
     return LocalOpenAIAgentConfig(**config_kwargs)
 
 
@@ -138,7 +161,11 @@ async def _run_once(request, conversation_id):
                 chunks.clear()
                 characters = 0
                 if native_mode:
-                    call_id = str(getattr(chunk, "id", None) or getattr(chunk, "call_id", None) or f"ag_{len(pending) + 1}")
+                    call_id = str(
+                        getattr(chunk, "id", None)
+                        or getattr(chunk, "call_id", None)
+                        or f"ag_{len(pending) + 1}"
+                    )
                     name = str(getattr(chunk, "name", None) or "tool")
                     if not _is_checkfu_mcp_tool(name):
                         raw_args = getattr(chunk, "args", None)
@@ -152,9 +179,15 @@ async def _run_once(request, conversation_id):
             elif native_mode and tool_result_type is not None and isinstance(chunk, tool_result_type):
                 call_id = str(getattr(chunk, "id", None) or getattr(chunk, "call_id", None) or "")
                 started = pending.pop(call_id, None)
-                name = started["name"] if started is not None else str(getattr(chunk, "name", None) or "tool")
+                name = (
+                    started["name"]
+                    if started is not None
+                    else str(getattr(chunk, "name", None) or "tool")
+                )
                 if not _is_checkfu_mcp_tool(name):
-                    output = _serialize_output(getattr(chunk, "output", getattr(chunk, "result", getattr(chunk, "content", ""))))
+                    output = _serialize_output(
+                        getattr(chunk, "output", getattr(chunk, "result", getattr(chunk, "content", "")))
+                    )
                     is_error = bool(getattr(chunk, "is_error", False))
                     observed_tools.append(
                         {
