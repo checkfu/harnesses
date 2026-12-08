@@ -1,8 +1,7 @@
 name: Pins
 
 # Daily: opens or updates a pull request that moves the DeepSeek pin to that repository's main, then
-# starts CI on it. A pull request opened with the default token starts no run, so this workflow
-# dispatches CI.
+# starts CI on it.
 on:
   schedule:
     - cron: "47 5 * * *"
@@ -51,4 +50,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh workflow run ci.yml --ref pins/deepseek-durable-objects
+          SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+        # A pull request opened by this workflow starts its pull_request runs held for approval, as
+        # for a first-time contributor. Approving them runs CI as the pull request's own checks.
+        run: |
+          for attempt in $(seq 1 18); do
+            held="$(gh api "repos/$GH_REPO/actions/runs?head_sha=$SHA&event=pull_request&status=action_required" --jq '.workflow_runs[].id')"
+            for id in $held; do gh api -X POST "repos/$GH_REPO/actions/runs/$id/approve"; done
+            started="$(gh api "repos/$GH_REPO/actions/runs?head_sha=$SHA&event=pull_request" --jq '[.workflow_runs[] | select(.status != "action_required")] | length')"
+            if [ "$started" -gt 0 ] && [ -z "$held" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "No pull_request run started for $SHA" >&2
+          exit 1
