@@ -525,7 +525,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			alarm: () =>
 				Effect.promise(async () => {
 					try {
-						if (receiptRecovery.nextAttemptAt() === undefined) {
+						if (receiptRecovery.nextAttemptAt() === undefined || !hasUnpricedReceipt()) {
 							await modelUsage.recover()
 						}
 					} catch (error) {

@@ -18,7 +18,7 @@ async function expectEventually(snapshot, verify, timeout) {
 }
 
 export async function verifyOpenCodeReceipt(worker) {
-	for (const mode of ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog", "pi"]) {
+	for (const mode of ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog", "pi", "pi-priced"]) {
 		const url = "http://standalone.test/opencode-receipt/" + mode
 		const started = await worker.dispatchFetch(url, { method: "POST" })
 		assert.equal(started.status, 200, await started.clone().text())
@@ -28,13 +28,10 @@ export async function verifyOpenCodeReceipt(worker) {
 			assert.equal(response.status, 200, await response.clone().text())
 			return response.json()
 		}
-		const settlements =
-			mode === "idle-close"
-				? []
-				: [
-						{ receipt, fromJob: false },
-						{ receipt, fromJob: true },
-					]
+		const settlements = mode === "idle-close" ? [] : [{ receipt, fromJob: false }]
+		if (mode !== "idle-close" && mode !== "pi-priced") {
+			settlements.push({ receipt, fromJob: true })
+		}
 		const assertSettled = (state) => {
 			assert.deepEqual(state.errors, [])
 			assert.equal(state.pending, false)
@@ -61,8 +58,8 @@ export async function verifyOpenCodeReceipt(worker) {
 				(state) => {
 					assertSettled(state)
 					assert.ok(state.alarms > 0)
-					assert.ok(!state.jobs.includes(mode === "pi" ? "checkfu-pi-receipt-recovery" : recoveryJob))
 					if (mode !== "cold-catalog") assert.deepEqual(state.jobs, [])
+					else assert.ok(!state.jobs.includes(recoveryJob))
 					assert.equal(state.toolDiscoveries, mode === "cold-catalog" ? 2 : 0)
 				},
 				mode === "cold-catalog" ? 45_000 : 15_000,

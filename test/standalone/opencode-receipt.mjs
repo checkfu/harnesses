@@ -5,9 +5,10 @@ import * as Effect from "effect/Effect"
 import { Lifecycle, LifecycleCapability } from "agents/lifecycle"
 import { ROOT_SESSION } from "agents/harness/opencode"
 
-const receiptCases = ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog", "pi"]
+const receiptCases = ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog", "pi", "pi-priced"]
 export const receiptPath = "/opencode-receipt/"
 const recoveryJob = "checkfu-opencode-receipt-recovery"
+const piRecoveryJob = "checkfu-pi-receipt-recovery"
 const wakeJob = "opencode-wake:" + ROOT_SESSION
 
 /** @typedef {import("@checkfu/harnesses").HarnessTurnRequest} HarnessTurnRequest */
@@ -52,11 +53,28 @@ class PriorOpenCodeJobs extends LifecycleCapability {
 	}
 }
 
+class PriorPiReceiptJob extends LifecycleCapability {
+	constructor() {
+		super(piRecoveryJob)
+	}
+
+	async schedule() {
+		await this.lifecycle.jobs.push({
+			id: piRecoveryJob,
+			fn: piRecoveryJob,
+			time: Date.now(),
+			singleflight: true,
+			retry: { maxAttempts: 1 },
+		})
+	}
+}
+
 export class OpenCodeReceiptProbe extends DurableObject {
 	#storage = this.ctx.storage
-	#pi = this.ctx.id.name === "pi"
+	#priced = this.ctx.id.name === "pi-priced"
+	#pi = this.#priced || this.ctx.id.name === "pi"
 	#receiptKey = this.#pi ? "pi-pending-model-receipt" : "checkfu/opencode/pending-model-receipt"
-	#recoveryJob = this.#pi ? "checkfu-pi-receipt-recovery" : recoveryJob
+	#recoveryJob = this.#pi ? piRecoveryJob : recoveryJob
 	/** @type {Array<{ receipt: SettleUsageInput, fromJob: boolean }>} */
 	#settlements = []
 	/** @type {Array<string>} */
@@ -100,7 +118,9 @@ export class OpenCodeReceiptProbe extends DurableObject {
 					({ id, running }) => id === this.#recoveryJob && running === 1,
 				)
 				this.#settlements.push({ receipt, fromJob })
-				if (!fromJob) throw new Error("The ledger is unavailable outside its scheduled retry.")
+				if (!fromJob && !this.#priced) {
+					throw new Error("The ledger is unavailable outside its scheduled retry.")
+				}
 			},
 		}
 		/** @returns {import("@checkfu/harnesses").PiWorkspace} */
@@ -184,12 +204,20 @@ export class OpenCodeReceiptProbe extends DurableObject {
 		const receipt = {
 			session_id: session,
 			request_id: "00000000-0000-4000-8000-000000000001",
-			usage_known: false,
+			usage_known: this.#priced,
 			...emptyTokenCounts,
-			cost: { type: "unknown", micro_usd: null },
+			input_tokens: this.#priced ? 12 : 0,
+			cost: this.#priced
+				? { type: "catalog_estimate", micro_usd: 5 }
+				: { type: "unknown", micro_usd: null },
 		}
-		if (mode === "pi") {
+		if (this.#pi) {
 			this.#storage.kv.put(this.#receiptKey, receipt)
+			if (this.#priced) {
+				const prior = new PriorPiReceiptJob()
+				new Lifecycle(this).use(prior)
+				await prior.schedule()
+			}
 			await this.#storage.setAlarm(Date.now())
 			return receipt
 		}
