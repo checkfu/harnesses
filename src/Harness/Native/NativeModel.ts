@@ -44,6 +44,10 @@ export interface NativeModelScope {
 	readonly allowNativeTools?: boolean
 	/** Explicitly allows provider-side web search tools under unrestricted networking (C15 + C11). */
 	readonly allowWebSearch?: boolean
+	/** Native tool names disabled by the agent's built-in tool policy. */
+	readonly disabledNativeTools?: ReadonlySet<string>
+	/** Deduplicate history entries already contained in a resumed Claude Code native transcript. */
+	readonly deduplicateResumedHistory?: boolean
 	readonly inputImages?: NativeInputImageGuard
 	readonly active: () => boolean
 	readonly signal: AbortSignal
@@ -268,13 +272,16 @@ const providerBody = (
 						scope.allowNativeTools === true &&
 						isObject(tool) &&
 						typeof tool["type"] === "string" &&
-						CODEX_NATIVE_TOOL_TYPES.has(tool["type"])
+						CODEX_NATIVE_TOOL_TYPES.has(tool["type"]) &&
+						scope.disabledNativeTools?.has(tool["type"]) !== true
 					) {
 						return true
 					}
 					const nameAllowed =
 						allowedTool(tool, scope.names) ||
-						(scope.allowNativeTools === true && allowedTool(tool, CODEX_NATIVE_TOOL_NAMES))
+						(scope.allowNativeTools === true &&
+							allowedTool(tool, CODEX_NATIVE_TOOL_NAMES) &&
+							scope.disabledNativeTools?.has(String(tool["name"])) !== true)
 					return (
 						nameAllowed &&
 						isObject(tool) &&
@@ -284,7 +291,9 @@ const providerBody = (
 				}
 				const nameAllowed =
 					allowedTool(tool, scope.names) ||
-					(scope.allowNativeTools === true && allowedTool(tool, CLAUDE_NATIVE_TOOL_NAMES))
+					(scope.allowNativeTools === true &&
+						allowedTool(tool, CLAUDE_NATIVE_TOOL_NAMES) &&
+						scope.disabledNativeTools?.has(String(tool["name"])) !== true)
 				return (
 					nameAllowed &&
 					isObject(tool) &&
@@ -313,9 +322,36 @@ const providerBody = (
 	if (!Schema.is(Schema.Array(Schema.JsonObject))(messages)) {
 		return undefined
 	}
-	// The SDK's native transcript holds this turn. The broker adds Checkfu's
-	// published dialogue to each provider request with its original roles.
-	const prefix: Array<Schema.JsonObject> = scope.history.map(({ role, text: content }) => ({
+	// The SDK's native transcript holds this turn (and prior turns when resumed). Prepend only
+	// Checkfu's published dialogue that precedes the native transcript's first user message so
+	// switched-harness history is preserved without duplicating resumed Claude turns.
+	const firstMessageText = (message: Schema.JsonObject | undefined): string | undefined => {
+		if (message === undefined || message["role"] !== "user") return undefined
+		const content = message["content"]
+		if (typeof content === "string") return content
+		if (!isJsonArray(content)) return undefined
+		const texts = content.flatMap((block) =>
+			isObject(block) && block["type"] === "text" && typeof block["text"] === "string"
+				? [block["text"]]
+				: [],
+		)
+		return texts.length === 0 ? undefined : texts.join("\n")
+	}
+	const historyPrefix = (() => {
+		if (scope.deduplicateResumedHistory !== true || scope.history.length === 0) {
+			return scope.history
+		}
+		const firstText = firstMessageText(messages[0])
+		if (firstText === undefined) return scope.history
+		for (let i = scope.history.length - 1; i >= 0; i -= 1) {
+			const entry = scope.history[i]
+			if (entry !== undefined && entry.role === "user" && entry.text === firstText) {
+				return scope.history.slice(0, i)
+			}
+		}
+		return scope.history
+	})()
+	const prefix: Array<Schema.JsonObject> = historyPrefix.map(({ role, text: content }) => ({
 		role,
 		content,
 	}))
@@ -339,6 +375,7 @@ const validateOutputItem = (
 	names: ReadonlySet<string>,
 	allowNativeTools = false,
 	allowWebSearch = false,
+	disabledNativeTools?: ReadonlySet<string>,
 ) => {
 	if (!isObject(item)) {
 		throw new Error("Codex provider returned an item outside the admitted tool catalog.")
@@ -347,7 +384,11 @@ const validateOutputItem = (
 	if (type === "function_call") {
 		if (
 			!allowedTool(item, names) &&
-			!(allowNativeTools && allowedTool(item, CODEX_NATIVE_TOOL_NAMES))
+			!(
+				allowNativeTools &&
+				allowedTool(item, CODEX_NATIVE_TOOL_NAMES) &&
+				disabledNativeTools?.has(String(item["name"])) !== true
+			)
 		) {
 			throw new Error("Codex provider returned an item outside the admitted tool catalog.")
 		}
@@ -356,7 +397,11 @@ const validateOutputItem = (
 	if (type === "web_search_call" && allowWebSearch) {
 		return
 	}
-	if (allowNativeTools && (type === "local_shell_call" || type === "custom_tool_call")) {
+	if (
+		allowNativeTools &&
+		((type === "local_shell_call" && disabledNativeTools?.has("local_shell") !== true) ||
+			(type === "custom_tool_call" && disabledNativeTools?.has("apply_patch") !== true))
+	) {
 		return
 	}
 	if (!["message", "reasoning"].some((kind) => kind === type)) {
@@ -369,19 +414,20 @@ const validateOutput = (
 	names: ReadonlySet<string>,
 	allowNativeTools = false,
 	allowWebSearch = false,
+	disabledNativeTools?: ReadonlySet<string>,
 ) => {
 	if (
 		event["type"] === "response.output_item.added" ||
 		event["type"] === "response.output_item.done"
 	) {
-		validateOutputItem(event["item"], names, allowNativeTools, allowWebSearch)
+		validateOutputItem(event["item"], names, allowNativeTools, allowWebSearch, disabledNativeTools)
 	}
 	const native = event["response"]
 	if (isObject(native)) {
 		const output = native["output"]
 		if (Schema.is(Schema.Array(Schema.Json))(output)) {
 			for (const item of output) {
-				validateOutputItem(item, names, allowNativeTools, allowWebSearch)
+				validateOutputItem(item, names, allowNativeTools, allowWebSearch, disabledNativeTools)
 			}
 		}
 	}
@@ -401,7 +447,11 @@ const validateOutput = (
 		if (kind === "tool_use") {
 			if (
 				!allowedTool(block, names) &&
-				!(allowNativeTools && allowedTool(block, CLAUDE_NATIVE_TOOL_NAMES))
+				!(
+					allowNativeTools &&
+					allowedTool(block, CLAUDE_NATIVE_TOOL_NAMES) &&
+					disabledNativeTools?.has(String(block["name"])) !== true
+				)
 			) {
 				throw new Error("Claude provider returned a block outside the admitted tool catalog.")
 			}
@@ -766,6 +816,7 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 								scope.names,
 								scope.allowNativeTools === true,
 								scope.allowWebSearch === true,
+								scope.disabledNativeTools,
 							)
 							previews?.event(event)
 							if (response === undefined) return

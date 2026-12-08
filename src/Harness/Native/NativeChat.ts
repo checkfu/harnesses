@@ -39,10 +39,14 @@ export { ANTIGRAVITY_NATIVE_TOOL_NAMES, GROK_NATIVE_TOOL_NAMES }
 
 const isAllowedGrokChatTool = (
 	name: string,
-	scope: Pick<NativeModelScope, "names" | "allowNativeTools" | "allowWebSearch">,
+	scope: Pick<
+		NativeModelScope,
+		"names" | "allowNativeTools" | "allowWebSearch" | "disabledNativeTools"
+	>,
 ): boolean => {
 	if (scope.names.has(name)) return true
 	if (scope.allowNativeTools !== true) return false
+	if (scope.disabledNativeTools?.has(name) === true) return false
 	if (name.startsWith("checkfu__")) return true
 	if (GROK_NATIVE_TOOL_NAMES.has(name)) return true
 	return scope.allowWebSearch === true && GROK_WEB_SEARCH_TOOL_NAMES.has(name)
@@ -50,10 +54,14 @@ const isAllowedGrokChatTool = (
 
 const isAllowedAntigravityChatTool = (
 	name: string,
-	scope: Pick<NativeModelScope, "names" | "allowNativeTools" | "allowWebSearch">,
+	scope: Pick<
+		NativeModelScope,
+		"names" | "allowNativeTools" | "allowWebSearch" | "disabledNativeTools"
+	>,
 ): boolean => {
 	if (scope.names.has(name)) return true
 	if (scope.allowNativeTools !== true) return false
+	if (scope.disabledNativeTools?.has(name) === true) return false
 	if (name.startsWith("mcp_checkfu_") || name.startsWith("mcp__checkfu__")) return true
 	if (ANTIGRAVITY_NATIVE_TOOL_NAMES.has(name)) return true
 	return scope.allowWebSearch === true && ANTIGRAVITY_WEB_SEARCH_TOOL_NAMES.has(name)

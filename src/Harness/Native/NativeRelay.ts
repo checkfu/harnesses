@@ -15,6 +15,12 @@ import {
 	nativeToolAliases,
 	managedStepPrompt,
 } from "../../Protocol/Native.ts"
+import {
+	antigravityDisabledNativeTools,
+	claudeDisabledNativeTools,
+	codexDisabledNativeTools,
+	grokDisabledNativeTools,
+} from "../../Protocol/NativeToolAllowlists.ts"
 import type { NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
 import {
 	ProtocolError,
@@ -50,6 +56,7 @@ const MAX_STEP_RECEIPT_BYTES = 128 * 1024
 type LeaseStep = Omit<NativeStepRequest, "relayToken"> & {
 	readonly nativeTools?: boolean
 	readonly allowWebSearch?: boolean
+	readonly resumeNativeSession?: boolean
 }
 
 interface Lease {
@@ -238,6 +245,20 @@ export const makeNativeRelay = (options: {
 					lease.step.harness === "grok-build" ||
 					lease.step.harness === "antigravity") &&
 				lease.step.nativeTools === true
+			const disabledNativeTools =
+				g2Native &&
+				lease.step.disabledBuiltins !== undefined &&
+				lease.step.disabledBuiltins.length > 0
+					? lease.step.harness === "claude-code"
+						? claudeDisabledNativeTools(lease.step.disabledBuiltins)
+						: lease.step.harness === "codex"
+							? codexDisabledNativeTools(lease.step.disabledBuiltins)
+							: lease.step.harness === "grok-build"
+								? grokDisabledNativeTools(lease.step.disabledBuiltins)
+								: antigravityDisabledNativeTools(lease.step.disabledBuiltins)
+					: undefined
+			const deduplicateResumedHistory =
+				lease.step.harness === "claude-code" && lease.step.resumeNativeSession === true
 			const scope: NativeModelScope = {
 				session,
 				turn: lease.step.turn,
@@ -250,6 +271,8 @@ export const makeNativeRelay = (options: {
 					? {
 							allowNativeTools: true,
 							allowWebSearch: lease.step.allowWebSearch === true,
+							...(disabledNativeTools === undefined ? {} : { disabledNativeTools }),
+							...(deduplicateResumedHistory ? { deduplicateResumedHistory: true } : {}),
 						}
 					: {}),
 				...(lease.inputImageCount === undefined

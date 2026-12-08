@@ -75,7 +75,12 @@ def _build_config(request, conversation_id):
         )
 
     if native_mode:
-        disabled = [] if allow_web_search else _valid_disabled_tools(WEB_SEARCH_TOOL_CANDIDATES)
+        candidates = [] if allow_web_search else list(WEB_SEARCH_TOOL_CANDIDATES)
+        extra = request.get("disabled_tools_extra") or []
+        for name in extra:
+            if isinstance(name, str) and name not in candidates:
+                candidates.append(name)
+        disabled = _valid_disabled_tools(candidates) if candidates else []
         capabilities_kwargs = {
             "agent_behavior": "autonomous",
             "enable_subagents": False,

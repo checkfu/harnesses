@@ -1,3 +1,4 @@
+import { join } from "node:path"
 import { runClaudeStep } from "./Claude.ts"
 import { runCodexStep } from "./Codex.ts"
 import { runAntigravityStep } from "./Antigravity.ts"
@@ -17,12 +18,20 @@ const controlToken = process.env["CHECKFU_NATIVE_CONTROL_TOKEN"]
 if (controlToken === undefined || controlToken.length === 0) {
 	throw new Error("The Checkfu engine needs a control token.")
 }
+const nativeStateDir = (workspaceDir: string, subdir: string): string => {
+	const root =
+		process.env["CHECKFU_NATIVE_STATE_DIR"] ?? join(workspaceDir, "..", ".checkfu-native-state")
+	return join(root, subdir)
+}
 const runStep = (
 	step: NativeStepRequest,
 	signal: AbortSignal,
 	lazyAntigravity = false,
 ): Promise<NativeStepResult> => {
 	const relay = { origin: NATIVE_RELAY_ORIGIN, token: step.relayToken }
+	const workspaceDir = step.workspaceDir ?? "/workspace"
+	const disabledBuiltins =
+		step.disabledBuiltins === undefined ? {} : { disabledBuiltins: step.disabledBuiltins }
 	if (step.harness === "codex") {
 		return runCodexStep({
 			...step,
@@ -31,8 +40,10 @@ const runStep = (
 			...(step.nativeTools === true
 				? {
 						nativeMode: {
-							workspaceDir: step.workspaceDir ?? "/workspace",
+							workspaceDir,
 							allowWebSearch: step.allowWebSearch === true,
+							codexHome: nativeStateDir(workspaceDir, "codex"),
+							...disabledBuiltins,
 							...(step.codexThreadId === undefined ? {} : { threadId: step.codexThreadId }),
 						},
 					}
@@ -49,11 +60,11 @@ const runStep = (
 				...(step.nativeTools === true
 					? {
 							nativeMode: {
-								workspaceDir: step.workspaceDir ?? "/workspace",
+								workspaceDir,
 								allowWebSearch: step.allowWebSearch === true,
-								mcpUrl: new URL("/mcp", relay.origin).href,
-								mcpToken: relay.token,
+								stateDir: nativeStateDir(workspaceDir, "antigravity"),
 								skillsPaths: ["/mnt/skills"],
+								...disabledBuiltins,
 								...(step.antigravityConversationId === undefined
 									? {}
 									: { conversationId: step.antigravityConversationId }),
@@ -73,8 +84,10 @@ const runStep = (
 				...(step.nativeTools === true
 					? {
 							nativeMode: {
-								workspaceDir: step.workspaceDir ?? "/workspace",
+								workspaceDir,
 								allowWebSearch: step.allowWebSearch === true,
+								homeDir: nativeStateDir(workspaceDir, "grok"),
+								...disabledBuiltins,
 								...(step.grokSessionId === undefined ? {} : { sessionId: step.grokSessionId }),
 							},
 						}
@@ -87,6 +100,7 @@ const runStep = (
 		throw new NativeEngineFailure({ reason: "invalid_step" })
 	}
 	const tools = nativeToolAliases(step.tools)
+	const homeDir = process.env["HOME"]
 	const common = {
 		cwd: step.workspaceDir ?? process.cwd(),
 		model: step.model,
@@ -100,8 +114,11 @@ const runStep = (
 		...(step.nativeTools === true
 			? {
 					nativeMode: {
-						workspaceDir: step.workspaceDir ?? "/workspace",
+						workspaceDir,
 						allowWebSearch: step.allowWebSearch === true,
+						mcpMode: "defer" as const,
+						...(homeDir === undefined || homeDir === "" ? {} : { homeDir }),
+						...disabledBuiltins,
 					},
 				}
 			: {}),

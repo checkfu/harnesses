@@ -1,6 +1,6 @@
 {
 	"name": "@checkfu/harnesses",
-	"version": "0.0.37",
+	"version": "0.0.38",
 	"description": "Run Claude Code, Codex, OpenCode, DeepSeek, Pi, Antigravity, Grok Build, or your own agent harness on Cloudflare Workers with durable sessions.",
 	"keywords": [
 		"agent harness",
@@ -32,6 +32,7 @@
 		"Providers.md",
 		".dockerignore",
 		"container/Dockerfile",
+		"container/Sandbox.Dockerfile",
 		"container/package.json",
 		"container/bun.lock",
 		"container/antigravity-requirements.txt",

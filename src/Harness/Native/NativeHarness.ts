@@ -24,7 +24,8 @@ import type { ModelPricingSnapshot } from "../../Protocol/Pricing.ts"
 import type { NativeModelBinding } from "./NativeModel.ts"
 import type { NativeChatBinding } from "./NativeChat.ts"
 import type { makeNativeRelay } from "./NativeRelay.ts"
-import { createCheckfuMcpHandler } from "./CheckfuMcp.ts"
+import { BUILTIN_TOOL_NAMES, builtinPermission } from "../../Protocol/BuiltinTools.ts"
+import { NATIVE_BUILTIN_WORKSPACE_TOOLS } from "./CheckfuMcp.ts"
 import { createObservedToolLedger } from "./ObservedTools.ts"
 import type { ObservedToolLedger } from "./ObservedTools.ts"
 
@@ -208,8 +209,37 @@ export const openNativeHarness = (options: {
 			exchange: async (prompt, turn, signal, segment, recordReceipt) => {
 				await options.relay.recoverUsage()
 				signal.throwIfAborted()
+				if (
+					g2Enabled &&
+					turn.unpublishedOperationIds.length > 0 &&
+					prompt.tool_results.length === 0
+				) {
+					const staleClaude = persistentClaudeSession()
+					if (staleClaude !== undefined) {
+						options.relay.clear(staleClaude)
+						storage.kv.delete(PERSISTENT_CLAUDE_SESSION_KEY)
+					}
+					storage.kv.delete(PERSISTENT_CODEX_THREAD_KEY)
+					storage.kv.delete(PERSISTENT_GROK_SESSION_KEY)
+					storage.kv.delete(PERSISTENT_ANTIGRAVITY_SESSION_KEY)
+					await storage.sync()
+				}
 				const effort = turn.effort
 				const images = hasImages(turn.images) ? turn.images : undefined
+				const disabledBuiltins = g2Enabled
+					? BUILTIN_TOOL_NAMES.filter(
+							(name) =>
+								NATIVE_BUILTIN_WORKSPACE_TOOLS.has(name) &&
+								builtinPermission(turn.builtins, name) !== "allow",
+						)
+					: []
+				const offeredTools = g2Enabled
+					? prompt.tools.filter(
+							(tool) =>
+								!NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name) ||
+								builtinPermission(turn.builtins, tool.name) === "ask",
+						)
+					: prompt.tools
 				const common = {
 					turn: turn.turn,
 					...(effort === undefined ? {} : { effort }),
@@ -221,7 +251,7 @@ export const openNativeHarness = (options: {
 						{ role: "user" as const, text: user },
 						{ role: "assistant" as const, text: assistant },
 					]),
-					tools: prompt.tools,
+					tools: offeredTools,
 					results: prompt.tool_results.map(({ id, name, arguments: args, text, is_error }) => ({
 						id,
 						name,
@@ -229,6 +259,7 @@ export const openNativeHarness = (options: {
 						text,
 						isError: is_error,
 					})),
+					...(disabledBuiltins.length > 0 ? { disabledBuiltins } : {}),
 				}
 				const existingPersistentSession = claudeG2Enabled ? persistentClaudeSession() : undefined
 				const existingCodexThread = codexG2Enabled ? persistentCodexThread() : undefined
@@ -314,19 +345,6 @@ export const openNativeHarness = (options: {
 									completion = outcome
 								},
 							}
-				let leaseToken = ""
-				const checkfuMcp = g2Enabled
-					? createCheckfuMcpHandler({
-							turn,
-							tools: options.tools,
-							signal,
-							authorize: (request) =>
-								request.headers.get("authorization") === `Bearer ${leaseToken}`,
-							active: () => !signal.aborted,
-							...(observedLedger === undefined ? {} : { observed: observedLedger }),
-							excludeNativeBuiltins: true,
-						})
-					: undefined
 				const lease: NativeLease = options.relay.open({
 					step: { ...common, ...engine },
 					storedSession: "nativeSession" in engine ? engine.nativeSession : undefined,
@@ -336,7 +354,6 @@ export const openNativeHarness = (options: {
 					...(images === undefined ? {} : { inputImageCount: images.length }),
 					signal,
 					...(receipt === undefined ? {} : { receipt }),
-					...(checkfuMcp === undefined ? {} : { checkfuMcp }),
 					startPreview: () => options.startPreview?.(turn.operationId),
 					observed: (count) =>
 						storage.kv.put(
@@ -344,7 +361,6 @@ export const openNativeHarness = (options: {
 							addModelUsage(usage(turn.operationId, segment), count),
 						),
 				})
-				leaseToken = lease.token
 				try {
 					const step: NativeStepDispatch = {
 						...common,
