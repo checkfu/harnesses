@@ -24,7 +24,20 @@ const runStep = (
 ): Promise<NativeStepResult> => {
 	const relay = { origin: NATIVE_RELAY_ORIGIN, token: step.relayToken }
 	if (step.harness === "codex") {
-		return runCodexStep({ ...step, relay, signal })
+		return runCodexStep({
+			...step,
+			relay,
+			signal,
+			...(step.nativeTools === true
+				? {
+						nativeMode: {
+							workspaceDir: step.workspaceDir ?? "/workspace",
+							allowWebSearch: step.allowWebSearch === true,
+							...(step.codexThreadId === undefined ? {} : { threadId: step.codexThreadId }),
+						},
+					}
+				: {}),
+		})
 	}
 	if (step.harness === "antigravity") {
 		return runAntigravityStep(
