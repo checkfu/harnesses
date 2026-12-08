@@ -19,6 +19,7 @@ export const NATIVE_ANTIGRAVITY_LAZY_HEADER = "x-checkfu-native-antigravity-lazy
 export const NATIVE_CODEX_USER_IMAGES = "codex-user-images"
 export const NATIVE_MANAGED_USER_IMAGES = "managed-user-images"
 export const NATIVE_CLAUDE_USER_IMAGES = "claude-user-images"
+export const NATIVE_CLAUDE_G2 = "claude-g2"
 export const NATIVE_USER_IMAGE_FEATURE = {
 	codex: NATIVE_CODEX_USER_IMAGES,
 	"claude-code": NATIVE_CLAUDE_USER_IMAGES,
@@ -96,6 +97,15 @@ export const NativeToolResult = Schema.Struct({
 	isError: Schema.Boolean,
 })
 
+export const NativeObservedTool = Schema.Struct({
+	id: NonEmpty,
+	name: NonEmpty,
+	input: Schema.JsonObject,
+	output: Schema.String,
+	isError: Schema.Boolean,
+})
+export type NativeObservedTool = typeof NativeObservedTool.Type
+
 const NativeStepFields = {
 	turn: Schema.Int.check(Schema.isGreaterThan(0)),
 	model: NonEmpty,
@@ -130,6 +140,10 @@ export const NativeStepRequest = Schema.Union([
 		...NativeStepFields,
 		harness: Schema.Literal("claude-code"),
 		nativeSession: Schema.String.check(Schema.isUUID()),
+		nativeTools: Schema.optionalKey(Schema.Boolean),
+		workspaceDir: Schema.optionalKey(NonEmpty),
+		allowWebSearch: Schema.optionalKey(Schema.Boolean),
+		resumeNativeSession: Schema.optionalKey(Schema.Boolean),
 	}),
 ])
 export type NativeStepRequest = typeof NativeStepRequest.Type
@@ -153,9 +167,14 @@ export const managedStepPrompt = (step: Pick<VendorStepRequest, "history" | "inp
 export const NativeToolCall = Schema.Struct({
 	type: Schema.Literal("tool_call"),
 	...ToolCallFields,
+	observedTools: Schema.optionalKey(Schema.Array(NativeObservedTool)),
 })
 export const NativeStepResult = Schema.Union([
-	Schema.Struct({ type: Schema.Literal("reply"), text: Schema.String }),
+	Schema.Struct({
+		type: Schema.Literal("reply"),
+		text: Schema.String,
+		observedTools: Schema.optionalKey(Schema.Array(NativeObservedTool)),
+	}),
 	NativeToolCall,
 ])
 export type NativeStepResult = typeof NativeStepResult.Type
@@ -176,7 +195,11 @@ const boundNativeStepResult = (result: NativeStepResult): NativeStepResult => {
 	// Keep the first code point beyond the visible limit so the receiver can detect truncation.
 	const overflow = result.text.codePointAt(MAX_MESSAGE_TEXT_LENGTH) ?? 0
 	const end = MAX_MESSAGE_TEXT_LENGTH + (overflow > 0xff_ff ? 2 : 1)
-	return { type: "reply", text: result.text.slice(0, end) }
+	return {
+		...result,
+		type: "reply",
+		text: result.text.slice(0, end),
+	}
 }
 
 export const encodeNativeStepResult = (

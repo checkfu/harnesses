@@ -52,7 +52,7 @@ const runStep = (
 	}
 	const tools = nativeToolAliases(step.tools)
 	const common = {
-		cwd: process.cwd(),
+		cwd: step.workspaceDir ?? process.cwd(),
 		model: step.model,
 		...(step.effort === undefined ? {} : { effort: step.effort }),
 		instructions: step.instructions,
@@ -61,12 +61,20 @@ const runStep = (
 		toolAliases: new Map(tools.map(({ alias, name }) => [alias, name])),
 		transcript: remoteTranscript(relay.origin, relay.token, signal),
 		signal,
+		...(step.nativeTools === true
+			? {
+					nativeMode: {
+						workspaceDir: step.workspaceDir ?? "/workspace",
+						allowWebSearch: step.allowWebSearch === true,
+					},
+				}
+			: {}),
 	}
 	const result = step.results.at(-1)
 	if (result === undefined) {
 		return runClaudeStep({
 			...common,
-			resume: false,
+			resume: step.resumeNativeSession === true,
 			input: {
 				type: "prompt",
 				text: step.input,

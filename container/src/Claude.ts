@@ -1,5 +1,5 @@
 import { isNativeEngineFailure, NativeEngineFailure } from "../../src/Protocol/Native.ts"
-import type { NativeFailureReason } from "../../src/Protocol/Native.ts"
+import type { NativeFailureReason, NativeObservedTool } from "../../src/Protocol/Native.ts"
 import { query } from "@anthropic-ai/claude-agent-sdk"
 import type {
 	HookCallback,
@@ -61,6 +61,13 @@ export interface ClaudeStepRequest {
 	readonly toolAliases: ReadonlyMap<string, string>
 	readonly transcript: SessionStore
 	readonly signal: AbortSignal
+	/** When set, runs Claude Code in G2 native mode with built-in workspace tools & preset prompt. */
+	readonly nativeMode?: {
+		readonly workspaceDir: string
+		readonly allowWebSearch: boolean
+		readonly homeDir?: string
+		readonly mcpMode?: "live" | "defer"
+	}
 }
 
 interface ToolCall {
@@ -70,13 +77,27 @@ interface ToolCall {
 }
 
 export type ClaudeStepResult =
-	| { readonly type: "reply"; readonly text: string }
+	| {
+			readonly type: "reply"
+			readonly text: string
+			readonly observedTools?: ReadonlyArray<NativeObservedTool>
+	  }
 	| {
 			readonly type: "tool_call"
 			readonly id: string
 			readonly name: string
 			readonly arguments: Schema.JsonObject
+			readonly observedTools?: ReadonlyArray<NativeObservedTool>
 	  }
+
+const serializeToolOutput = (value: unknown): string => {
+	if (typeof value === "string") return value
+	try {
+		return JSON.stringify(value) ?? ""
+	} catch {
+		return String(value ?? "")
+	}
+}
 
 export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeStepResult> => {
 	const {
@@ -90,7 +111,11 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		toolAliases,
 		transcript,
 		signal,
+		nativeMode,
 	} = request
+	const isG2Native = nativeMode !== undefined
+	const effectiveCwd = nativeMode?.workspaceDir ?? cwd
+	const mcpMode = nativeMode?.mcpMode ?? (isG2Native ? "live" : "defer")
 	signal.throwIfAborted()
 	// A deferred resume has no new user message. Keep stdin open for the SDK
 	// to answer hook requests while Claude restores the earlier turn.
@@ -129,10 +154,28 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 	let called: ToolCall | undefined
 	let refused: NativeFailureReason | undefined
 	let replayed = false
+	const observedTools: Array<NativeObservedTool> = []
 	const beforeTool: HookCallback = async (input) => {
-		if (input.hook_event_name !== "PreToolUse" || !input.tool_name.startsWith(toolPrefix)) {
+		if (input.hook_event_name !== "PreToolUse") {
 			refused = "claude_unknown_tool"
 			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
+		}
+		if (!input.tool_name.startsWith(toolPrefix)) {
+			if (!isG2Native) {
+				refused = "claude_unknown_tool"
+				return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
+			}
+			if (input.tool_name === "WebSearch" && !nativeMode.allowWebSearch) {
+				return {
+					hookSpecificOutput: {
+						hookEventName: "PreToolUse",
+						permissionDecision: "deny",
+						permissionDecisionReason:
+							"WebSearch is disabled under limited session networking (C15).",
+					},
+				}
+			}
+			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
 		}
 		const call = {
 			id: input.tool_use_id,
@@ -154,7 +197,10 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
 		}
 		const name = toolAliases.get(call.alias)
-		if (name === undefined || called !== undefined) {
+		if (name === undefined) {
+			if (mcpMode === "live") {
+				return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
+			}
 			refused = "claude_parallel_tool"
 			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
 		}
@@ -168,30 +214,79 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 				},
 			}
 		}
+		if (mcpMode === "live") {
+			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
+		}
+		if (called !== undefined) {
+			refused = "claude_parallel_tool"
+			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
+		}
 		called = call
 		return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "defer" } }
 	}
+	const afterTool: HookCallback = async (input) => {
+		if (!isG2Native) return {}
+		if (input.hook_event_name === "PostToolUse" && !input.tool_name.startsWith(toolPrefix)) {
+			const toolInput = Schema.is(Schema.JsonObject)(input.tool_input) ? input.tool_input : {}
+			observedTools.push({
+				id: input.tool_use_id,
+				name: input.tool_name,
+				input: toolInput,
+				output: serializeToolOutput(input.tool_response),
+				isError: false,
+			})
+		} else if (
+			input.hook_event_name === "PostToolUseFailure" &&
+			!input.tool_name.startsWith(toolPrefix)
+		) {
+			const toolInput = Schema.is(Schema.JsonObject)(input.tool_input) ? input.tool_input : {}
+			observedTools.push({
+				id: input.tool_use_id,
+				name: input.tool_name,
+				input: toolInput,
+				output: input.error,
+				isError: true,
+			})
+		}
+		return {}
+	}
 	try {
 		signal.throwIfAborted()
+		const homeDir = nativeMode?.homeDir ?? configDir
 		const options: Options = {
 			abortController,
-			cwd,
+			cwd: effectiveCwd,
 			...(resume ? { resume: sessionId } : { sessionId }),
 			model,
 			...(effort === undefined ? {} : { effort }),
-			systemPrompt: instructions,
-			verbatimPrompts: true,
-			settingSources: [],
-			tools: [],
-			// The hook and the relay retain authority over the call. Allow the SDK to
-			// import Checkfu's answer without substituting its own permission prompt.
-			allowedTools: [...toolAliases.keys()].map((alias) => `${toolPrefix}${alias}`),
+			...(isG2Native
+				? {
+						systemPrompt: {
+							type: "preset" as const,
+							preset: "claude_code" as const,
+							...(instructions === "" ? {} : { append: instructions }),
+						},
+						settingSources: ["user" as const, "project" as const],
+						tools: { type: "preset" as const, preset: "claude_code" as const },
+						disallowedTools: nativeMode.allowWebSearch ? [] : ["WebSearch"],
+						permissionMode: "bypassPermissions" as const,
+						allowDangerouslySkipPermissions: true,
+					}
+				: {
+						systemPrompt: instructions,
+						verbatimPrompts: true,
+						settingSources: [],
+						tools: [],
+						// The hook and the relay retain authority over the call. Allow the SDK to
+						// import Checkfu's answer without substituting its own permission prompt.
+						allowedTools: [...toolAliases.keys()].map((alias) => `${toolPrefix}${alias}`),
+						permissionMode: "default" as const,
+					}),
 			strictMcpConfig: true,
-			permissionMode: "default",
 			sessionStore: transcript,
 			sessionStoreFlush: "eager",
 			mcpServers:
-				toolAliases.size === 0
+				toolAliases.size === 0 && !isG2Native
 					? {}
 					: {
 							checkfu: {
@@ -201,9 +296,17 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 								alwaysLoad: true,
 							},
 						},
-			hooks: { PreToolUse: [{ hooks: [beforeTool] }] },
+			hooks: {
+				PreToolUse: [{ hooks: [beforeTool] }],
+				...(isG2Native
+					? {
+							PostToolUse: [{ hooks: [afterTool] }],
+							PostToolUseFailure: [{ hooks: [afterTool] }],
+						}
+					: {}),
+			},
 			env: {
-				HOME: configDir,
+				HOME: homeDir,
 				PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
 				CLAUDE_CONFIG_DIR: configDir,
 				CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
@@ -278,12 +381,22 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 			) {
 				throw new NativeEngineFailure({ reason: "claude_deferred_mismatch" })
 			}
-			return { type: "tool_call", id: called.id, name, arguments: called.arguments }
+			return {
+				type: "tool_call",
+				id: called.id,
+				name,
+				arguments: called.arguments,
+				...(observedTools.length === 0 ? {} : { observedTools }),
+			}
 		}
 		if (called !== undefined) {
 			throw new NativeEngineFailure({ reason: "claude_deferred_missing" })
 		}
-		return { type: "reply", text: result.result }
+		return {
+			type: "reply",
+			text: result.result,
+			...(observedTools.length === 0 ? {} : { observedTools }),
+		}
 	} finally {
 		signal.removeEventListener("abort", abort)
 		await rm(configDir, { recursive: true, force: true })

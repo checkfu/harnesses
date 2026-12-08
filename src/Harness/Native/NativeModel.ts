@@ -40,6 +40,10 @@ export interface NativeModelScope {
 	readonly toolContent?: ReadonlyMap<string, WorkspaceToolResult> | undefined
 	readonly latestToolResultId?: string | undefined
 	readonly names: ReadonlySet<string>
+	/** Explicitly allows vetted native built-in tools and parallel tool calls (G2 harnesses). */
+	readonly allowNativeTools?: boolean
+	/** Explicitly allows provider-side web search tools under unrestricted networking (C15 + C11). */
+	readonly allowWebSearch?: boolean
 	readonly inputImages?: NativeInputImageGuard
 	readonly active: () => boolean
 	readonly signal: AbortSignal
@@ -56,8 +60,46 @@ export interface NativeModelScope {
 		| undefined
 }
 
+/** Explicit allowlist of Claude Code G2 native built-in tool names. */
+export const CLAUDE_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"Agent",
+	"Bash",
+	"BashOutput",
+	"Edit",
+	"Glob",
+	"Grep",
+	"KillShell",
+	"LS",
+	"MultiEdit",
+	"NotebookEdit",
+	"Read",
+	"Skill",
+	"Task",
+	"TaskOutput",
+	"TaskStop",
+	"TodoRead",
+	"TodoWrite",
+	"ToolSearch",
+	"WebFetch",
+	"Write",
+])
+
+const WEB_SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set(["WebSearch", "web_search"])
+
 const allowedTool = (value: unknown, names: ReadonlySet<string>): value is Schema.JsonObject =>
 	isObject(value) && typeof value["name"] === "string" && names.has(value["name"])
+
+const isAllowedWebSearchTool = (tool: unknown, provider: MeteredProvider): boolean => {
+	if (!isObject(tool)) return false
+	const type = tool["type"]
+	if (provider === "anthropic") {
+		return (
+			(typeof type === "string" && type.startsWith("web_search_")) ||
+			(allowedTool(tool, WEB_SEARCH_TOOL_NAMES) && (type === undefined || type === "custom"))
+		)
+	}
+	return type === "web_search" || type === "web_search_preview"
+}
 
 const openAIFields = [
 	"model",
@@ -196,14 +238,27 @@ const providerBody = (
 	const fields = provider === "openai" ? openAIFields : anthropicFields
 	const payload = Object.fromEntries(Object.entries(body).filter(([name]) => fields.includes(name)))
 	const tools = Schema.is(Schema.Array(Schema.Json))(body["tools"])
-		? body["tools"].filter(
-				(tool) =>
-					allowedTool(tool, scope.names) &&
-					(provider === "openai"
-						? tool["type"] === "function" && isObject(tool["parameters"])
-						: (tool["type"] === undefined || tool["type"] === "custom") &&
-							isObject(tool["input_schema"])),
-			)
+		? body["tools"].filter((tool) => {
+				if (scope.allowWebSearch === true && isAllowedWebSearchTool(tool, provider)) {
+					return true
+				}
+				if (provider === "openai") {
+					return (
+						allowedTool(tool, scope.names) &&
+						tool["type"] === "function" &&
+						isObject(tool["parameters"])
+					)
+				}
+				const nameAllowed =
+					allowedTool(tool, scope.names) ||
+					(scope.allowNativeTools === true && allowedTool(tool, CLAUDE_NATIVE_TOOL_NAMES))
+				return (
+					nameAllowed &&
+					isObject(tool) &&
+					(tool["type"] === undefined || tool["type"] === "custom") &&
+					isObject(tool["input_schema"])
+				)
+			})
 		: []
 	if (provider === "openai") {
 		const input = openAIInputWithToolContent(payload["input"], scope.toolContent)
@@ -212,7 +267,7 @@ const providerBody = (
 			...(input === undefined ? {} : { input }),
 			tools,
 			tool_choice: "auto",
-			parallel_tool_calls: false,
+			...(scope.allowNativeTools === true ? {} : { parallel_tool_calls: false }),
 			store: false,
 		}
 	}
@@ -235,7 +290,14 @@ const providerBody = (
 		...payload,
 		messages: [...prefix, ...anthropicMessagesWithToolImages(messages, scope)],
 		tools,
-		...(tools.length > 0 ? { tool_choice: { type: "auto", disable_parallel_tool_use: true } } : {}),
+		...(tools.length > 0
+			? {
+					tool_choice:
+						scope.allowNativeTools === true
+							? { type: "auto" }
+							: { type: "auto", disable_parallel_tool_use: true },
+				}
+			: {}),
 	}
 }
 
@@ -250,7 +312,12 @@ const validateOutputItem = (item: unknown, names: ReadonlySet<string>) => {
 	}
 }
 
-const validateOutput = (event: Schema.JsonObject, names: ReadonlySet<string>) => {
+const validateOutput = (
+	event: Schema.JsonObject,
+	names: ReadonlySet<string>,
+	allowNativeTools = false,
+	allowWebSearch = false,
+) => {
 	if (
 		event["type"] === "response.output_item.added" ||
 		event["type"] === "response.output_item.done"
@@ -275,12 +342,23 @@ const validateOutput = (event: Schema.JsonObject, names: ReadonlySet<string>) =>
 	}
 	if (event["type"] === "content_block_start") {
 		const block = event["content_block"]
-		if (
-			!isObject(block) ||
-			(block["type"] === "tool_use"
-				? !allowedTool(block, names)
-				: !["text", "thinking", "redacted_thinking"].some((kind) => kind === block["type"]))
-		) {
+		if (!isObject(block)) {
+			throw new Error("Claude provider returned a block outside the admitted tool catalog.")
+		}
+		const kind = block["type"]
+		if (kind === "tool_use") {
+			if (
+				!allowedTool(block, names) &&
+				!(allowNativeTools && allowedTool(block, CLAUDE_NATIVE_TOOL_NAMES))
+			) {
+				throw new Error("Claude provider returned a block outside the admitted tool catalog.")
+			}
+			return
+		}
+		if (allowWebSearch && (kind === "server_tool_use" || kind === "web_search_tool_result")) {
+			return
+		}
+		if (!["text", "thinking", "redacted_thinking"].some((allowed) => allowed === kind)) {
 			throw new Error("Claude provider returned a block outside the admitted tool catalog.")
 		}
 	}
@@ -631,7 +709,12 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 						signal,
 						projectOutputLimit: true,
 						event: (event) => {
-							validateOutput(event, scope.names)
+							validateOutput(
+								event,
+								scope.names,
+								scope.allowNativeTools === true,
+								scope.allowWebSearch === true,
+							)
 							previews?.event(event)
 							if (response === undefined) return
 							const delta = event["delta"]

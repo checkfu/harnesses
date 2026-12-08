@@ -1,0 +1,254 @@
+import type { SessionKey, SessionStore, SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk"
+import * as Schema from "effect/Schema"
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { once } from "node:events"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import type { ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { text } from "node:stream/consumers"
+import { it } from "node:test"
+import { runClaudeStep } from "../src/Claude.ts"
+
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
+
+const sendJson = (response: ServerResponse, value: unknown) => {
+	response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value))
+}
+
+const streamAnthropic = (
+	response: ServerResponse,
+	model: string,
+	action:
+		| { readonly kind: "text"; readonly text: string }
+		| {
+				readonly kind: "tool_use"
+				readonly id: string
+				readonly name: string
+				readonly input: Schema.JsonObject
+		  },
+) => {
+	const usage = { input_tokens: 20, output_tokens: 10 }
+	const emit = (type: string, body: Schema.JsonObject = {}) => {
+		response.write(`event: ${type}\ndata: ${JSON.stringify(Object.assign({ type }, body))}\n\n`)
+	}
+	response.writeHead(200, { "content-type": "text/event-stream" })
+	emit("message_start", {
+		message: {
+			id: action.kind === "text" ? "msg_g2_final" : `msg_${action.id}`,
+			type: "message",
+			model,
+			role: "assistant",
+			content: [],
+			stop_reason: null,
+			stop_sequence: null,
+			usage,
+		},
+	})
+	emit("content_block_start", {
+		index: 0,
+		content_block:
+			action.kind === "text"
+				? { type: "text", text: "" }
+				: { type: "tool_use", id: action.id, name: action.name, input: {} },
+	})
+	emit("content_block_delta", {
+		index: 0,
+		delta:
+			action.kind === "text"
+				? { type: "text_delta", text: action.text }
+				: { type: "input_json_delta", partial_json: JSON.stringify(action.input) },
+	})
+	emit("content_block_stop", { index: 0 })
+	emit("message_delta", {
+		delta: {
+			stop_reason: action.kind === "text" ? "end_turn" : "tool_use",
+			stop_sequence: null,
+		},
+		usage,
+	})
+	emit("message_stop")
+	response.end()
+}
+
+await it(
+	"Claude Code G2 executes native Read, captures observedTools, blocks WebSearch under limited networking, and persists SessionStore across turns",
+	{ timeout: 90_000 },
+	async () => {
+		const model = "claude-sonnet-4-6"
+		const token = "g2-claude-token"
+		const sessionId = randomUUID()
+		const fixture = await mkdtemp(join(tmpdir(), "checkfu-claude-g2-"))
+		const workspaceDir = join(fixture, "workspace")
+		const homeDir = join(fixture, "home")
+		await mkdir(workspaceDir, { recursive: true })
+		await mkdir(homeDir, { recursive: true })
+		const targetFile = join(workspaceDir, "hello.txt")
+		await writeFile(targetFile, "hello-from-g2-sandbox\n", "utf8")
+
+		const entries = new Map<string, Array<SessionStoreEntry>>()
+		const keyOf = (key: SessionKey) => JSON.stringify(key)
+		const transcript: SessionStore = {
+			append: async (key, batch) => {
+				entries.set(keyOf(key), [...(entries.get(keyOf(key)) ?? []), ...batch])
+			},
+			load: async (key) => entries.get(keyOf(key)) ?? null,
+		}
+
+		let modelTurn = 0
+		const observedToolNamesInRequests: Array<ReadonlyArray<string>> = []
+		const server = createServer((request, response) => {
+			void (async () => {
+				assert.equal(request.headers.authorization, `Bearer ${token}`)
+				const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+				if (pathname === "/mcp" && request.method === "GET") {
+					response.writeHead(405).end()
+					return
+				}
+				const raw = await text(request)
+				const body = decodeJson(raw)
+				if (pathname === "/mcp") {
+					if (body["id"] === undefined) {
+						response.writeHead(202).end()
+						return
+					}
+					const method = body["method"]
+					if (method === "initialize") {
+						sendJson(response, {
+							jsonrpc: "2.0",
+							id: body["id"],
+							result: {
+								protocolVersion: "2025-03-26",
+								capabilities: { tools: {} },
+								serverInfo: { name: "checkfu", version: "2" },
+							},
+						})
+						return
+					}
+					if (method === "tools/list") {
+						sendJson(response, {
+							jsonrpc: "2.0",
+							id: body["id"],
+							result: {
+								tools: [
+									{
+										name: "checkfu_ping",
+										description: "Ping Checkfu MCP.",
+										inputSchema: { type: "object", properties: {} },
+									},
+								],
+							},
+						})
+						return
+					}
+					if (method === "tools/call") {
+						sendJson(response, {
+							jsonrpc: "2.0",
+							id: body["id"],
+							result: { content: [{ type: "text", text: "pong-live-mcp" }], isError: false },
+						})
+						return
+					}
+					sendJson(response, { jsonrpc: "2.0", id: body["id"], result: {} })
+					return
+				}
+				assert.equal(pathname, "/v1/messages")
+				const tools = Array.isArray(body["tools"])
+					? (body["tools"] as ReadonlyArray<Schema.JsonObject>).map((t) => String(t["name"] ?? ""))
+					: []
+				observedToolNamesInRequests.push(tools)
+				assert.equal(tools.includes("Read"), true)
+				assert.equal(tools.includes("WebSearch"), false)
+
+				modelTurn += 1
+				if (modelTurn === 1) {
+					streamAnthropic(response, model, {
+						kind: "tool_use",
+						id: "toolu_g2_read",
+						name: "Read",
+						input: { file_path: targetFile },
+					})
+					return
+				}
+				if (modelTurn === 2) {
+					streamAnthropic(response, model, {
+						kind: "tool_use",
+						id: "toolu_g2_mcp",
+						name: "mcp__checkfu__checkfu_ping",
+						input: {},
+					})
+					return
+				}
+				if (modelTurn === 3) {
+					assert.ok(raw.includes("hello-from-g2-sandbox"))
+					assert.ok(raw.includes("pong-live-mcp"))
+					streamAnthropic(response, model, { kind: "text", text: "Turn 1 complete." })
+					return
+				}
+				// Turn 2 resumed from persistent SessionStore must carry prior context!
+				assert.ok(raw.includes("Turn 1 complete."))
+				streamAnthropic(response, model, { kind: "text", text: "Turn 2 resumed cleanly." })
+			})()
+		})
+
+		server.listen(0, "127.0.0.1")
+		await once(server, "listening")
+		const address = server.address()
+		assert.ok(address !== null && typeof address !== "string")
+		const relay = { origin: `http://127.0.0.1:${address.port}`, token }
+
+		try {
+			const turn1 = await runClaudeStep({
+				cwd: workspaceDir,
+				model,
+				instructions: "Append Checkfu G2 instructions.",
+				sessionId,
+				resume: false,
+				input: { type: "prompt", text: "Read hello.txt and call checkfu_ping." },
+				relay,
+				toolAliases: new Map([["checkfu_ping", "checkfu_ping"]]),
+				transcript,
+				signal: AbortSignal.timeout(60_000),
+				nativeMode: {
+					workspaceDir,
+					allowWebSearch: false,
+					homeDir,
+				},
+			})
+			assert.equal(turn1.type, "reply")
+			assert.equal(turn1.text, "Turn 1 complete.")
+			assert.ok(
+				turn1.observedTools?.some(
+					(t) => t.name === "Read" && t.output.includes("hello-from-g2-sandbox"),
+				),
+				"Expected PostToolUse to capture native Read in observedTools",
+			)
+
+			// Turn 2 resumes the persistent SessionStore across turns
+			const turn2 = await runClaudeStep({
+				cwd: workspaceDir,
+				model,
+				instructions: "Append Checkfu G2 instructions.",
+				sessionId,
+				resume: true,
+				input: { type: "prompt", text: "Confirm prior turn." },
+				relay,
+				toolAliases: new Map([["checkfu_ping", "checkfu_ping"]]),
+				transcript,
+				signal: AbortSignal.timeout(60_000),
+				nativeMode: {
+					workspaceDir,
+					allowWebSearch: false,
+					homeDir,
+				},
+			})
+			assert.equal(turn2.type, "reply")
+			assert.equal(turn2.text, "Turn 2 resumed cleanly.")
+		} finally {
+			server.close()
+			await rm(fixture, { recursive: true, force: true })
+		}
+	},
+)

@@ -12,6 +12,7 @@ import {
 	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 	NATIVE_CODEX_USER_IMAGES,
 	NATIVE_MANAGED_USER_IMAGES,
+	NATIVE_CLAUDE_G2,
 	NATIVE_CLAUDE_USER_IMAGES,
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_PROTOCOL,
@@ -66,6 +67,7 @@ export const createNativeStepServer = (
 			NATIVE_CODEX_USER_IMAGES,
 			NATIVE_MANAGED_USER_IMAGES,
 			NATIVE_CLAUDE_USER_IMAGES,
+			NATIVE_CLAUDE_G2,
 			...(complete === undefined ? [] : [NATIVE_STEP_RECEIPTS]),
 		],
 	} satisfies NativeCapabilities)
@@ -103,7 +105,7 @@ export const createNativeStepServer = (
 		active = true
 		const connection = new AbortController()
 		response.once("close", () => connection.abort())
-		const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(120_000)])
+		const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(600_000)])
 		void (async () => {
 			const { protocol, ...step } = await readRequest(request)
 			const hasImages = (step.images?.length ?? 0) > 0
