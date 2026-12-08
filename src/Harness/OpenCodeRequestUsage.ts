@@ -65,6 +65,10 @@ export const openCodeRequestUsage = (options: {
 	readonly ownsRequest: (operation: string, message: string) => boolean
 	readonly toolLimitReached?: (operation: string) => boolean
 	readonly scheduleRecovery: () => Promise<void>
+	/** Optional egress-gated fetch for non-model HTTP requests (e.g. OpenCode built-in webfetch). */
+	readonly egressFetch?: typeof fetch
+	/** When true and no egressFetch is provided, fail closed on non-model HTTP requests (C15). */
+	readonly blockDefaultEgress?: boolean
 }) => {
 	const session_id = options.session
 	const { receipts, storage } = options
@@ -117,6 +121,15 @@ export const openCodeRequestUsage = (options: {
 			const request = new Request(input, init)
 			const url = new URL(request.url)
 			if (url.origin !== options.endpoint.origin || url.pathname !== options.endpoint.pathname) {
+				if (options.egressFetch !== undefined) {
+					return options.egressFetch(request)
+				}
+				if (options.blockDefaultEgress === true) {
+					return new Response("Network egress is disabled for this session.", {
+						status: 403,
+						headers: { "x-checkfu-egress-blocked": "true" },
+					})
+				}
 				return fetch(request)
 			}
 			const { signal } = request

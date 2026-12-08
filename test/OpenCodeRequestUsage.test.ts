@@ -647,3 +647,47 @@ it.each([false, true])(
 		}
 	},
 )
+
+it("routes non-model requests through egressFetch and fails closed when blockDefaultEgress is set (C15)", async () => {
+	const storage = receiptStorage()
+	const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+	const receipts = makeHarnessUsageReceipts(storage, record).openCode
+	const globalFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("leaked"))
+	try {
+		const egressFetch = vi.fn(async (input: Request | URL | string) => {
+			const req = new Request(input)
+			return new Response(`proxied:${req.url}`, { status: 200 })
+		})
+		const gated = openCodeRequestUsage({
+			endpoint,
+			session: "sess_00000000000000000000000000000000",
+			receipts,
+			storage,
+			readRequest: () => owner,
+			ownsRequest: () => true,
+			scheduleRecovery: async () => {},
+			egressFetch,
+		})
+		const proxied = await gated.fetch("https://external.example/docs")
+		expect(proxied.status).toBe(200)
+		expect(await proxied.text()).toBe("proxied:https://external.example/docs")
+		expect(globalFetch).not.toHaveBeenCalled()
+
+		const blocked = openCodeRequestUsage({
+			endpoint,
+			session: "sess_00000000000000000000000000000000",
+			receipts,
+			storage,
+			readRequest: () => owner,
+			ownsRequest: () => true,
+			scheduleRecovery: async () => {},
+			blockDefaultEgress: true,
+		})
+		const denied = await blocked.fetch("https://external.example/blocked")
+		expect(denied.status).toBe(403)
+		expect(denied.headers.get("x-checkfu-egress-blocked")).toBe("true")
+		expect(globalFetch).not.toHaveBeenCalled()
+	} finally {
+		globalFetch.mockRestore()
+	}
+})

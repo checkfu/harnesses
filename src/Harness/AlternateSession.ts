@@ -390,6 +390,7 @@ export const makeAlternateSession = (
 									}
 						return openOpenCode({
 							...host,
+							...(workspace.native === undefined ? {} : { native: workspace.native }),
 							recoverTool,
 							toolLimitReached: toolLimit.reached,
 							imageInput: supportsImageInput(first),
