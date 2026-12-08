@@ -13,6 +13,7 @@ import { makeCloudflareNativeContainer } from "../src/Harness/Native/CloudflareN
 import { makeNativeContainer } from "../src/Harness/Native/NativeContainer.ts"
 import {
 	MAX_NATIVE_CAPABILITIES_BYTES,
+	NATIVE_ANTIGRAVITY_G2,
 	NATIVE_ANTIGRAVITY_LAZY_HEADER,
 	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 	NATIVE_HARNESS_PORT,
@@ -240,6 +241,7 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 			NATIVE_CLAUDE_G2,
 			NATIVE_CODEX_G2,
 			NATIVE_GROK_G2,
+			NATIVE_ANTIGRAVITY_G2,
 			NATIVE_STEP_RECEIPTS,
 		],
 	})

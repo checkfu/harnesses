@@ -3,6 +3,7 @@ import { once } from "node:events"
 import type { AddressInfo } from "node:net"
 import { it } from "node:test"
 import {
+	NATIVE_ANTIGRAVITY_G2,
 	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 	NATIVE_CLAUDE_G2,
 	NATIVE_CLAUDE_USER_IMAGES,
@@ -38,6 +39,7 @@ it("advertises all container engine capabilities expected by harnessCapabilities
 		assert.deepEqual(
 			[...payload.features].sort(),
 			[
+				NATIVE_ANTIGRAVITY_G2,
 				NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 				NATIVE_CLAUDE_G2,
 				NATIVE_CLAUDE_USER_IMAGES,

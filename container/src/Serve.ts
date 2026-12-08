@@ -46,6 +46,20 @@ const runStep = (
 				python: "/opt/checkfu-antigravity/bin/python",
 				lazyTools: lazyAntigravity,
 				modelUrl: new URL(`/model/${encodeURIComponent(step.relayToken)}/v1`, relay.origin),
+				...(step.nativeTools === true
+					? {
+							nativeMode: {
+								workspaceDir: step.workspaceDir ?? "/workspace",
+								allowWebSearch: step.allowWebSearch === true,
+								mcpUrl: new URL("/mcp", relay.origin).href,
+								mcpToken: relay.token,
+								skillsPaths: ["/mnt/skills"],
+								...(step.antigravityConversationId === undefined
+									? {}
+									: { conversationId: step.antigravityConversationId }),
+							},
+						}
+					: {}),
 			},
 			signal,
 		)
