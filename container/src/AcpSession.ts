@@ -1,6 +1,8 @@
 import { client, PROTOCOL_VERSION } from "@agentclientprotocol/sdk"
 import type {
 	ContentBlock,
+	LoadSessionRequest,
+	LoadSessionResponse,
 	McpServer,
 	NewSessionRequest,
 	NewSessionResponse,
@@ -9,27 +11,58 @@ import type {
 	RequestPermissionRequest,
 	StopReason,
 } from "@agentclientprotocol/sdk"
+import * as Schema from "effect/Schema"
+import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
 import { runAcpProcess } from "./AcpProcess.ts"
 
 const MAX_RESPONSE_CHARACTERS = 128 * 1024
+const isJsonObject = Schema.is(Schema.JsonObject)
 
 interface AcpSessionOptions {
 	readonly process: Parameters<typeof runAcpProcess>[0]
 	readonly mcpServers: ReadonlyArray<McpServer>
-	readonly systemPrompt: string
+	readonly systemPrompt?: string
+	readonly resumeSessionId?: string
 	readonly prompt: ReadonlyArray<ContentBlock>
 	readonly allowTool: (request: RequestPermissionRequest) => boolean
+	readonly observeNativeTools?: boolean
 }
 
 export interface AcpSessionResult {
+	readonly sessionId: string
 	readonly text: string
 	readonly stopReason: StopReason
+	readonly observedTools: ReadonlyArray<NativeObservedTool>
+}
+
+const serializeAcpOutput = (value: unknown): string => {
+	if (typeof value === "string") return value
+	if (value === undefined || value === null) return ""
+	try {
+		return JSON.stringify(value) ?? ""
+	} catch {
+		return String(value)
+	}
 }
 
 export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSessionResult> => {
-	const { process, mcpServers, prompt, systemPrompt, allowTool } = options
+	const {
+		process,
+		mcpServers,
+		prompt,
+		systemPrompt,
+		resumeSessionId,
+		allowTool,
+		observeNativeTools = false,
+	} = options
 	let promptingSession: string | undefined
 	let text = ""
+	const pendingCalls = new Map<
+		string,
+		{ readonly name: string; readonly input: Schema.JsonObject }
+	>()
+	const observedTools: Array<NativeObservedTool> = []
+	const isCheckfuMcpTitle = (title: string): boolean => title.startsWith("checkfu__")
 	const app = client()
 		.onRequest("session/request_permission", ({ params }) => {
 			if (params.sessionId !== promptingSession) {
@@ -51,6 +84,40 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 			const { update } = params
 			if (update.sessionUpdate === "tool_call") {
 				text = ""
+				if (observeNativeTools) {
+					const callId = update.toolCallId
+					const name =
+						typeof update.title === "string" && update.title !== "" ? update.title : "tool"
+					if (!isCheckfuMcpTitle(name)) {
+						const input = isJsonObject(update.rawInput) ? update.rawInput : {}
+						pendingCalls.set(callId, { name, input })
+					}
+				}
+			}
+			if (
+				observeNativeTools &&
+				update.sessionUpdate === "tool_call_update" &&
+				(update.status === "completed" || update.status === "failed")
+			) {
+				const callId = update.toolCallId
+				const started = pendingCalls.get(callId)
+				const name =
+					started?.name ??
+					(typeof update.title === "string" && update.title !== "" ? update.title : "tool")
+				if (!isCheckfuMcpTitle(name)) {
+					pendingCalls.delete(callId)
+					const input = started?.input ?? (isJsonObject(update.rawInput) ? update.rawInput : {})
+					const output = serializeAcpOutput(
+						update.rawOutput !== undefined ? update.rawOutput : update.content,
+					)
+					observedTools.push({
+						id: callId,
+						name,
+						input,
+						output,
+						isError: update.status === "failed",
+					})
+				}
 			}
 			if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
 				text += update.content.text.slice(0, MAX_RESPONSE_CHARACTERS - text.length)
@@ -65,19 +132,32 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 		if (init.protocolVersion !== PROTOCOL_VERSION) {
 			throw new Error("The ACP engine did not negotiate the supported protocol version.")
 		}
-		const { sessionId } = await agent.request<NewSessionResponse, NewSessionRequest>(
-			"session/new",
-			{
+		let sessionId: string | undefined
+		if (resumeSessionId !== undefined && resumeSessionId !== "") {
+			try {
+				await agent.request<LoadSessionResponse, LoadSessionRequest>("session/load", {
+					sessionId: resumeSessionId,
+					cwd: process.cwd,
+					mcpServers: [...mcpServers],
+				})
+				sessionId = resumeSessionId
+			} catch {
+				sessionId = undefined
+			}
+		}
+		if (sessionId === undefined) {
+			const created = await agent.request<NewSessionResponse, NewSessionRequest>("session/new", {
 				cwd: process.cwd,
 				mcpServers: [...mcpServers],
-				_meta: { systemPromptOverride: systemPrompt },
-			},
-		)
+				...(systemPrompt === undefined ? {} : { _meta: { systemPromptOverride: systemPrompt } }),
+			})
+			sessionId = created.sessionId
+		}
 		promptingSession = sessionId
 		const { stopReason } = await agent.request<PromptResponse, PromptRequest>("session/prompt", {
 			sessionId,
 			prompt: [...prompt],
 		})
-		return { text, stopReason }
+		return { sessionId, text, stopReason, observedTools }
 	})
 }

@@ -15,6 +15,7 @@ import {
 	NATIVE_CLAUDE_G2,
 	NATIVE_CLAUDE_USER_IMAGES,
 	NATIVE_CODEX_G2,
+	NATIVE_GROK_G2,
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_STEP_RECEIPTS,
@@ -70,6 +71,7 @@ export const createNativeStepServer = (
 			NATIVE_CLAUDE_USER_IMAGES,
 			NATIVE_CLAUDE_G2,
 			NATIVE_CODEX_G2,
+			NATIVE_GROK_G2,
 			...(complete === undefined ? [] : [NATIVE_STEP_RECEIPTS]),
 		],
 	} satisfies NativeCapabilities)

@@ -233,7 +233,9 @@ export const makeNativeRelay = (options: {
 			let credentialRejected = false
 			let imagesRejected = false
 			const g2Native =
-				(lease.step.harness === "claude-code" || lease.step.harness === "codex") &&
+				(lease.step.harness === "claude-code" ||
+					lease.step.harness === "codex" ||
+					lease.step.harness === "grok-build") &&
 				lease.step.nativeTools === true
 			const scope: NativeModelScope = {
 				session,

@@ -29,48 +29,143 @@ const decode = Schema.decodeUnknownSync(
 	),
 )
 
+export const GROK_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"Read",
+	"ReadFile",
+	"ViewFile",
+	"ViewImage",
+	"Write",
+	"WriteFile",
+	"CreateFile",
+	"Edit",
+	"EditFile",
+	"MultiEdit",
+	"StrReplace",
+	"Delete",
+	"DeleteFile",
+	"ApplyPatch",
+	"NotebookEdit",
+	"Bash",
+	"Shell",
+	"RunCommand",
+	"ExecuteShell",
+	"Grep",
+	"GrepSearch",
+	"Glob",
+	"GlobSearch",
+	"LS",
+	"ListDir",
+	"ListDirectory",
+	"FindFiles",
+	"SearchFiles",
+	"TodoWrite",
+	"TodoRead",
+	"UpdatePlan",
+	"Skill",
+	"WebFetch",
+	"GetMcpTools",
+	"CallMcpTool",
+	"view_file",
+	"view_image",
+	"read_file",
+	"write_file",
+	"create_file",
+	"edit_file",
+	"str_replace",
+	"delete_file",
+	"apply_patch",
+	"bash",
+	"shell",
+	"run_command",
+	"grep",
+	"glob",
+	"list_dir",
+	"search_files",
+	"find_files",
+	"web_fetch",
+	"todo_write",
+	"skill",
+])
+
+const GROK_WEB_SEARCH_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"WebSearch",
+	"SearchWeb",
+	"XSearch",
+	"web_search",
+	"search_web",
+	"x_search",
+])
+
+const isAllowedGrokChatTool = (
+	name: string,
+	scope: Pick<NativeModelScope, "names" | "allowNativeTools" | "allowWebSearch">,
+): boolean => {
+	if (scope.names.has(name)) return true
+	if (scope.allowNativeTools !== true) return false
+	if (name.startsWith("checkfu__")) return true
+	if (GROK_NATIVE_TOOL_NAMES.has(name)) return true
+	return scope.allowWebSearch === true && GROK_WEB_SEARCH_TOOL_NAMES.has(name)
+}
+
 const validateChatTool = (
 	names: ReadonlySet<string>,
 	event: Schema.JsonObject,
-	current: string,
-): string => {
+	current: Map<number, string>,
+	allowParallel: boolean,
+): void => {
 	const choices = event["choices"]
 	if (!isArray(choices)) {
-		return current
+		return
 	}
 	if (choices.length > 1) {
 		throw new Error("The Chat Completions route returned multiple choices.")
 	}
 	const [choice] = choices
 	if (!isObject(choice)) {
-		return current
+		return
 	}
 	const delta = choice["delta"]
 	const calls = isObject(delta) ? delta["tool_calls"] : undefined
 	if (isArray(calls) && calls.length > 0) {
-		if (calls.length !== 1) {
+		if (!allowParallel && calls.length !== 1) {
 			throw new Error("The Chat Completions route returned parallel tool calls.")
 		}
-		const [call] = calls
-		if (!isObject(call) || call["index"] !== 0) {
-			throw new Error("The Chat Completions route returned an invalid tool call.")
+		for (const call of calls) {
+			if (
+				!isObject(call) ||
+				typeof call["index"] !== "number" ||
+				!Number.isInteger(call["index"])
+			) {
+				throw new Error("The Chat Completions route returned an invalid tool call.")
+			}
+			const index = call["index"]
+			if (!allowParallel && index !== 0) {
+				throw new Error("The Chat Completions route returned an invalid tool call.")
+			}
+			const fn = call["function"]
+			if (fn !== undefined && fn !== null && !isObject(fn)) {
+				throw new Error("The Chat Completions route returned an invalid tool call.")
+			}
+			const name = fn?.["name"]
+			if (typeof name === "string") {
+				const next = (current.get(index) ?? "") + name
+				current.set(index, next)
+				if (![...names].some((allowed) => allowed.startsWith(next))) {
+					throw new Error("The Chat Completions route returned an unavailable tool.")
+				}
+			}
 		}
-		const fn = call["function"]
-		if (fn !== undefined && fn !== null && !isObject(fn)) {
-			throw new Error("The Chat Completions route returned an invalid tool call.")
+	}
+	if (choice["finish_reason"] === "tool_calls") {
+		if (current.size === 0) {
+			throw new Error("The Chat Completions route returned an unavailable tool.")
 		}
-		const name = fn?.["name"]
-		if (typeof name === "string") {
-			current += name
-			if (![...names].some((allowed) => allowed.startsWith(current))) {
+		for (const name of current.values()) {
+			if (!names.has(name)) {
 				throw new Error("The Chat Completions route returned an unavailable tool.")
 			}
 		}
 	}
-	if (choice["finish_reason"] === "tool_calls" && !names.has(current)) {
-		throw new Error("The Chat Completions route returned an unavailable tool.")
-	}
-	return current
 }
 
 const sessionTitleReply = (model: string) => {
@@ -164,13 +259,14 @@ export const makeNativeChat = (
 				tool["type"] !== "function" ||
 				!isObject(fn) ||
 				typeof fn["name"] !== "string" ||
-				!scope.names.has(fn["name"]) ||
+				!(grokBuild ? isAllowedGrokChatTool(fn["name"], scope) : scope.names.has(fn["name"])) ||
 				!isObject(fn["parameters"])
 			)
 				return false
 			names.add(fn["name"])
 			return true
 		})
+		const allowParallel = scope.allowNativeTools === true
 		const payload = {
 			model,
 			messages: withToolContent(messages, scope.toolContent),
@@ -180,7 +276,9 @@ export const makeNativeChat = (
 			...(max_completion_tokens === undefined ? {} : { max_completion_tokens }),
 			...(allowedTools === undefined || allowedTools.length === 0
 				? {}
-				: { tools: allowedTools, parallel_tool_calls: false }),
+				: allowParallel
+					? { tools: allowedTools }
+					: { tools: allowedTools, parallel_tool_calls: false }),
 		}
 		const headers = new Headers(binding.headers)
 		headers.set("content-type", "application/json")
@@ -197,7 +295,7 @@ export const makeNativeChat = (
 				}),
 			stream: (body, settle) => {
 				const response = scope.startResponse?.()
-				let toolName = ""
+				const toolNames = new Map<number, string>()
 				let reportedCost: number | undefined
 				const preview = scope.startPreview?.()
 				return meteredModelStream(
@@ -216,7 +314,7 @@ export const makeNativeChat = (
 							) {
 								reportedCost = usage["cost"]
 							}
-							toolName = validateChatTool(names, event, toolName)
+							validateChatTool(names, event, toolNames, allowParallel)
 							const choices = event["choices"]
 							const first: unknown = Array.isArray(choices) ? choices[0] : undefined
 							const delta = isObject(first) ? first["delta"] : undefined
