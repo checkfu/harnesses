@@ -18,7 +18,7 @@ async function expectEventually(snapshot, verify, timeout) {
 }
 
 export async function verifyOpenCodeReceipt(worker) {
-	for (const mode of ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog"]) {
+	for (const mode of ["cold", "warm", "idle-close", "cold-catalog", "persistent-catalog", "pi"]) {
 		const url = "http://standalone.test/opencode-receipt/" + mode
 		const started = await worker.dispatchFetch(url, { method: "POST" })
 		assert.equal(started.status, 200, await started.clone().text())
@@ -61,13 +61,13 @@ export async function verifyOpenCodeReceipt(worker) {
 				(state) => {
 					assertSettled(state)
 					assert.ok(state.alarms > 0)
-					assert.ok(!state.jobs.includes(recoveryJob))
+					assert.ok(!state.jobs.includes(mode === "pi" ? "checkfu-pi-receipt-recovery" : recoveryJob))
 					if (mode !== "cold-catalog") assert.deepEqual(state.jobs, [])
 					assert.equal(state.toolDiscoveries, mode === "cold-catalog" ? 2 : 0)
 				},
 				mode === "cold-catalog" ? 45_000 : 15_000,
 			)
 		}
-		process.stdout.write("Installed OpenCode alarm recovered " + mode + ".\n")
+		process.stdout.write("Installed receipt alarm recovered " + mode + ".\n")
 	}
 }

@@ -12,6 +12,7 @@ import { PI_HARNESS_SETTINGS, capOutputTokens } from "../Pi/PiContextBudget.ts"
 import { abortOperation } from "../Pi/PiDurableEngine.ts"
 import type { PiDurableBackend } from "../Pi/PiDurableEngine.ts"
 import { createCheckfuRegistry } from "../Pi/PiRefusals.ts"
+import { interruptPiRequestsOnOpen } from "../Pi/PiRequestRecovery.ts"
 import { harnessStorageManifest } from "../Host/StorageManifest.ts"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 
@@ -206,6 +207,7 @@ export const createInMemoryPiDurableBackend = async (
 		},
 		BACKGROUND_CONTEXT,
 	)
+	await interruptPiRequestsOnOpen(pi, BACKGROUND_CONTEXT)
 	pi.resume()
 
 	return {

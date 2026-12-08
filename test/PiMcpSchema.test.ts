@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema"
 import { ApiAnswer, openApiAnswerOf } from "../src/Host/OpenApi.ts"
 import { outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
 import { loadToolSurface } from "../src/Pi/Codemode.ts"
-import { mcpExtension, mcpRegistry, withinCatalog } from "../src/Pi/PiMcp.ts"
+import { SAVED_CONNECTOR_SEARCH_EXTENSION, mcpExtension, mcpRegistry, withinCatalog } from "../src/Pi/PiMcp.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
 import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
@@ -139,10 +139,9 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 	expect(await withholdSavedConnectorResult(saved, call)).toMatchObject({ isError: true })
 	const ordinary = { ...saved, details: null }
 	expect(await withholdSavedConnectorResult(ordinary, call)).toBe(ordinary)
-	const compaction = registry.snapshot().installed()
-		.flatMap((extension) => extension.hooks ?? [])
-		.find((hook) => hook.task === CompactionTask.definition.name)?.handlers as CompactionHooks
-	expect(compaction.beforeCompact({ messages: [saved] } as never, {} as never, {} as never))
+	const compaction = registry.snapshot().extension(SAVED_CONNECTOR_SEARCH_EXTENSION)?.hooks
+		?.find((hook) => hook.task === CompactionTask.definition.name)?.handlers as CompactionHooks | undefined
+	expect(compaction?.beforeCompact({ messages: [saved], reason: "threshold" } as never, {} as never, {} as never))
 		.toEqual({ kind: "decline" })
 	expect(await run()).toEqual({
 		output: [{ type: "text", text: JSON.stringify({ name, input_schema: inputSchema, output_schema: outputSchema }) }],

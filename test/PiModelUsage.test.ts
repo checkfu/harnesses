@@ -559,81 +559,56 @@ const completedProviderResponse = (id: string, modelId: string): Response => {
 	)
 }
 
-it.each(["none", "admission", "settlement"] as const)(
-	"accounts for provider HTTP retries with %s failure",
-	async (failure) => {
-		const models = createProviderModels(config)
-		const model = modelOf()
-		const starts: Array<BeginUsageInput> = []
-		const finishes: Array<SettleUsageInput> = []
-		const admittedAtDispatch: Array<number> = []
-		let dispatches = 0
-		const recorded = recordModelRequests(
-			models,
-			"sess_retry_metered",
-			() => 1,
-			(model) => modelPriceEvidence(config, model),
-			{
-				begin: async (input) => {
-					starts.push(input)
-					if (failure === "admission" && starts.length === 2) {
-						throw new Error("private retry admission sentinel")
-					}
-				},
-				settle: async (input) => {
-					finishes.push(input)
-					if (failure === "settlement") {
-						throw new Error("private retry settlement sentinel")
-					}
-				},
+it("does not resend a started request when the provider SDK tries again", async () => {
+	const models = createProviderModels(config)
+	const model = modelOf()
+	const starts: Array<BeginUsageInput> = []
+	const finishes: Array<SettleUsageInput> = []
+	const admittedAtDispatch: Array<number> = []
+	const recorded = recordModelRequests(
+		models,
+		"sess_retry_metered",
+		() => 1,
+		(model) => modelPriceEvidence(config, model),
+		{
+			begin: async (input) => {
+				starts.push(input)
 			},
-		)
-		const message = await recorded.completeSimple(
-			model,
-			{
-				messages: [{ role: "user", content: "Review the source.", timestamp: 0 }],
+			settle: async (input) => {
+				finishes.push(input)
 			},
-			{
-				apiKey: "fixture-provider-key",
-				maxRetries: 1,
-				fetch: async () => {
-					dispatches++
-					admittedAtDispatch.push(starts.length)
-					if (dispatches === 1) {
-						return new Response(
-							JSON.stringify({ error: { message: "Try again.", type: "server_error" } }),
-							{
-								status: 503,
-								headers: { "content-type": "application/json", "retry-after-ms": "1" },
-							},
-						)
-					}
-					return completedProviderResponse("resp_retry", model.id)
-				},
+		},
+	)
+	const message = await recorded.completeSimple(
+		model,
+		{ messages: [{ role: "user", content: "Review the source.", timestamp: 0 }] },
+		{
+			apiKey: "fixture-provider-key",
+			maxRetries: 1,
+			fetch: async () => {
+				admittedAtDispatch.push(starts.length)
+				if (admittedAtDispatch.length === 1) {
+					return new Response(
+						JSON.stringify({ error: { message: "Try again.", type: "server_error" } }),
+						{
+							status: 503,
+							headers: { "content-type": "application/json", "retry-after-ms": "1" },
+						},
+					)
+				}
+				return completedProviderResponse("resp_duplicate", model.id)
 			},
-		)
-		if (failure !== "none") {
-			expect(message.stopReason).toBe("error")
-			expect(dispatches).toBe(1)
-			expect(starts).toHaveLength(failure === "admission" ? 2 : 1)
-			expect(finishes).toHaveLength(1)
-			expect(JSON.stringify(message)).not.toContain("private retry")
-			return
-		}
-		expect(message.stopReason).toBe("stop")
-		expect(dispatches).toBe(2)
-		expect(starts).toHaveLength(2)
-		expect(admittedAtDispatch).toEqual([1, 2])
-		expect(finishes.map((receipt) => receipt.request_id)).toEqual(
-			starts.map((receipt) => receipt.request_id),
-		)
-		expect(finishes[0]).toMatchObject({
-			usage_known: false,
-			cost: { type: "unknown", micro_usd: null },
-		})
-		expect(finishes[1]).toMatchObject({ usage_known: true, input_tokens: 4, output_tokens: 2 })
-	},
-)
+		},
+	)
+	expect(admittedAtDispatch).toEqual([1])
+	expect(message.stopReason).toBe("error")
+	expect(starts).toHaveLength(1)
+	expect(finishes).toMatchObject([{
+		request_id: starts[0]?.request_id,
+		usage_known: false,
+		cost: { type: "unknown", micro_usd: null },
+	}])
+})
 
 it.each(["interrupted", "replaced"] as const)(
 	"does not send provider HTTP when the originating turn was %s during admission",

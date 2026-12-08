@@ -94,7 +94,7 @@ export const recordModelRequests = (
 		start: (admitted: Model<TApi>, observe: ProviderRequestObserver) => AssistantMessageEventStream,
 	) => {
 		const output = createAssistantMessageEventStream()
-		let request_id = crypto.randomUUID()
+		const request_id = crypto.randomUUID()
 		const admittedModel: Model<TApi> = {
 			...model,
 			cost: {
@@ -141,28 +141,9 @@ export const recordModelRequests = (
 					}
 					ensureActive()
 					if (dispatched) {
-						// A retry or codec fallback has no usage receipt for the earlier
-						// attempt. Keep that uncertainty and admit the next dispatch anew.
-						try {
-							settling = true
-							await recorder.settle({
-								session_id,
-								request_id,
-								...unknownRequest,
-							})
-							request_id = crypto.randomUUID()
-							admitted = false
-							dispatched = false
-							ensureActive()
-							await recorder.begin({ ...input, request_id })
-							admitted = true
-							settling = false
-						} catch {
-							accountingFailed = true
-							throw new Error("Model usage could not be recorded. The request was stopped.")
-						}
+						// The first send can already have incurred usage even without a response.
+						throw new Error("The model request has already been sent.")
 					}
-					ensureActive()
 					try {
 						await recorder.beforeDispatch?.(session_id, request_id)
 					} catch {
@@ -171,7 +152,6 @@ export const recordModelRequests = (
 					}
 					ensureActive()
 					dispatched = true
-					status = undefined
 					const response = await send()
 					status = response.status
 					return response

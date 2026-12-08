@@ -9,7 +9,8 @@ export const PI_HARNESS_SETTINGS = {
 	compaction: {
 		backgroundTokens: 0,
 	},
-	retry: { maxRetries: 3, baseDelayMs: 2000 },
+	stream: { maxRetries: 0 },
+	retry: { enabled: false, maxRetries: 0 },
 } as const
 
 const capped = <TApi extends Api>(model: Model<TApi>): Model<TApi> =>
