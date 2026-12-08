@@ -12,7 +12,7 @@ import type {
 	DeepSeekStorage,
 } from "@checkfu/deepseek-durable-objects/engine"
 import { modelToolText } from "../HarnessTools.ts"
-import type { HarnessToolHost } from "../HarnessTools.ts"
+import type { HarnessToolHost, HarnessToolOutcome } from "../HarnessTools.ts"
 import {
 	failedDriver,
 	failedHarnessTurn,
@@ -26,6 +26,7 @@ import { modelRequestsForTurn } from "./RequestUsage.ts"
 import type { makeDeepSeekReceipts } from "./RequestUsage.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import { toolLimitFailure } from "../ToolLimit.ts"
+import type { WorkspaceToolCall } from "../../Workspace/Tools.ts"
 
 const isHarnessImage = Schema.is(HarnessImage)
 
@@ -49,11 +50,33 @@ const fetchConfiguredMessages =
 		return (transport.fetch ?? fetch)(new Request(request, { headers, redirect: "manual" }))
 	}
 
+const deepSeekToolResult = ({ result, truncated }: Extract<HarnessToolOutcome, { kind: "result" }>) => {
+	const attachments = result.content.flatMap((part) =>
+		part.type === "image" ? [{ media_type: part.mimeType, data: part.data }] : [],
+	)
+	const images = attachments.filter(isHarnessImage)
+	const text = modelToolText(result, truncated)
+	const unsupported = images.length !== attachments.length
+	return {
+		kind: "result" as const,
+		text: unsupported
+			? [text, "[Unsupported tool result image.]"].filter(Boolean).join("\n")
+			: text,
+		isError: result.isError || unsupported,
+		...(images.length === 0 ? {} : { images }),
+	}
+}
+
 export const openDeepSeek = async (options: {
 	readonly ctx: { readonly storage: DeepSeekStorage }
 	readonly first: HarnessTurnRequest
 	readonly publishedSeed?: ReadonlyArray<PublishedTurn>
 	readonly tools: HarnessToolHost
+	readonly recoverTool: (
+		request: HarnessTurnRequest,
+		call: WorkspaceToolCall,
+		signal: AbortSignal,
+	) => Promise<Extract<HarnessToolOutcome, { kind: "result" }> | undefined>
 	readonly toolLimitReached: (operationId: string) => boolean
 	readonly startPreview?: StartRuntimePreview
 	readonly apiKey: string | null
@@ -93,21 +116,11 @@ export const openDeepSeek = async (options: {
 			call: async (request, call, signal) => {
 				const outcome = await tools.call(request, call, signal)
 				if (outcome.kind === "paused") return outcome
-				const { result, truncated } = outcome
-				const attachments = result.content.flatMap((part) =>
-					part.type === "image" ? [{ media_type: part.mimeType, data: part.data }] : [],
-				)
-				const images = attachments.filter(isHarnessImage)
-				const text = modelToolText(result, truncated)
-				const unsupported = images.length !== attachments.length
-				return {
-					kind: "result",
-					text: unsupported
-						? [text, "[Unsupported tool result image.]"].filter(Boolean).join("\n")
-						: text,
-					isError: result.isError || unsupported,
-					...(images.length === 0 ? {} : { images }),
-				}
+				return deepSeekToolResult(outcome)
+			},
+			recover: async (request, call, signal) => {
+				const outcome = await options.recoverTool(request, call, signal)
+				return outcome === undefined ? undefined : deepSeekToolResult(outcome)
 			},
 		},
 		apiKey: options.apiKey,

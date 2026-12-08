@@ -916,7 +916,7 @@ it("returns a denial and discards answers to interrupted calls", async () => {
 })
 
 it("refuses to resend an approved remote call whose outcome is unknown", async () => {
-	const { open } = fixture()
+	const { open, cancelled, snapshot } = fixture()
 	const invoked = Promise.withResolvers<void>()
 	const held = Promise.withResolvers<typeof result>()
 	const execute = vi.fn(() => {
@@ -926,11 +926,25 @@ it("refuses to resend an approved remote call whose outcome is unknown", async (
 	const tool = { name: "lookup", server: "orders", awaits: "confirmation" as const, execute }
 	const old = open()
 	await old.invoke(request, call, tool, signal())
+	await expect(old.recoverInterrupted(request, call, signal())).resolves.toBeUndefined()
 	expect(old.answerCall("tu_1_1", confirmation)).toBe("delivered")
 	void old.invoke(request, call, tool, signal())
 	await invoked.promise
+	await expect(old.recoverInterrupted(request, call, signal())).resolves.toBeUndefined()
 	const reopened = open()
-	const unknown = await reopened.invoke(request, call, tool, signal())
+	const before = snapshot()
+	for (const different of [
+		{ ...call, id: "unstarted" },
+		{ ...call, name: "other" },
+		{ ...call, arguments: { id: "43" } },
+	]) {
+		await expect(reopened.recoverInterrupted(request, different, signal())).resolves.toBeUndefined()
+	}
+	cancelled.add(request.operationId)
+	await expect(reopened.recoverInterrupted(request, call, signal())).resolves.toBeUndefined()
+	cancelled.delete(request.operationId)
+	expect(snapshot()).toEqual(before)
+	const unknown = await reopened.recoverInterrupted(request, call, signal())
 	expect(unknown).toMatchObject({
 		kind: "result",
 		result: { isError: true, unconfirmed: true },
@@ -950,6 +964,7 @@ it("refuses to resend an approved remote call whose outcome is unknown", async (
 			],
 		},
 	])
+	await expect(open().recoverInterrupted(request, call, signal())).resolves.toEqual(unknown)
 	await expect(open().invoke(request, call, tool, signal())).resolves.toEqual(unknown)
 	expect(execute).toHaveBeenCalledTimes(1)
 })

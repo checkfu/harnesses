@@ -3,6 +3,7 @@ import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
 import type { WorkspaceRuntimeLoader } from "@cloudflare/computer"
 import type { DeepSeekImagesBinding } from "@checkfu/deepseek-durable-objects/engine"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import * as PubSub from "effect/PubSub"
 import * as Stream from "effect/Stream"
 import { DEFAULT_OPENROUTER_BASE_URL } from "../Providers/Catalog.ts"
@@ -28,6 +29,7 @@ import {
 } from "./AgentHarnessAdmission.ts"
 import { makeAlternateTurns } from "./AlternateTurns.ts"
 import type { ToolResultImageSupport } from "./AlternateTurns.ts"
+import { connectorCallTool, decodeConnectorCall } from "./ConnectorCall.ts"
 import { harnessCapabilities } from "./Capabilities.ts"
 import { withRepliesOnly } from "./HarnessTools.ts"
 import { MAX_HARNESS_TOOL_IMAGE_CHARS } from "../Protocol/ImageInput.ts"
@@ -311,6 +313,15 @@ export const makeAlternateSession = (
 								: undefined
 						return openDeepSeek({
 							...host,
+							recoverTool: async (request, call, signal) => {
+								if (codeModeHost === undefined || call.name !== connectorCallTool.name) {
+									return actions.recoverInterrupted(request, call, signal)
+								}
+								const input = decodeConnectorCall(call.arguments)
+								return Option.isNone(input)
+									? undefined
+									: actions.recoverInterrupted(request, { id: call.id, ...input.value }, signal)
+							},
 							...(images === undefined
 								? {}
 								: {

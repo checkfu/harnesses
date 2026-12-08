@@ -132,7 +132,7 @@ export const toolError = (text: string) => ({
 	isError: true,
 })
 
-const toolResult = (result: HarnessToolResult, truncated?: true): HarnessToolOutcome => ({
+const toolResult = (result: HarnessToolResult, truncated?: true): Extract<HarnessToolOutcome, { kind: "result" }> => ({
 	kind: "result",
 	result,
 	...(truncated === undefined ? {} : { truncated }),
@@ -674,6 +674,31 @@ export const makeHarnessToolActions = (
 		for (const refusal of refusals) bounds.result(refusal)
 		return bounds.events()
 	}
+	const recoverInterrupted = async (
+		request: HarnessTurnRequest,
+		call: WorkspaceToolCall,
+		signal: AbortSignal,
+	): Promise<Extract<HarnessToolOutcome, { kind: "result" }> | undefined> => {
+		const serialized = JSON.stringify(call.arguments)
+		const inputHash = serialized.length > MAX_TOOL_INPUT_JSON_LENGTH ? await hashInput(serialized) : undefined
+		signal.throwIfAborted()
+		return storage.transactionSync(() => {
+			if (isCancelled(request.operationId)) return undefined
+			const slot = readTaskSlot(kv, reservationKey(request.operationId, call.id))
+			if (slot === undefined) return undefined
+			const id = toolUseId(request.turn, slot)
+			const row = action(id)
+			if (
+				row === undefined || row.operation !== request.operationId || row.providerName !== call.name ||
+				row.tool.visibility === "private" ||
+				(row.inputHash === undefined ? JSON.stringify(row.input) !== serialized : row.inputHash !== inputHash)
+			) return undefined
+			if (row.state === "finished") return toolResult(row.result, row.truncated)
+			if (row.state !== "running" || executing.has(id) || row.tool.resumable === true) return undefined
+			const { result, truncated } = finish(id, row, unknownResult(isMcpTool(row.tool)))
+			return toolResult(result, truncated)
+		})
+	}
 	const finishedAction = (request: HarnessTurnRequest, call: string) => {
 		const slot = readTaskSlot(kv, reservationKey(request.operationId, call))
 		const row = slot === undefined ? undefined : action(toolUseId(request.turn, slot))
@@ -717,7 +742,7 @@ export const makeHarnessToolActions = (
 	}
 	return {
 		invoke, restoreWorkspace, answerCall, awaitsResult, ownerToolImageRoom, ready, events,
-		stepToolImages, ownsResumableCall,
+		stepToolImages, ownsResumableCall, recoverInterrupted,
 		isOrdinaryDiscoveryResult, confirmLegacyEvents,
 	}
 }
