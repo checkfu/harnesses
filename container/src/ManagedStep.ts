@@ -27,6 +27,7 @@ export const runManagedStep = async (
 		...tool,
 		alias: tool.name,
 	})),
+	exposeToolSchemas = false,
 ): Promise<NativeStepResult> => {
 	signal.throwIfAborted()
 	const engine = new AbortController()
@@ -37,6 +38,7 @@ export const runManagedStep = async (
 	const observed = Promise.withResolvers<NativeStepResult>()
 	const mcp = await openStepMcp({
 		token,
+		exposeToolSchemas,
 		tools: registeredTools.map(({ alias, name, description, parameters }) => ({
 			name: alias,
 			description: alias === name ? description : `Checkfu tool ${name}. ${description}`,

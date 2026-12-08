@@ -12,6 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runManagedStep } from "./ManagedStep.ts"
+import { toolSchemaUri } from "./StepMcp.ts"
 import { antigravityToolAliases } from "../../src/Protocol/Native.ts"
 import { antigravityToolSchema } from "./AntigravityToolSchema.ts"
 
@@ -39,6 +40,8 @@ interface AntigravityInput {
 	readonly images?: NonNullable<Parameters<typeof runManagedStep>[0]["images"]>
 	readonly mcp_url: string
 	readonly mcp_token: string
+	readonly lazy_tools: boolean
+	readonly max_mcp_output_bytes: number | null
 }
 
 const runSdk = async (
@@ -97,6 +100,7 @@ export const runAntigravityStep = async (
 		readonly python: string
 		readonly model: string
 		readonly modelUrl: URL
+		readonly lazyTools?: boolean
 	},
 	signal: AbortSignal,
 ) => {
@@ -104,6 +108,11 @@ export const runAntigravityStep = async (
 	try {
 		const cwd = join(home, "workspace")
 		await mkdir(cwd)
+		const tools = antigravityToolAliases(step.tools).map((tool) => ({
+			...tool,
+			parameters: antigravityToolSchema(tool.parameters),
+		}))
+		const lazyTools = step.lazyTools === true
 		return await runManagedStep(
 			step,
 			signal,
@@ -121,6 +130,9 @@ export const runAntigravityStep = async (
 							toolNames.size === 0
 								? undefined
 								: "Use Checkfu's MCP tools for all workspace operations.",
+							lazyTools
+								? `Read a tool's input schema with read_resource on the checkfu server at ${toolSchemaUri}<tool-name>. If it returns schema_chunk, follow next_uri while needed. Then call it with call_mcp_tool.`
+								: undefined,
 							"The supplied completed tool calls are authoritative. Continue the task using those results.",
 						]
 							.filter(Boolean)
@@ -129,13 +141,13 @@ export const runAntigravityStep = async (
 						...(step.images === undefined ? {} : { images: step.images }),
 						mcp_url: mcp.url,
 						mcp_token: mcp.token,
+						lazy_tools: lazyTools,
+						max_mcp_output_bytes: lazyTools ? 32_768 : null,
 					},
 					signal,
 				),
-			antigravityToolAliases(step.tools).map((tool) => ({
-				...tool,
-				parameters: antigravityToolSchema(tool.parameters),
-			})),
+			tools,
+			lazyTools,
 		)
 	} finally {
 		await rm(home, { recursive: true, force: true })

@@ -181,6 +181,9 @@ it.each([
 						reasoning: { effort: "max" },
 						reasoning_effort: "low",
 						stream: true,
+						...(ending === "tool call" ? {
+							tools: [{ type: "function", function: { name: "CallMcpTool", parameters: {} } }],
+						} : {}),
 					}),
 				}),
 			)
@@ -233,6 +236,73 @@ it.each([
 		}
 	},
 )
+
+it("forwards lazy Antigravity declarations only for a large catalog and rejects unoffered calls", async () => {
+	const session = "sess_00000000000000000000000000000000"
+	const model = "fixture/model"
+	const relay = makeNativeRelay({
+		session,
+		storage: {
+			kv: memoryKv(),
+			sql: { exec: () => [] },
+			transactionSync: (action) => action(),
+			sync: async () => {},
+		},
+		record: { begin: async () => {}, settle: async () => {} },
+	})
+	for (const large of [false, true]) {
+		const wire = frame({
+			choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: "read_resource" } }] } }],
+		}) + frame({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }) + "data: [DONE]\n\n"
+		const binding = {
+			format: "chat-completions" as const,
+			provider: "fixture",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+			fetch: vi.fn(async (_request: RequestInfo | URL, _init?: RequestInit) =>
+				new Response(wire, { headers: { "content-type": "text/event-stream" } })),
+		}
+		const lease = relay.open({
+			step: {
+				harness: "antigravity", turn: 1, model, input: "Read the report.", instructions: "",
+				history: [], results: [],
+				tools: [{ name: "read", description: "x".repeat(large ? 32 * 1024 : 1), parameters: {} }],
+			},
+			storedSession: undefined,
+			binding,
+			pricing: providerModelPrice(binding.provider, model),
+			signal: AbortSignal.timeout(10_000),
+			observed: () => {},
+		})
+		try {
+			const dispatch = (names: readonly string[]) => relay.fetch(new Request(
+				`${NATIVE_RELAY_ORIGIN}/model/${lease.token}/v1/chat/completions`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						model, messages: [{ role: "user", content: "Read the report." }], stream: true,
+						tools: names.map((name) => ({ type: "function", function: { name, parameters: {} } })),
+					}),
+				},
+			))
+			const lazy = await dispatch(["read_resource", "call_mcp_tool", "view_file", "list_resources"])
+			expect(lazy.status).toBe(200)
+			const body = JSON.parse(String(binding.fetch.mock.calls[0]?.[1]?.body))
+			expect(body.tools?.map(({ function: tool }: { function: { name: string } }) => tool.name)).toEqual(
+				large ? ["read_resource", "call_mcp_tool"] : undefined,
+			)
+			if (large) await expect(lazy.text()).resolves.toBe(wire)
+			else await expect(lazy.text()).rejects.toThrow("unavailable tool")
+
+			const eager = await dispatch(["mcp_checkfu_read"])
+			expect(eager.status).toBe(200)
+			await expect(eager.text()).rejects.toThrow("unavailable tool")
+		} finally {
+			lease.close()
+		}
+	}
+})
 
 const atLimit = "x".repeat(MAX_MESSAGE_TEXT_LENGTH)
 

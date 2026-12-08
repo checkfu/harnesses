@@ -13,6 +13,8 @@ import { makeCloudflareNativeContainer } from "../src/Harness/Native/CloudflareN
 import { makeNativeContainer } from "../src/Harness/Native/NativeContainer.ts"
 import {
 	MAX_NATIVE_CAPABILITIES_BYTES,
+	NATIVE_ANTIGRAVITY_LAZY_HEADER,
+	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 	NATIVE_HARNESS_PORT,
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_RECEIPTS,
@@ -203,7 +205,7 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 	expect((await fetch(`${origin}/capabilities`)).status).toBe(401)
 	const advertised = await fetch(`${origin}/capabilities`, { headers: { authorization } })
 	expect(advertised.status).toBe(200)
-	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [NATIVE_CODEX_USER_IMAGES, NATIVE_MANAGED_USER_IMAGES, NATIVE_CLAUDE_USER_IMAGES, NATIVE_STEP_RECEIPTS] })
+	expect(await advertised.json()).toEqual({ protocol: [1, 1], features: [NATIVE_ANTIGRAVITY_LAZY_TOOLS, NATIVE_CODEX_USER_IMAGES, NATIVE_MANAGED_USER_IMAGES, NATIVE_CLAUDE_USER_IMAGES, NATIVE_STEP_RECEIPTS] })
 	expect((await post(origin, request, 2)).status).toBe(500)
 	expect(steps).not.toHaveBeenCalled()
 
@@ -238,6 +240,45 @@ it("uses the exact legacy body when the old container returns 404 to the probe",
 	expect(submit).toHaveBeenCalledTimes(2)
 	expect(new Headers(submit.mock.calls[0]?.[1]?.headers).has(NATIVE_STEP_RECEIPT_HEADER)).toBe(false)
 	expect([...storage]).toEqual([["native-machine-token", controlToken]])
+})
+
+it("negotiates lazy Antigravity tools only for large catalogs", async () => {
+	const large = {
+		...request,
+		harness: "antigravity",
+		tools: [{ name: "lookup", description: "x".repeat(32 * 1024), parameters: {} }],
+	} satisfies NativeStepRequest
+	const engine = vi.fn<(
+		step: NativeStepRequest,
+		signal: AbortSignal,
+		lazyAntigravity?: boolean,
+	) => Promise<NativeStepResult>>(async () => reply)
+	const modern = await listen(createNativeStepServer(controlToken, engine))
+	const legacy = await post(modern, large)
+	expect(legacy.status).toBe(200)
+	expect(legacyResult(await legacy.text())).toEqual(reply)
+	const worker = await makeWorker(modern)
+	const next = { ...large, turn: 2 }
+	expect(await run(worker.native.step(next))).toEqual(reply)
+	const small = { ...next, turn: 3, tools: request.tools }
+	expect(await run(worker.native.step(small))).toEqual(reply)
+	expect(engine.mock.calls).toEqual([
+		[large, expect.any(AbortSignal)],
+		[next, expect.any(AbortSignal), true],
+		[small, expect.any(AbortSignal)],
+	])
+	expect(worker.submit.mock.calls.map(([, init]) => new Headers(init?.headers).get(NATIVE_ANTIGRAVITY_LAZY_HEADER))).toEqual(["1", null])
+
+	const old = await listen(createServer((incoming, response) => {
+		if (incoming.method === "GET") {
+			response.end(JSON.stringify({ protocol: [1, 1], features: [] }))
+			return
+		}
+		response.end(JSON.stringify({ ...reply, protocol: 1 }))
+	}))
+	const oldContainer = await makeWorker(old)
+	expect(await run(oldContainer.native.step(large))).toEqual(reply)
+	expect(new Headers(oldContainer.submit.mock.calls[0]?.[1]?.headers).has(NATIVE_ANTIGRAVITY_LAZY_HEADER)).toBe(false)
 })
 
 it("negotiates once and sends versioned tool steps to the new container", async () => {
