@@ -105,14 +105,28 @@ export const runAcpProcess = async <A>(
 		if (classifyFailure !== undefined && !signal.aborted) {
 			if (!spawnFailed && naturalExit === undefined) {
 				let timer: ReturnType<typeof setTimeout> | undefined
-				await Promise.race([
-					exited,
-					new Promise<void>((resolve) => {
-						timer = setTimeout(resolve, EXIT_SETTLE_WAIT_MS)
-					}),
-				])
-				clearTimeout(timer)
+				let settle: (() => void) | undefined
+				try {
+					await Promise.race([
+						exited,
+						new Promise<void>((resolve) => {
+							settle = resolve
+							if (signal.aborted) {
+								resolve()
+								return
+							}
+							signal.addEventListener("abort", resolve, { once: true })
+							timer = setTimeout(resolve, EXIT_SETTLE_WAIT_MS)
+						}),
+					])
+				} finally {
+					if (settle !== undefined) {
+						signal.removeEventListener("abort", settle)
+					}
+					clearTimeout(timer)
+				}
 			}
+			signal.throwIfAborted()
 			throw classifyFailure(error, {
 				spawnFailed,
 				exitCode: naturalExit?.code ?? child.exitCode,
