@@ -25,3 +25,22 @@ The starter uses one token for all sessions and sends reply-only turns. Your app
 Start Docker, set `OPENAI_API_KEY` and `SESSION_TOKEN` in `.dev.vars`, then run `npx wrangler dev --config wrangler.native.json`. Use the same requests above.
 
 The Worker holds the provider key and routes Container requests through the session relay. Set `MODEL_ID` in the Wrangler config to use a different model. For local tests, set `OPENAI_BASE_URL` to a loopback base URL such as `http://127.0.0.1:8081/v1`. The Worker appends `/responses`.
+
+### Approve a tool call
+
+Set `SESSION_REPORT_TOOL=true` in the Codex Worker's `.dev.vars` and restart Wrangler. The host offers one tool that reads a fixed example report after approval.
+
+```sh
+turn=http://localhost:8787/sessions/report/turns/1
+prompt='Read /report using the read tool.'
+curl -H "Authorization: Bearer $SESSION_TOKEN" --data "$prompt" "$turn"
+```
+
+Copy the full `approval_path` from the paused response. Send `approve` or `deny` to that path, then repeat the original turn to resume.
+
+```sh
+curl -H "Authorization: Bearer $SESSION_TOKEN" --data approve "http://localhost:8787$approval_path"
+curl -H "Authorization: Bearer $SESSION_TOKEN" --data "$prompt" "$turn"
+```
+
+You can restart Wrangler between the pause and approval. Keep `SESSION_REPORT_TOOL=true` and use the same local storage directory.

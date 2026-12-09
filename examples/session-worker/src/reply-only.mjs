@@ -19,7 +19,7 @@ export const replyOnlyPorts = {
 	}),
 }
 
-export const replyOnlyTurn = (turn, text, provider, modelId) => ({
+export const sessionTurn = (turn, text, provider, modelId) => ({
 	operationId: turnOperationId(turn),
 	turn,
 	provider,
@@ -27,5 +27,4 @@ export const replyOnlyTurn = (turn, text, provider, modelId) => ({
 	system: null,
 	text,
 	unpublishedOperationIds: [],
-	repliesOnly: true,
 })
