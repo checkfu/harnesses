@@ -4,17 +4,20 @@ import { runCodexStep } from "./Codex.ts"
 import { runAntigravityStep } from "./Antigravity.ts"
 import { runGrokStep } from "./Grok.ts"
 import {
-	NATIVE_HARNESS_PORT,
 	NativeEngineFailure,
-	NATIVE_RELAY_ORIGIN,
 	NATIVE_STEP_RECEIPT_HEADER,
 	nativeToolAliases,
 } from "../../src/Protocol/Native.ts"
 import type { NativeStepRequest, NativeStepResult } from "../../src/Protocol/Native.ts"
+import {
+	NATIVE_CONTROL_TOKEN_ENV,
+	NATIVE_HARNESS_PORT,
+	NATIVE_RELAY_ORIGIN,
+} from "../../src/Protocol/NativeControl.ts"
 import { createNativeStepServer } from "./StepServer.ts"
 import { remoteTranscript } from "./Transcript.ts"
 
-const controlToken = process.env["CHECKFU_NATIVE_CONTROL_TOKEN"]
+const controlToken = process.env[NATIVE_CONTROL_TOKEN_ENV]
 if (controlToken === undefined || controlToken.length === 0) {
 	throw new Error("The Checkfu engine needs a control token.")
 }

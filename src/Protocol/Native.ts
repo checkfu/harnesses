@@ -5,8 +5,7 @@ import { AgentEffort } from "./ModelEffort.ts"
 import * as Schema from "effect/Schema"
 import * as Tuple from "effect/Tuple"
 
-export const NATIVE_HARNESS_PORT = 8080
-export const NATIVE_RELAY_ORIGIN = "http://checkfu-native.internal"
+export { NATIVE_HARNESS_PORT, NATIVE_RELAY_ORIGIN } from "./NativeControl.ts"
 export const MAX_NATIVE_REQUEST_BYTES = 8 * 1024 * 1024
 export const MAX_NATIVE_CAPABILITIES_BYTES = 4 * 1024
 export const NATIVE_STEP_PROTOCOL = 1

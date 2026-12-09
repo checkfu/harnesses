@@ -41,6 +41,7 @@
 		"src/Protocol/Limits.ts",
 		"src/Protocol/ModelEffort.ts",
 		"src/Protocol/Native.ts",
+		"src/Protocol/NativeControl.ts",
 		"src/Protocol/NativeToolAllowlists.ts"
 	],
 	"type": "module",
@@ -57,6 +58,10 @@
 		"./custom-harness/endpoint": {
 			"types": "./dist/Protocol/CustomEndpoint.d.ts",
 			"import": "./dist/Protocol/CustomEndpoint.js"
+		},
+		"./native-control": {
+			"types": "./dist/Protocol/NativeControl.d.ts",
+			"import": "./dist/Protocol/NativeControl.js"
 		},
 		"./native-protocol": {
 			"types": "./dist/Protocol/Native.d.ts",

@@ -7,7 +7,7 @@ import type {
 } from "@cloudflare/workers-types"
 import * as Effect from "effect/Effect"
 import * as Schedule from "effect/Schedule"
-import { NATIVE_HARNESS_PORT } from "../../Protocol/Native.ts"
+import { NATIVE_CONTROL_TOKEN_ENV, NATIVE_HARNESS_PORT } from "../../Protocol/NativeControl.ts"
 import {
 	NativeContainerUnavailable,
 	makeNativeTransport,
@@ -47,7 +47,7 @@ export const makeCloudflareNativeContainer = (options: {
 					try: async () => {
 						container.start({
 							enableInternet: false,
-							env: { CHECKFU_NATIVE_CONTROL_TOKEN: token },
+							env: { [NATIVE_CONTROL_TOKEN_ENV]: token },
 							...(image === undefined ? {} : { image }),
 							...(instance === undefined ? {} : { instance }),
 						})

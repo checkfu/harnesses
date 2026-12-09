@@ -9,6 +9,8 @@ import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/harne
 import { makeCloudflareNativeContainer } from "@checkfu/harnesses/cloudflare-container"
 import { harnessContainerImage, sandboxContainerImage } from "@checkfu/harnesses/container-image"
 import { makeNativeContainer } from "@checkfu/harnesses/native-container"
+import * as nativeControl from "@checkfu/harnesses/native-control"
+import { NATIVE_HARNESS_PORT, NATIVE_RELAY_ORIGIN } from "@checkfu/harnesses/native-protocol"
 import {
 	HarnessTurnRequest as hostTurnRequest,
 	MAX_MESSAGE_TEXT_LENGTH,
@@ -43,6 +45,11 @@ import { verifyNativeStepReceipts } from "./verify-native-step-receipt.mjs"
 
 assert.equal(typeof makeCloudflareNativeContainer, "function")
 assert.equal(typeof makeNativeContainer, "function")
+assert.equal(nativeControl.NATIVE_CONTROL_TOKEN_ENV, "CHECKFU_NATIVE_CONTROL_TOKEN")
+assert.equal(nativeControl.NATIVE_HARNESS_PORT, 8080)
+assert.equal(nativeControl.NATIVE_RELAY_ORIGIN, "http://checkfu-native.internal")
+assert.equal(NATIVE_HARNESS_PORT, nativeControl.NATIVE_HARNESS_PORT)
+assert.equal(NATIVE_RELAY_ORIGIN, nativeControl.NATIVE_RELAY_ORIGIN)
 for (const image of [harnessContainerImage(), sandboxContainerImage()]) {
 	await access(join(image.context, image.dockerfile))
 }
