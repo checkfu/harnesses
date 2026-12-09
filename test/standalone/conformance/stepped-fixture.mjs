@@ -28,6 +28,7 @@ const parseSse = (text) => {
  * @param {string} relayToken
  * @param {{ readonly id: string; readonly name: string; readonly arguments: Record<string, import("effect/Schema").Json> }} call
  * @param {AbortSignal} signal
+ * @returns {Promise<{ readonly kind: "result"; readonly text: string; readonly isError: boolean } | { readonly kind: "paused" | "tool_limit" }>}
  */
 const executeInline = async (relay, relayToken, call, signal) => {
 	const response = await relay(
@@ -271,14 +272,28 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 		messages.push(userMsg)
 		await appendEntries([{ uuid: `user-${saved.length}`, message: userMsg }])
 	} else {
-		for (const { id, name, arguments: args, text, isError } of step.results) {
+		for (const result of step.results) {
 			const assistantMsg = {
 				role: "assistant",
-				content: [{ type: "tool_use", id, name: aliasByName.get(name) ?? name, input: args }],
+				content: [
+					{
+						type: "tool_use",
+						id: result.id,
+						name: aliasByName.get(result.name) ?? result.name,
+						input: result.arguments,
+					},
+				],
 			}
 			const resultMsg = {
 				role: "user",
-				content: [{ type: "tool_result", tool_use_id: id, content: text, is_error: isError }],
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: result.id,
+						content: result.text,
+						is_error: result.isError,
+					},
+				],
 			}
 			messages.push(assistantMsg, resultMsg)
 		}
