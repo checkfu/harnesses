@@ -18,7 +18,14 @@ import { runManagedStep } from "./ManagedStep.ts"
 const profileModel = "checkfu"
 const routeTokenEnv = "CHECKFU_GROK_ROUTE_TOKEN"
 const PREBUILT_GROK_RUNTIME_DIR = "/opt/checkfu-grok/runtime"
-const EPHEMERAL_GROK_STATE_ENTRIES = ["docs", "logs", "runtime", "downloads", "README.md"] as const
+const EPHEMERAL_GROK_STATE_ENTRIES = [
+	"bundled",
+	"docs",
+	"logs",
+	"runtime",
+	"downloads",
+	"README.md",
+] as const
 
 const grokRuntimeDir = (): string =>
 	existsSync(PREBUILT_GROK_RUNTIME_DIR)
