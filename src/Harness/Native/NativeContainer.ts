@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
-import { NATIVE_HARNESS_PORT } from "../../Protocol/Native.ts"
+import { NATIVE_CONTROL_TOKEN_ENV, NATIVE_HARNESS_PORT } from "../../Protocol/NativeControl.ts"
 import {
 	NativeContainerUnavailable,
 	makeNativeTransport,
@@ -46,7 +46,7 @@ export const makeNativeContainer = (
 					yield* machine.start({
 						enableInternet: false,
 						instance: "standard-1",
-						env: { CHECKFU_NATIVE_CONTROL_TOKEN: token },
+						env: { [NATIVE_CONTROL_TOKEN_ENV]: token },
 					})
 					yield* machine.interceptAllOutboundHttp(egress)
 				}),

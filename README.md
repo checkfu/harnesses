@@ -34,6 +34,8 @@ For a standalone native runner, build `container/Dockerfile` via `harnessContain
 
 To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. Opt in to `custom.protocol: 2` for images and reasoning text. [Deploy the starter](examples/custom-harness)
 
+Import the native control token binding, port, and relay origin from `@checkfu/harnesses/native-control` when wiring your own container host.
+
 Use `/storage-manifest` to include the runtime’s storage shapes in your deployment compatibility checks.
 
 ## Run checks
