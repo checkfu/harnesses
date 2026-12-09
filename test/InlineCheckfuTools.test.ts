@@ -191,6 +191,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			return { type: "reply" as const, text: "Ran both inline." }
 		})
 		const driver = openNativeHarness({
+			nativeWorkspaceDir: "/workspace",
 			harness: "claude-code",
 			binding: {
 				format: "anthropic-messages",
@@ -265,6 +266,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 				() => calls,
 			)
 			const driver = openNativeHarness({
+				nativeWorkspaceDir: "/workspace",
 				harness: "codex",
 				binding: {
 					format: "openai-responses",
@@ -392,6 +394,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 				return { type: "reply" as const, text: "Done." }
 			})
 			const driver = openNativeHarness({
+				nativeWorkspaceDir: "/workspace",
 				harness: "claude-code",
 				binding: {
 					format: "anthropic-messages",

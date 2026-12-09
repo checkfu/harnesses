@@ -590,6 +590,7 @@ export const conformanceSteppedSessionOptions = (host, harness, baseUrl, relay) 
 					env: { OPENAI_API_KEY: "fixture-model-key" },
 					baseUrlOverrides: { openai: baseUrl },
 				},
+				nativeWorkspaceDir: "/workspace",
 				nativeStep: (step, signal) => runCodexFixtureStep(step, relay, host.state.storage, signal),
 			}
 		case "claude-code":
@@ -600,6 +601,7 @@ export const conformanceSteppedSessionOptions = (host, harness, baseUrl, relay) 
 					env: { ANTHROPIC_API_KEY: "fixture-model-key" },
 					baseUrlOverrides: { anthropic: baseUrl },
 				},
+				nativeWorkspaceDir: "/workspace",
 				nativeStep: (step, signal) => runClaudeFixtureStep(step, relay, signal),
 			}
 		case "antigravity":
@@ -611,6 +613,7 @@ export const conformanceSteppedSessionOptions = (host, harness, baseUrl, relay) 
 					env: { OPENROUTER_API_KEY: "fixture-model-key" },
 					baseUrlOverrides: { openrouter: baseUrl },
 				},
+				nativeWorkspaceDir: "/workspace",
 				nativeStep: (step, signal) => runChatFixtureStep(step, relay, host.state.storage, signal),
 			}
 	}

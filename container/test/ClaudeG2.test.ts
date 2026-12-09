@@ -262,7 +262,7 @@ await it(
 )
 
 await it(
-	"Claude Code native defer mode runs native Read inline, defers Checkfu MCP calls, respects disabledBuiltins, and replays deferred results",
+	"Claude Code defers and replays Checkfu tools when the older relay lacks inline execution",
 	{ timeout: 90_000 },
 	async () => {
 		const model = "claude-sonnet-4-6"
@@ -286,6 +286,7 @@ await it(
 		}
 
 		let modelTurn = 0
+		let preflightCalls = 0
 		const server = createServer((request, response) => {
 			void (async () => {
 				assert.equal(request.headers.authorization, `Bearer ${token}`)
@@ -346,7 +347,8 @@ await it(
 					return
 				}
 				if (pathname === "/checkfu-tool" && request.method === "POST") {
-					sendJson(response, { kind: "paused" })
+					preflightCalls += 1
+					response.writeHead(404).end()
 					return
 				}
 				assert.equal(pathname, "/v1/messages")
@@ -443,6 +445,8 @@ await it(
 			})
 			assert.equal(step2.type, "reply")
 			assert.equal(step2.text, "Deferred order complete.")
+			assert.equal(preflightCalls, 1)
+			assert.equal(modelTurn, 3)
 		} finally {
 			server.close()
 			await rm(fixture, { recursive: true, force: true })
