@@ -6,3 +6,6 @@ __pycache__/
 .env
 .env.*
 /container/Dockerfile
+.stryker-tmp/
+reports/
+stryker-setup-*.js

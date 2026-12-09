@@ -22,7 +22,8 @@
 				"src/Testing/Pi.ts",
 				"src/Workerd.ts",
 				"src/index.ts",
-				"scripts/*.ts"
+				"scripts/*.ts",
+				"vitest.mutation.config.ts"
 			],
 			"project": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.{ts,mts}"]
 		},

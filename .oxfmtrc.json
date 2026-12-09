@@ -8,6 +8,9 @@
 		"**/*.md",
 		"**/*.jsonc",
 		"dist",
-		"examples/**/dist"
+		"examples/**/dist",
+		".stryker-tmp",
+		"reports",
+		"stryker-setup-*.js"
 	]
 }

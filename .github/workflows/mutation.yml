@@ -1,0 +1,51 @@
+name: Mutation score
+
+# Mutates the protocol and policy files and runs the unit and contract tests against each mutant.
+# The run fails below thresholds.break in stryker.config.json or if timeouts exceed a quarter of
+# killed mutants. Runs nightly on main and on demand.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mutation:
+    name: protocol and policy (mutation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      BUN_CONFIG_HTTP_IDLE_TIMEOUT: "30"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: bun install --frozen-lockfile
+      - run: bun run mutation
+      - name: Most mutants are killed by a failing test, not by a timeout
+        run: |
+          jq -e '[.files[].mutants[].status] | (map(select(. == "Timeout")) | length) as $t
+            | (map(select(. == "Killed")) | length) as $k
+            | "killed \($k), timed out \($t)" | debug | $k > 0 and $t <= $k / 4' reports/mutation/mutation.json
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mutation-report
+          path: reports/mutation/mutation.json
+          if-no-files-found: ignore
+      - if: ${{ !cancelled() }}
+        name: Fail if the run changed any tracked file
+        run: git diff --exit-code

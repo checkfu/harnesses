@@ -1,0 +1,37 @@
+{
+	"$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+	"plugins": ["@stryker-mutator/vitest-runner"],
+	"testRunner": "vitest",
+	"vitest": {
+		"configFile": "vitest.mutation.config.ts"
+	},
+	"mutate": [
+		"src/Protocol/*.ts",
+		"!src/Protocol/Cloudflare.ts",
+		"src/Harness/AgentHarnessAdmission.ts",
+		"src/Harness/Capabilities.ts",
+		"src/Harness/ImageInput.ts",
+		"src/Harness/ToolActions.ts",
+		"src/Harness/ToolLimit.ts",
+		"src/Harness/TurnContract.ts",
+		"src/OpenApi/OpenApiUrl.ts",
+		"src/Pi/Admission.ts",
+		"src/Pi/PiActions.ts",
+		"src/Pi/PiContextBudget.ts",
+		"src/Pi/PiRejection.ts",
+		"src/Pi/PiToolNames.ts",
+		"src/Pi/PiToolSchema.ts",
+		"src/Pi/PiToolText.ts",
+		"src/Pi/PiTurnCalls.ts",
+		"src/Pi/TurnFence.ts"
+	],
+	"inPlace": true,
+	"coverageAnalysis": "perTest",
+	"reporters": ["clear-text", "json"],
+	"tempDirName": ".stryker-tmp",
+	"ignoreStatic": true,
+	"dryRunTimeoutMinutes": 10,
+	"jsonReporter": {
+		"fileName": "reports/mutation/mutation.json"
+	}
+}
