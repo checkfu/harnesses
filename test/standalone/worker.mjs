@@ -189,12 +189,16 @@ const reportWorkspace = (storage) => ({
 		...["read", "write"].map((name) => ({
 			name,
 			description: `Workspace ${name}`,
-			parameters: { type: "object" },
+			parameters: { type: /** @type {const} */ ("object") },
 		})),
 		{
 			name: "read_host_note",
 			description: "Read the host's note.",
-			parameters: { type: "object", properties: { note: { type: "string" } }, required: ["note"] },
+			parameters: {
+				type: /** @type {const} */ ("object"),
+				properties: { note: { type: "string" } },
+				required: ["note"],
+			},
 			parallel: true,
 		},
 	],
