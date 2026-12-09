@@ -175,6 +175,7 @@ async def _run_once(request, conversation_id, state):
     config = _build_config(request, conversation_id)
     observed_tools = []
     pending = {}
+    tool_seq = 0
     tool_result_type = getattr(types, "ToolResult", None)
 
     try:
@@ -201,10 +202,11 @@ async def _run_once(request, conversation_id, state):
                     chunks.clear()
                     characters = 0
                     if native_mode:
+                        tool_seq += 1
                         call_id = str(
                             getattr(chunk, "id", None)
                             or getattr(chunk, "call_id", None)
-                            or f"ag_{len(pending) + 1}"
+                            or f"ag_{tool_seq}"
                         )
                         name = str(getattr(chunk, "name", None) or "tool")
                         if not _is_checkfu_mcp_tool(name):
@@ -265,7 +267,7 @@ async def _run_once(request, conversation_id, state):
                 "observed_tools": observed_tools,
             }
     finally:
-        if native_mode and pending and tool_result_type is None:
+        if native_mode and pending:
             for remaining in list(pending.values()):
                 pending.pop(remaining["id"], None)
                 _report_observed_tool(
