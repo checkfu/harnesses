@@ -185,13 +185,28 @@ const workspace = () => ({
 /** @param {DurableObjectStorage} storage @returns {import("@checkfu/harnesses").PiWorkspace} */
 const reportWorkspace = (storage) => ({
 	...workspace(),
-	declarations: async () =>
-		["read", "write"].map((name) => ({
+	declarations: async () => [
+		...["read", "write"].map((name) => ({
 			name,
 			description: `Workspace ${name}`,
 			parameters: { type: "object" },
 		})),
+		{
+			name: "read_host_note",
+			description: "Read the host's note.",
+			parameters: { type: "object", properties: { note: { type: "string" } }, required: ["note"] },
+			parallel: true,
+		},
+	],
 	call: async (_turn, call) => {
+		if (call.name === "read_host_note") {
+			const count = Number(storage.kv.get("workspace-count") ?? 0)
+			storage.kv.put("workspace-count", count + 1)
+			return {
+				content: [{ type: "text", text: hostNoteResult(decodeNote(call.arguments).note) }],
+				isError: false,
+			}
+		}
 		if (call.name !== "read" && call.name !== "write") {
 			throw new Error("Unexpected workspace dispatch.")
 		}
