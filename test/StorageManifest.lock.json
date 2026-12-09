@@ -9,6 +9,7 @@
 	"harness-record:native-claude-session": "3b41f2427ee48e75df932685fec24ac94e9d2edeb0bcd6b5833cd27eb5a4ba72",
 	"harness-record:native-codex-thread": "3b41f2427ee48e75df932685fec24ac94e9d2edeb0bcd6b5833cd27eb5a4ba72",
 	"harness-record:native-grok-session": "3b41f2427ee48e75df932685fec24ac94e9d2edeb0bcd6b5833cd27eb5a4ba72",
+	"harness-record:native-machine-token": "3b41f2427ee48e75df932685fec24ac94e9d2edeb0bcd6b5833cd27eb5a4ba72",
 	"harness-record:native-observed-tools": "1cb054798e7760685dc16e2a49e38cd8066fa3d48d7376413fd02170913cfade",
 	"harness-record:native-step-receipt": "7ff5b6c95d0d6cf6d5cb6b1674cc7f40058d877671114cfc2f73682cb6a72612",
 	"harness-record:native-wait": "4845e887f97391d7bc6caf335f5019ca37fc7760400df8b69d6ed7b59a4a4b13",
