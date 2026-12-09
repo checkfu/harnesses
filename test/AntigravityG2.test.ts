@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import * as Schema from "effect/Schema"
+import { execFileSync } from "node:child_process"
 import { DatabaseSync } from "node:sqlite"
+import { fileURLToPath } from "node:url"
 import { ANTIGRAVITY_NATIVE_TOOL_NAMES, makeNativeChat } from "../src/Harness/Native/NativeChat.ts"
 import { makeNativeRelay } from "../src/Harness/Native/NativeRelay.ts"
 import { openNativeHarness } from "../src/Harness/Native/NativeHarness.ts"
@@ -287,5 +289,107 @@ describe("Antigravity G2 model allowlist, C15 web_search gate, and persistent co
 			expect(step1.antigravityConversationId).toBeUndefined()
 			expect(step2.antigravityConversationId).toBe("ag_conv_persisted_77")
 		}
+	})
+
+	it("excludes Checkfu MCP server tool calls from observed native tool flushing while keeping native and external tools", () => {
+		const scriptDir = fileURLToPath(new URL("../container/src", import.meta.url))
+		const pythonProbe = `
+import asyncio, importlib.util, json, os, sys, tempfile, types as pytypes
+
+class FakeToolCall:
+    def __init__(self, id, name, args, server_name=None):
+        self.id = id
+        self.name = name
+        self.args = args
+        self.server_name = server_name
+
+class FakeToolResult:
+    def __init__(self, id, name, result, server_name=None):
+        self.id = id
+        self.name = name
+        self.result = result
+        self.server_name = server_name
+
+class FakeText:
+    def __init__(self, text):
+        self.text = text
+
+class FakeStopReason:
+    UNSPECIFIED = "UNSPECIFIED"
+    MAX_TURNS = "MAX_TURNS"
+
+class FakeTypes:
+    ToolCall = FakeToolCall
+    ToolResult = FakeToolResult
+    Text = FakeText
+    StopReason = FakeStopReason
+    McpStreamableHttpServer = lambda **kw: kw
+    CapabilitiesConfig = lambda **kw: kw
+
+class FakeResponse:
+    def __init__(self):
+        self.stop_reason = FakeStopReason.MAX_TURNS
+    @property
+    def chunks(self):
+        async def gen():
+            yield FakeToolCall("c1", "codemode", {"code": "return 1"}, server_name="checkfu")
+            yield FakeToolResult("c1", "codemode", "1", server_name=None)
+            yield FakeToolCall("c2", "run_command", {"CommandLine": "ls"}, server_name=None)
+            yield FakeToolCall("c3", "query", {"q": "docs"}, server_name="external")
+        return gen()
+
+class FakeAgent:
+    def __init__(self, config):
+        self.conversation_id = "conv_1"
+    async def __aenter__(self):
+        return self
+    async def __aexit__(self, *args):
+        return False
+    async def chat(self, prompt):
+        return FakeResponse()
+
+google_mod = pytypes.ModuleType("google")
+ag_mod = pytypes.ModuleType("google.antigravity")
+ag_mod.Agent = FakeAgent
+ag_mod.LocalOpenAIAgentConfig = lambda **kw: kw
+ag_mod.types = FakeTypes
+sys.modules["google"] = google_mod
+sys.modules["google.antigravity"] = ag_mod
+
+spec = importlib.util.spec_from_file_location("antigravity_adapter", os.path.join(sys.argv[1], "antigravity.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+reported = []
+mod._report_observed_tool = lambda req, entry: reported.append(entry)
+
+with tempfile.TemporaryDirectory() as tmp:
+    req = {
+        "native_mode": True,
+        "allow_web_search": False,
+        "state_directory": tmp,
+        "model": "fixture",
+        "model_url": "http://127.0.0.1/v1",
+        "instructions": "test",
+        "prompt": "hi",
+        "observed_tool_url": "http://127.0.0.1/observed-tool",
+        "observed_tool_token": "tok",
+    }
+    try:
+        asyncio.run(mod._run_once(req, None, {"activity": False}))
+    except RuntimeError:
+        pass
+
+print(json.dumps(reported))
+`
+		const raw = execFileSync("python3", ["-c", pythonProbe, scriptDir], { encoding: "utf8" })
+		const reported = JSON.parse(raw) as ReadonlyArray<{
+			readonly id: string
+			readonly name: string
+		}>
+		expect(reported.map(({ id, name }) => ({ id, name }))).toEqual([
+			{ id: "c2", name: "run_command" },
+			{ id: "c3", name: "query" },
+		])
 	})
 })

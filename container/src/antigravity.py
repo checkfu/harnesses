@@ -17,9 +17,10 @@ CHECKFU_MCP_TOOL_NAMES = {"call_mcp_tool", "read_resource", "list_resources"}
 WEB_SEARCH_TOOL_CANDIDATES = ("search_web", "web_search", "google_search")
 
 
-def _is_checkfu_mcp_tool(name):
+def _is_checkfu_mcp_tool(name, server_name=None):
     return (
-        name in CHECKFU_MCP_TOOL_NAMES
+        server_name == "checkfu"
+        or name in CHECKFU_MCP_TOOL_NAMES
         or name.startswith("mcp_checkfu_")
         or name.startswith("mcp__checkfu__")
     )
@@ -175,6 +176,7 @@ async def _run_once(request, conversation_id, state):
     config = _build_config(request, conversation_id)
     observed_tools = []
     pending = {}
+    ignored_call_ids = set()
     tool_seq = 0
     tool_result_type = getattr(types, "ToolResult", None)
 
@@ -209,7 +211,10 @@ async def _run_once(request, conversation_id, state):
                             or f"ag_{tool_seq}"
                         )
                         name = str(getattr(chunk, "name", None) or "tool")
-                        if not _is_checkfu_mcp_tool(name):
+                        server_name = getattr(chunk, "server_name", None)
+                        if _is_checkfu_mcp_tool(name, server_name):
+                            ignored_call_ids.add(call_id)
+                        else:
                             raw_args = getattr(chunk, "args", None)
                             if raw_args is None:
                                 raw_args = getattr(chunk, "arguments", None)
@@ -227,7 +232,8 @@ async def _run_once(request, conversation_id, state):
                         if started is not None
                         else str(getattr(chunk, "name", None) or "tool")
                     )
-                    if not _is_checkfu_mcp_tool(name):
+                    server_name = getattr(chunk, "server_name", None)
+                    if call_id not in ignored_call_ids and not _is_checkfu_mcp_tool(name, server_name):
                         output = _serialize_output(
                             getattr(chunk, "output", getattr(chunk, "result", getattr(chunk, "content", "")))
                         )
@@ -313,4 +319,5 @@ async def main():
     return 0
 
 
-sys.exit(asyncio.run(main()))
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))
