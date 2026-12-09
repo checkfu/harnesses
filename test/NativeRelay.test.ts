@@ -1224,11 +1224,17 @@ it("forwards only per-step host-approved environment variables and never reads a
 		runtimeCaEnv({
 			NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
 			SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt",
+			HTTP_PROXY: "http://ses_1:tok@host.docker.internal:41234",
+			NO_PROXY: "localhost,127.0.0.1",
+			NODE_USE_ENV_PROXY: "1",
 			REQUESTS_CA_BUNDLE: "",
 			OTHER_SECRET: "nope",
 		}),
 	).toEqual({
 		NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
 		SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt",
+		HTTP_PROXY: "http://ses_1:tok@host.docker.internal:41234",
+		NO_PROXY: "localhost,127.0.0.1",
+		NODE_USE_ENV_PROXY: "1",
 	})
 })

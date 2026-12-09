@@ -278,7 +278,6 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			name,
 			arguments: arguments_,
 			...(observedTools.length === 0 ? {} : { observedTools }),
-			...(isG2Native && threadId !== undefined ? { codexThreadId: threadId } : {}),
 		})
 		return closeTool.promise
 	})
