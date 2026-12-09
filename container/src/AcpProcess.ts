@@ -110,13 +110,13 @@ export const runAcpProcess = async <A>(
 					await Promise.race([
 						exited,
 						new Promise<void>((resolve) => {
-							settle = resolve
+							settle = () => resolve()
 							if (signal.aborted) {
 								resolve()
 								return
 							}
-							signal.addEventListener("abort", resolve, { once: true })
-							timer = setTimeout(resolve, EXIT_SETTLE_WAIT_MS)
+							signal.addEventListener("abort", settle, { once: true })
+							timer = setTimeout(settle, EXIT_SETTLE_WAIT_MS)
 						}),
 					])
 				} finally {

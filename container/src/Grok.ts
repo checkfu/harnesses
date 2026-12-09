@@ -1,4 +1,3 @@
-import { existsSync, readdirSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -17,7 +16,6 @@ import { runManagedStep } from "./ManagedStep.ts"
 
 const profileModel = "checkfu"
 const routeTokenEnv = "CHECKFU_GROK_ROUTE_TOKEN"
-const PREBUILT_GROK_RUNTIME_DIR = "/opt/checkfu-grok/runtime"
 const EPHEMERAL_GROK_STATE_ENTRIES = [
 	"bundled",
 	"docs",
@@ -27,18 +25,7 @@ const EPHEMERAL_GROK_STATE_ENTRIES = [
 	"README.md",
 ] as const
 
-const hasPrebuiltGrokRuntime = (): boolean => {
-	try {
-		return readdirSync(PREBUILT_GROK_RUNTIME_DIR).some((entry) =>
-			existsSync(join(PREBUILT_GROK_RUNTIME_DIR, entry, ".unpacked")),
-		)
-	} catch {
-		return false
-	}
-}
-
-const grokRuntimeDir = (): string =>
-	hasPrebuiltGrokRuntime() ? PREBUILT_GROK_RUNTIME_DIR : join(tmpdir(), "checkfu-grok-runtime")
+const grokRuntimeDir = (): string => join(tmpdir(), "checkfu-grok-runtime")
 
 const cleanEphemeralGrokState = async (profile: string): Promise<void> => {
 	await Promise.all(
