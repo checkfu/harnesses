@@ -12,8 +12,10 @@ import type {
 	StopReason,
 } from "@agentclientprotocol/sdk"
 import * as Schema from "effect/Schema"
-import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
+import { isNativeEngineFailure, NativeEngineFailure } from "../../src/Protocol/Native.ts"
+import type { NativeFailureReason, NativeObservedTool } from "../../src/Protocol/Native.ts"
 import { runAcpProcess } from "./AcpProcess.ts"
+import type { AcpProcessOutcome } from "./AcpProcess.ts"
 
 const MAX_RESPONSE_CHARACTERS = 128 * 1024
 const isJsonObject = Schema.is(Schema.JsonObject)
@@ -44,6 +46,38 @@ const serializeAcpOutput = (value: unknown): string => {
 	} catch {
 		return String(value)
 	}
+}
+
+type AcpPhase = "initialize" | "session" | "prompt"
+
+const classifyAcpFailure = (
+	phase: AcpPhase,
+	error: unknown,
+	outcome: AcpProcessOutcome,
+): NativeEngineFailure => {
+	if (isNativeEngineFailure(error)) {
+		return error
+	}
+	if (outcome.spawnFailed) {
+		return new NativeEngineFailure({ reason: "acp_spawn_failure" })
+	}
+	if (outcome.signalCode !== null) {
+		return new NativeEngineFailure({ reason: "acp_process_killed" })
+	}
+	const exitedNonZero = outcome.exitCode !== null && outcome.exitCode !== 0
+	const reason: NativeFailureReason =
+		phase === "initialize"
+			? exitedNonZero
+				? "acp_initialize_exit"
+				: "acp_initialize_failure"
+			: phase === "session"
+				? exitedNonZero
+					? "acp_session_exit"
+					: "acp_session_failure"
+				: exitedNonZero
+					? "acp_prompt_exit"
+					: "acp_prompt_failure"
+	return new NativeEngineFailure({ reason })
 }
 
 export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSessionResult> => {
@@ -131,43 +165,61 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 			}
 		})
 
+	let phase: AcpPhase = "initialize"
 	try {
-		return await runAcpProcess(process, app, async (agent) => {
-			const init = await agent.request("initialize", {
-				protocolVersion: PROTOCOL_VERSION,
-				clientInfo: { name: "checkfu", version: "1" },
-			})
-			if (init.protocolVersion !== PROTOCOL_VERSION) {
-				throw new Error("The ACP engine did not negotiate the supported protocol version.")
-			}
-			let sessionId: string | undefined
-			if (resumeSessionId !== undefined && resumeSessionId !== "") {
-				try {
-					await agent.request<LoadSessionResponse, LoadSessionRequest>("session/load", {
-						sessionId: resumeSessionId,
-						cwd: process.cwd,
-						mcpServers: [...mcpServers],
-					})
-					sessionId = resumeSessionId
-				} catch {
-					sessionId = undefined
-				}
-			}
-			if (sessionId === undefined) {
-				const created = await agent.request<NewSessionResponse, NewSessionRequest>("session/new", {
-					cwd: process.cwd,
-					mcpServers: [...mcpServers],
-					...(systemPrompt === undefined ? {} : { _meta: { systemPromptOverride: systemPrompt } }),
+		return await runAcpProcess(
+			{
+				...process,
+				classifyFailure: (error, outcome) => classifyAcpFailure(phase, error, outcome),
+			},
+			app,
+			async (agent) => {
+				const init = await agent.request("initialize", {
+					protocolVersion: PROTOCOL_VERSION,
+					clientInfo: { name: "checkfu", version: "1" },
 				})
-				sessionId = created.sessionId
-			}
-			promptingSession = sessionId
-			const { stopReason } = await agent.request<PromptResponse, PromptRequest>("session/prompt", {
-				sessionId,
-				prompt: [...prompt],
-			})
-			return { sessionId, text, stopReason, observedTools }
-		})
+				if (init.protocolVersion !== PROTOCOL_VERSION) {
+					throw new NativeEngineFailure({ reason: "acp_protocol_mismatch" })
+				}
+				phase = "session"
+				let sessionId: string | undefined
+				if (resumeSessionId !== undefined && resumeSessionId !== "") {
+					try {
+						await agent.request<LoadSessionResponse, LoadSessionRequest>("session/load", {
+							sessionId: resumeSessionId,
+							cwd: process.cwd,
+							mcpServers: [...mcpServers],
+						})
+						sessionId = resumeSessionId
+					} catch {
+						sessionId = undefined
+					}
+				}
+				if (sessionId === undefined) {
+					const created = await agent.request<NewSessionResponse, NewSessionRequest>(
+						"session/new",
+						{
+							cwd: process.cwd,
+							mcpServers: [...mcpServers],
+							...(systemPrompt === undefined
+								? {}
+								: { _meta: { systemPromptOverride: systemPrompt } }),
+						},
+					)
+					sessionId = created.sessionId
+				}
+				promptingSession = sessionId
+				phase = "prompt"
+				const { stopReason } = await agent.request<PromptResponse, PromptRequest>(
+					"session/prompt",
+					{
+						sessionId,
+						prompt: [...prompt],
+					},
+				)
+				return { sessionId, text, stopReason, observedTools }
+			},
+		)
 	} finally {
 		await Promise.allSettled(reporting)
 	}

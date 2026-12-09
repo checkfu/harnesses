@@ -219,8 +219,7 @@ export const createNativeStepServer = (
 					? "invalid_step"
 					: "engine_failure"
 			if (!signal.aborted) {
-				const message = error instanceof Error ? error.message : String(error)
-				console.error(`[checkfu-native-step] reason=${reason} error=${message}`)
+				console.error(`[checkfu-native-step] reason=${reason}`)
 			}
 			if (!response.destroyed && !response.headersSent) {
 				response.writeHead(500, { [NATIVE_FAILURE_HEADER]: reason }).end()
