@@ -183,6 +183,9 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			`${binding}.wire_api="responses"`,
 			`${binding}.env_key="${routeToken}"`,
 			`${binding}.requires_openai_auth=false`,
+			// The relay owns admission. Codex must not resend a provider request.
+			`${binding}.request_max_retries=0`,
+			`${binding}.stream_max_retries=0`,
 			isG2Native
 				? 'shell_environment_policy.inherit="all"'
 				: 'shell_environment_policy.inherit="core"',

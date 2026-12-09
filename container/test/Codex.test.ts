@@ -34,6 +34,84 @@ const image = {
 	data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
 } as const
 
+const runFixtureReply = (origin: string, input: string) =>
+	runCodexStep({
+		model: "gpt-5.4",
+		instructions: "Reply to the fixture user.",
+		input,
+		history: [],
+		tools: [],
+		results: [],
+		relay: { origin, token },
+		signal: AbortSignal.timeout(45_000),
+	})
+
+await it(
+	"preserves a provider failure without resending the Codex request",
+	{ timeout: 60_000 },
+	async () => {
+		const provider = await startFakeOpenAIResponsesServer(({ id }) =>
+			id === 1
+				? { kind: "http_error", status: 500, message: "Controlled provider failure." }
+				: { kind: "reply", text: finalText },
+		)
+		try {
+			await assert.rejects(
+				runFixtureReply(provider.baseUrl, "First admitted request."),
+				/Codex did not complete the admitted step\./u,
+			)
+			assert.deepEqual(
+				provider.requests.map(({ lastUserText }) => lastUserText),
+				["First admitted request."],
+			)
+			assert.deepEqual(await runFixtureReply(provider.baseUrl, "Independent follow-up."), {
+				type: "reply",
+				text: finalText,
+			})
+			assert.deepEqual(
+				provider.requests.map(({ lastUserText }) => lastUserText),
+				["First admitted request.", "Independent follow-up."],
+			)
+		} finally {
+			await provider.close()
+		}
+	},
+)
+
+await it("does not resend a truncated Codex response stream", { timeout: 60_000 }, async () => {
+	const requests: Array<string | undefined> = []
+	const relay = createServer((request, response) => {
+		request.resume()
+		request.once("end", () => {
+			requests.push(request.url)
+			if (requests.length > 1) {
+				response.writeHead(400, { "content-type": "application/json" })
+				response.end(JSON.stringify({ error: { message: "Unexpected retry." } }))
+				return
+			}
+			response.writeHead(200, { "content-type": "text/event-stream" })
+			const created = {
+				type: "response.created",
+				response: { id: "resp_interrupted", status: "in_progress" },
+			}
+			response.end(`event: response.created\ndata: ${JSON.stringify(created)}\n\n`)
+		})
+	})
+	relay.listen(0, "127.0.0.1")
+	await once(relay, "listening")
+	try {
+		const address = relay.address()
+		assert.ok(address !== null && typeof address === "object")
+		await assert.rejects(
+			runFixtureReply(`http://127.0.0.1:${address.port}`, "Interrupted response."),
+		)
+		assert.deepEqual(requests, ["/v1/responses"])
+	} finally {
+		relay.closeAllConnections()
+		relay.close()
+	}
+})
+
 await it(
 	"refuses oversized tool arguments and admits a shorter call in the same Codex step",
 	{ timeout: 60_000 },
