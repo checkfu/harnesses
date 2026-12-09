@@ -12,6 +12,15 @@ describe("harnessCapabilities", () => {
 			expect(caps.toolCallOverflow).toBe("fail-turn")
 			expect(caps.parallelTools).not.toBe("unverified")
 			expect(caps.crossTurnToolHistory).not.toBe("unverified")
+			expect(["durable-object", "sandbox", "endpoint"]).toContain(caps.host)
+			expect(["exact", "note"]).toContain(caps.detachedWait)
+			if (harness === "custom") {
+				expect(caps.host).toBe("endpoint")
+				expect(caps.native.tools).toBe(false)
+			} else {
+				expect(caps.native.tools).toBe(true)
+				expect(caps.crossTurnToolHistory).toBe(true)
+			}
 		}
 	})
 

@@ -497,7 +497,7 @@ it.each(
 					? [text]
 					: invalid === "remote"
 						? [text, admitted, remote]
-						: [{ ...text, text: step.input }, admitted]
+						: [{ ...text, text: "Unrelated prompt text." }, admitted]
 			try {
 				expect((await call(wire(bad))).status).toBe(422)
 			} finally {

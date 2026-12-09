@@ -24,12 +24,11 @@ Use `/alchemy` with Alchemy or `/workerd` with Rolldown. Import turn schemas fro
 
 For image support, check `harnessCapabilities` from `/session-protocol` and choose a vision model. DeepSeek takes a Cloudflare Images binding as `deepSeekImages.binding`. Container harnesses use an image build that advertises image input.
 
-Build `container/Dockerfile` from the installed package. For plain Wrangler Workers, import `makeCloudflareNativeContainer` from `/cloudflare-container` and pass the Durable Object's container, storage and egress entrypoint. Keep one adapter on the Durable Object and submit one step at a time. For Alchemy, use `makeNativeContainer` from `/alchemy`.
+Build the unified sandbox image from `sandboxContainerImage()` (`container/Sandbox.Dockerfile` in the installed package). Container harnesses run colocated inside the session sandbox at `/workspace` with their native workspace tools, persistent vendor sessions, live inline Checkfu tool execution via the host relay, and durable pauses for approvals and custom tools.
 With a matching image, a Durable Object can recover a completed step whose receipt reached storage before the restart. An uncertain step is interrupted without another model request.
 Pi reports an interrupted turn when a restart cuts off its model request. It records the original request and waits for new input.
 
-The Claude Agent SDK, Codex app-server, Antigravity SDK, and Grok Build ACP pass tool requests to the host for approval and execution.
-Codex, Antigravity, and Grok Build run in private working directories and access the workspace through host tools.
+The Claude Agent SDK, Codex app-server, Antigravity SDK, and Grok Build ACP run their own native workspace tools inside the session sandbox while Checkfu tools (MCP, OpenAPI, artifacts, codemode, custom tools) execute through the host relay's policy and durable journal.
 
 To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. Opt in to `custom.protocol: 2` for images and reasoning text. [Deploy the starter](examples/custom-harness)
 

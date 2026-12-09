@@ -60,6 +60,21 @@ export const NativeStepCheckpoint = Schema.Struct({
 })
 type NativeStepCheckpoint = typeof NativeStepCheckpoint.Type
 
+type InlineStepToolOutcome =
+	| {
+			readonly kind: "result"
+			readonly wire: StepToolResult
+			readonly result: WorkspaceToolResult
+			readonly truncated?: true
+	  }
+	| { readonly kind: "paused" }
+	| { readonly kind: "tool_limit" }
+
+type InlineStepToolExecutor = (
+	call: ToolCall,
+	signal: AbortSignal,
+) => Promise<InlineStepToolOutcome>
+
 interface StepTransport {
 	readonly kind: "native" | "custom"
 	readonly maximumCalls: number
@@ -73,6 +88,7 @@ interface StepTransport {
 		segment: number,
 		receipt?: (outcome: NativeStepReceipt) => Promise<void>,
 		protocol?: CustomStepProtocol,
+		inlineTool?: InlineStepToolExecutor,
 	) => Promise<StepOutcome>
 	readonly toolResult: (
 		call: ToolCall,
@@ -393,7 +409,7 @@ export const openSteppedHarness = (
 							return finish(interruptedTurn)
 						case "sending":
 						case "ready": {
-							const progress: StepProgress = cursor.progress
+							let liveProgress: StepProgress = cursor.progress
 							const previousThinking: string | undefined = cursor.thinking
 							let response: StepOutcome
 							if (cursor.status === "sending") {
@@ -408,13 +424,13 @@ export const openSteppedHarness = (
 								const stepId = transport.kind === "native" ? crypto.randomUUID() : undefined
 								write({
 									status: "sending",
-									progress,
+									progress: liveProgress,
 									...carriedThinking(previousThinking),
 									...(stepId === undefined ? {} : { nativeReceipt: { id: stepId } }),
 								})
 								await storage.sync()
 								assertActive()
-								const step = await projectStep(progress, request, signal)
+								const step = await projectStep(liveProgress, request, signal)
 								assertActive()
 								const record =
 									stepId === undefined
@@ -436,16 +452,118 @@ export const openSteppedHarness = (
 												}
 												await storage.sync()
 											}
+								let inlineChain: Promise<unknown> = Promise.resolve()
+								const inlineTool: InlineStepToolExecutor | undefined =
+									stepId === undefined
+										? undefined
+										: (call, callSignal) => {
+												const runInline = async (): Promise<InlineStepToolOutcome> => {
+													assertActive()
+													callSignal.throwIfAborted()
+													if (
+														toolLimitReached() ||
+														liveProgress.results.length >= transport.maximumCalls
+													) {
+														return { kind: "tool_limit" }
+													}
+													if (
+														!liveProgress.prompt.tools.some(({ name }) => name === call.name) ||
+														liveProgress.results.some(({ wire }) => wire.id === call.id)
+													) {
+														throw new Error(
+															"The harness requested an unavailable or repeated tool call.",
+														)
+													}
+													await alarm()
+													write({
+														status: "tool",
+														progress: liveProgress,
+														...carriedThinking(previousThinking),
+														call,
+													})
+													await storage.sync()
+													assertActive()
+													const savedDiscovery = legacyConnectorDeclarations(
+														liveProgress.prompt.tools,
+													).get(call.name)
+													const legacyDiscovery =
+														savedDiscovery === "ambiguous" ? undefined : savedDiscovery
+													const resolution = await tools.call(
+														request,
+														{
+															id: call.id,
+															name: call.name,
+															arguments: call.arguments,
+															...(legacyDiscovery === undefined ? {} : { legacyDiscovery }),
+														},
+														AbortSignal.any([signal, callSignal]),
+													)
+													assertActive()
+													if (toolLimitReached()) {
+														write({
+															status: "sending",
+															progress: liveProgress,
+															...carriedThinking(previousThinking),
+															nativeReceipt: { id: stepId },
+														})
+														await storage.sync()
+														return { kind: "tool_limit" }
+													}
+													if (resolution.kind === "paused") {
+														write({
+															status: "sending",
+															progress: liveProgress,
+															...carriedThinking(previousThinking),
+															nativeReceipt: { id: stepId },
+														})
+														await storage.sync()
+														return { kind: "paused" }
+													}
+													const wire = transport.toolResult(
+														call,
+														resolution.result,
+														resolution.truncated,
+														liveProgress.protocol,
+													)
+													liveProgress = {
+														...liveProgress,
+														results: [...liveProgress.results, { wire }],
+													}
+													write({
+														status: "sending",
+														progress: liveProgress,
+														...carriedThinking(previousThinking),
+														nativeReceipt: { id: stepId },
+													})
+													await storage.sync()
+													return {
+														kind: "result",
+														wire,
+														result: resolution.result,
+														...(resolution.truncated === undefined
+															? {}
+															: { truncated: resolution.truncated }),
+													}
+												}
+												const next = inlineChain.then(runInline, runInline)
+												inlineChain = next.then(
+													() => undefined,
+													() => undefined,
+												)
+												return next
+											}
 								response = await transport.exchange(
 									step,
 									request,
 									signal,
 									segment,
 									record,
-									progress.protocol,
+									liveProgress.protocol,
+									inlineTool,
 								)
 							}
 							assertActive()
+							if (toolLimitReached()) return finish(toolLimitFailure())
 							if ("ok" in response) {
 								if (
 									response.ok === true &&
@@ -458,12 +576,12 @@ export const openSteppedHarness = (
 								}
 								return finish(response)
 							}
-							if (progress.results.length >= transport.maximumCalls) {
+							if (liveProgress.results.length >= transport.maximumCalls) {
 								return finish(toolLimitFailure())
 							}
 							if (
-								!progress.prompt.tools.some(({ name }) => name === response.name) ||
-								progress.results.some(({ wire }) => wire.id === response.id)
+								!liveProgress.prompt.tools.some(({ name }) => name === response.name) ||
+								liveProgress.results.some(({ wire }) => wire.id === response.id)
 							) {
 								return finish(
 									error(
@@ -475,7 +593,7 @@ export const openSteppedHarness = (
 							const { thinking, ...call }: typeof ToolCallWithThinking.Type = response
 							cursor = write({
 								status: "tool",
-								progress,
+								progress: liveProgress,
 								...carriedThinking(combineThinking(previousThinking, thinking)),
 								call,
 							})

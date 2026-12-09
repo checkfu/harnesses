@@ -65,10 +65,116 @@ export type ToolAnnotations = typeof ToolAnnotations.Type
 export const PermissionSource = Schema.Literals(["configured", "default", "annotation", "method"])
 export type PermissionSource = typeof PermissionSource.Type
 
+export const ToolKind = Schema.Literals([
+	"read",
+	"search",
+	"write",
+	"execute",
+	"web",
+	"checkfu",
+	"other",
+])
+export type ToolKind = typeof ToolKind.Type
+
+const READ_TOOLS = new Set([
+	"read",
+	"read_file",
+	"read_image",
+	"view_image",
+	"view_file",
+	"view_file_outline",
+	"view_code_item",
+	"cat",
+	"ls",
+	"list_dir",
+	"list_files",
+	"copy_file",
+])
+const SEARCH_TOOLS = new Set([
+	"find",
+	"glob",
+	"grep",
+	"search",
+	"find_by_name",
+	"grep_search",
+	"ripgrep",
+	"list_code_definition_names",
+])
+const WRITE_TOOLS = new Set([
+	"write",
+	"write_file",
+	"write_to_file",
+	"edit",
+	"edit_file",
+	"replace_file_content",
+	"multi_replace_file_content",
+	"apply_patch",
+	"patch",
+	"delete",
+	"delete_file",
+	"notebookedit",
+])
+const EXECUTE_TOOLS = new Set([
+	"bash",
+	"shell",
+	"exec",
+	"exec_command",
+	"shell_command",
+	"run_command",
+	"local_shell",
+	"command_status",
+	"send_command_input",
+])
+const WEB_TOOLS = new Set([
+	"web_search",
+	"websearch",
+	"web_fetch",
+	"webfetch",
+	"search_web",
+	"read_url_content",
+	"google_search",
+])
+const CHECKFU_TOOLS = new Set([
+	"save_artifact",
+	"artifact_data",
+	"codemode",
+	"tool_search",
+	"subagent",
+	"checkfu_followups",
+	"memory_read",
+	"memory_write",
+	"memory_list",
+	"memory_delete",
+	"read_upload",
+	"read_artifact",
+	"copy_upload_to_workspace",
+])
+
+export const classifyToolKind = (name: string, mcpServerName?: string): ToolKind => {
+	if (mcpServerName !== undefined && mcpServerName !== "builtin") {
+		return "checkfu"
+	}
+	const lower = name.toLowerCase()
+	if (READ_TOOLS.has(lower)) return "read"
+	if (SEARCH_TOOLS.has(lower)) return "search"
+	if (WRITE_TOOLS.has(lower)) return "write"
+	if (EXECUTE_TOOLS.has(lower)) return "execute"
+	if (WEB_TOOLS.has(lower)) return "web"
+	if (CHECKFU_TOOLS.has(lower)) return "checkfu"
+	return "other"
+}
+
+export const UNATTENDED_APPROVAL_REFUSAL =
+	"This tool needs a person's approval and the Session is unattended. Continue without it and explain what you could not do."
+
+export const UNATTENDED_RESULT_REFUSAL =
+	"This tool needs a result from the owner and the Session is unattended. Continue without it and explain what you could not do."
+
 export const ToolUse = Schema.Struct({
 	type: Schema.Literal("tool_use"),
 	tool_use_id: ResourceId,
 	name: ResourceId,
+	tool_kind: Schema.optionalKey(ToolKind),
 	input: ToolInput,
 	truncated: Schema.optionalKey(Schema.Literal(true)),
 	mcp_server_name: Schema.optionalKey(McpServerName),

@@ -1,6 +1,6 @@
 {
 	"name": "@checkfu/harnesses",
-	"version": "0.0.46",
+	"version": "0.0.47",
 	"description": "Run Claude Code, Codex, OpenCode, DeepSeek, Pi, Antigravity, Grok Build, or your own agent harness on Cloudflare Workers with durable sessions.",
 	"keywords": [
 		"agent harness",
@@ -31,7 +31,6 @@
 		"examples/session-worker",
 		"Providers.md",
 		".dockerignore",
-		"container/Dockerfile",
 		"container/Sandbox.Dockerfile",
 		"container/package.json",
 		"container/bun.lock",
@@ -110,14 +109,6 @@
 		"./pi": {
 			"types": "./dist/Host/Pi.d.ts",
 			"import": "./dist/Host/Pi.js"
-		},
-		"./cloudflare-container": {
-			"types": "./dist/Harness/Native/CloudflareNativeContainer.d.ts",
-			"import": "./dist/Harness/Native/CloudflareNativeContainer.js"
-		},
-		"./native-container": {
-			"types": "./dist/Harness/Native/NativeContainer.d.ts",
-			"import": "./dist/Harness/Native/NativeContainer.js"
 		},
 		"./testing/openai-responses": {
 			"types": "./dist/Testing/OpenAIResponses.d.ts",

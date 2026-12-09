@@ -26,7 +26,7 @@ describe("the gate before a tool runs", () => {
 		const refusing = { custom_tools: "wait", approvals: "refuse" } as const
 		expect(gateDecision({ name: "mcp__docs__deploy" }, asks, refusing)).toMatchObject({
 			kind: "refuse",
-			message: expect.stringContaining("started by an automation"),
+			message: expect.stringContaining("Session is unattended"),
 		})
 		expect(gateDecision({ name: "mcp__docs__search" }, asks, refusing)).toEqual({ kind: "run" })
 	})

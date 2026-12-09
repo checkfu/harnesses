@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema"
 export interface NativeInputImageGuard {
 	readonly count: number
 	readonly prompt: string
+	readonly alternatePrompt?: string
 	readonly rejected: () => boolean
 	readonly reject: () => void
 }
@@ -58,11 +59,17 @@ const carriesImages = (request: unknown, guard: NativeInputImageGuard, dialect: 
 			guard.prompt.length > 0 &&
 			!parts.some((part) => {
 				const text = part["text"]
-				return (
-					part["type"] === shape.text &&
-					typeof text === "string" &&
-					(dialect === "chat" ? text.split("\n").includes(guard.prompt) : text === guard.prompt)
-				)
+				if (part["type"] !== shape.text || typeof text !== "string") return false
+				if (dialect === "chat") {
+					const lines = text.split("\n")
+					return (
+						lines.includes(guard.prompt) ||
+						(guard.alternatePrompt !== undefined &&
+							guard.alternatePrompt.length > 0 &&
+							lines.includes(guard.alternatePrompt))
+					)
+				}
+				return text === guard.prompt
 			})
 		)
 			return false

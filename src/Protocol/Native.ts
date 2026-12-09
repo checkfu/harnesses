@@ -119,6 +119,41 @@ export const NativeObservedTool = Schema.Struct({
 })
 export type NativeObservedTool = typeof NativeObservedTool.Type
 
+export const NativeInlineToolRequest = Schema.Struct({
+	...ToolCallFields,
+})
+export type NativeInlineToolRequest = typeof NativeInlineToolRequest.Type
+
+export const NativeInlineToolContentPart = Schema.Union([
+	Schema.Struct({
+		type: Schema.Literal("text"),
+		text: Schema.String,
+	}),
+	Schema.Struct({
+		type: Schema.Literal("image"),
+		data: Schema.String,
+		mimeType: Schema.String,
+	}),
+])
+export type NativeInlineToolContentPart = typeof NativeInlineToolContentPart.Type
+
+export const NativeInlineToolResponse = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal("result"),
+		text: Schema.String,
+		isError: Schema.Boolean,
+		truncated: Schema.optionalKey(Schema.Literal(true)),
+		content: Schema.optionalKey(Schema.Array(NativeInlineToolContentPart)),
+	}),
+	Schema.Struct({
+		kind: Schema.Literal("paused"),
+	}),
+	Schema.Struct({
+		kind: Schema.Literal("tool_limit"),
+	}),
+])
+export type NativeInlineToolResponse = typeof NativeInlineToolResponse.Type
+
 const NativeStepFields = {
 	turn: Schema.Int.check(Schema.isGreaterThan(0)),
 	model: NonEmpty,

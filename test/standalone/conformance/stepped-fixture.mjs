@@ -23,15 +23,65 @@ const parseSse = (text) => {
 }
 
 /**
+ * Calls the host relay's live inline Checkfu tool endpoint.
+ * @param {(request: Request) => Promise<Response>} relay
+ * @param {string} relayToken
+ * @param {{ readonly id: string; readonly name: string; readonly arguments: Record<string, import("effect/Schema").Json> }} call
+ * @param {AbortSignal} signal
+ */
+const executeInline = async (relay, relayToken, call, signal) => {
+	const response = await relay(
+		new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${relayToken}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify(call),
+			signal,
+		}),
+	)
+	if (response.status === 404) return { kind: "paused" }
+	if (!response.ok) throw new Error(`Inline tool call failed (${response.status}).`)
+	return /** @type {{ readonly kind: "result"; readonly text: string; readonly isError: boolean } | { readonly kind: "paused" | "tool_limit" }} */ (
+		await response.json()
+	)
+}
+
+/**
+ * @param {DurableObjectStorage} storage
+ * @param {string} key
+ * @returns {Array<Record<string, unknown>>}
+ */
+const loadStoredHistory = (storage, key) =>
+	/** @type {Array<Record<string, unknown>>} */ (storage.kv.get(key) ?? [])
+
+/**
+ * @param {DurableObjectStorage} storage
+ * @param {string} key
+ * @param {Array<Record<string, unknown>>} items
+ */
+const saveStoredHistory = (storage, key, items) => {
+	storage.kv.put(key, items)
+}
+
+/**
  * @param {import("@checkfu/harnesses/native-protocol").NativeStepRequest} step
  * @param {(request: Request) => Promise<Response>} relay
+ * @param {DurableObjectStorage} storage
  * @param {AbortSignal} signal
  * @returns {Promise<import("@checkfu/harnesses/native-protocol").NativeStepResult>}
  */
-const runCodexFixtureStep = async (step, relay, signal) => {
+const runCodexFixtureStep = async (step, relay, storage, signal) => {
 	const catalog = nativeToolAliases(step.tools)
 	const nameByAlias = new Map(catalog.map(({ name, alias }) => [alias, name]))
 	const aliasByName = new Map(catalog.map(({ name, alias }) => [name, alias]))
+	const threadId =
+		step.harness === "codex" && step.codexThreadId !== undefined
+			? step.codexThreadId
+			: "codex-conformance-thread"
+	const storageKey = `fixture:codex:${threadId}`
+	const persisted = loadStoredHistory(storage, storageKey)
 	const userContent = [
 		{ type: "input_text", text: step.input },
 		...(step.images ?? []).map(({ media_type, data }) => ({
@@ -39,87 +89,121 @@ const runCodexFixtureStep = async (step, relay, signal) => {
 			image_url: `data:${media_type};base64,${data}`,
 		})),
 	]
-	const input = [
-		...step.history.map(({ role, text }) => ({
-			type: "message",
-			role,
-			content: [{ type: role === "user" ? "input_text" : "output_text", text }],
-		})),
-		{ type: "message", role: "user", content: userContent },
-		...step.results.flatMap(({ id, name, arguments: args, text, isError }) => {
-			const alias = aliasByName.get(name) ?? name
-			return [
-				{ type: "function_call", call_id: id, name: alias, arguments: JSON.stringify(args) },
-				{
-					type: "function_call_output",
-					call_id: id,
-					output: isError ? `Tool error: ${text}` : text,
+	/** @type {Array<Record<string, unknown>>} */
+	const input =
+		persisted.length > 0 && step.results.length === 0
+			? [...persisted, { type: "message", role: "user", content: userContent }]
+			: [
+					...step.history.map(({ role, text }) => ({
+						type: "message",
+						role,
+						content: [{ type: role === "user" ? "input_text" : "output_text", text }],
+					})),
+					{ type: "message", role: "user", content: userContent },
+					...step.results.flatMap(({ id, name, arguments: args, text, isError }) => {
+						const alias = aliasByName.get(name) ?? name
+						return [
+							{ type: "function_call", call_id: id, name: alias, arguments: JSON.stringify(args) },
+							{
+								type: "function_call_output",
+								call_id: id,
+								output: isError ? `Tool error: ${text}` : text,
+							},
+						]
+					}),
+				]
+	for (;;) {
+		const response = await relay(
+			new Request(`${NATIVE_RELAY_ORIGIN}/v1/responses`, {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${step.relayToken}`,
+					"content-type": "application/json",
 				},
-			]
-		}),
-	]
-	const response = await relay(
-		new Request(`${NATIVE_RELAY_ORIGIN}/v1/responses`, {
-			method: "POST",
-			headers: {
-				authorization: `Bearer ${step.relayToken}`,
-				"content-type": "application/json",
-			},
-			body: JSON.stringify({
-				model: step.model,
-				stream: true,
-				instructions: step.instructions,
-				input,
-				tools: catalog.map(({ alias, description, parameters }) => ({
-					type: "function",
-					name: alias,
-					description,
-					parameters,
-				})),
+				body: JSON.stringify({
+					model: step.model,
+					stream: true,
+					instructions: step.instructions,
+					input,
+					tools: catalog.map(({ alias, description, parameters }) => ({
+						type: "function",
+						name: alias,
+						description,
+						parameters,
+					})),
+				}),
+				signal,
 			}),
-			signal,
-		}),
-	)
-	if (!response.ok) throw new Error(`Codex fixture relay failed with ${response.status}.`)
-	const events = parseSse(await response.text())
-	const completed = events.find((event) => event["type"] === "response.completed")
-	const responseObj = completed?.["response"]
-	const output =
-		typeof responseObj === "object" &&
-		responseObj !== null &&
-		Array.isArray(/** @type {Record<string, unknown>} */ (responseObj)["output"])
-			? /** @type {Array<Record<string, unknown>>} */ (
-					/** @type {Record<string, unknown>} */ (responseObj)["output"]
-				)
-			: []
-	const call = output.find((item) => item["type"] === "function_call")
-	if (
-		call !== undefined &&
-		typeof call["call_id"] === "string" &&
-		typeof call["name"] === "string" &&
-		typeof call["arguments"] === "string"
-	) {
-		const name = nameByAlias.get(call["name"])
-		if (name === undefined) throw new Error(`Unknown Codex alias ${call["name"]}.`)
-		return {
-			type: "tool_call",
-			id: call["call_id"],
-			name,
-			arguments: /** @type {Record<string, import("effect/Schema").Json>} */ (
-				JSON.parse(call["arguments"])
-			),
-		}
-	}
-	const message = output.find((item) => item["type"] === "message")
-	const content = Array.isArray(message?.["content"])
-		? /** @type {Array<Record<string, unknown>>} */ (message["content"])
-		: []
-	const text = content
-		.flatMap((part) =>
-			part["type"] === "output_text" && typeof part["text"] === "string" ? [part["text"]] : [],
 		)
-		.join("")
-	return { type: "reply", text }
+		if (!response.ok) throw new Error(`Codex fixture relay failed with ${response.status}.`)
+		const events = parseSse(await response.text())
+		const completed = events.find((event) => event["type"] === "response.completed")
+		const responseObj = completed?.["response"]
+		const output =
+			typeof responseObj === "object" &&
+			responseObj !== null &&
+			Array.isArray(/** @type {Record<string, unknown>} */ (responseObj)["output"])
+				? /** @type {Array<Record<string, unknown>>} */ (
+						/** @type {Record<string, unknown>} */ (responseObj)["output"]
+					)
+				: []
+		const call = output.find((item) => item["type"] === "function_call")
+		if (
+			call !== undefined &&
+			typeof call["call_id"] === "string" &&
+			typeof call["name"] === "string" &&
+			typeof call["arguments"] === "string"
+		) {
+			const name = nameByAlias.get(call["name"])
+			if (name === undefined) throw new Error(`Unknown Codex alias ${call["name"]}.`)
+			const args = /** @type {Record<string, import("effect/Schema").Json>} */ (
+				JSON.parse(call["arguments"])
+			)
+			const inline = await executeInline(
+				relay,
+				step.relayToken,
+				{ id: call["call_id"], name, arguments: args },
+				signal,
+			)
+			if (inline.kind === "result") {
+				input.push(
+					{
+						type: "function_call",
+						call_id: call["call_id"],
+						name: call["name"],
+						arguments: call["arguments"],
+					},
+					{
+						type: "function_call_output",
+						call_id: call["call_id"],
+						output: inline.isError ? `Tool error: ${inline.text}` : inline.text,
+					},
+				)
+				continue
+			}
+			return {
+				type: "tool_call",
+				id: call["call_id"],
+				name,
+				arguments: args,
+				codexThreadId: threadId,
+			}
+		}
+		const message = output.find((item) => item["type"] === "message")
+		const content = Array.isArray(message?.["content"])
+			? /** @type {Array<Record<string, unknown>>} */ (message["content"])
+			: []
+		const text = content
+			.flatMap((part) =>
+				part["type"] === "output_text" && typeof part["text"] === "string" ? [part["text"]] : [],
+			)
+			.join("")
+		saveStoredHistory(storage, storageKey, [
+			...input,
+			{ type: "message", role: "assistant", content: [{ type: "output_text", text }] },
+		])
+		return { type: "reply", text, codexThreadId: threadId }
+	}
 }
 
 /**
@@ -152,9 +236,30 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 		const parsed = await loaded.json()
 		if (Array.isArray(parsed)) saved = /** @type {Array<Record<string, unknown>>} */ (parsed)
 	}
+	const appendEntries = async (/** @type {Array<Record<string, unknown>>} */ entries) => {
+		if (sessionId === undefined || entries.length === 0) return
+		const appended = await relay(
+			new Request(`${NATIVE_RELAY_ORIGIN}/transcript/append`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({
+					key: { projectKey: "conformance", sessionId },
+					entries,
+				}),
+				signal,
+			}),
+		)
+		if (!appended.ok)
+			throw new Error(`Claude fixture transcript append failed (${appended.status}).`)
+	}
 	/** @type {Array<Record<string, unknown>>} */
-	let messages
-	if (saved.length === 0) {
+	const messages = saved.flatMap((entry) => {
+		const msg = entry["message"]
+		return typeof msg === "object" && msg !== null
+			? [/** @type {Record<string, unknown>} */ (msg)]
+			: []
+	})
+	if (step.results.length === 0) {
 		const userContent = [
 			...(step.input.length === 0 ? [] : [{ type: "text", text: step.input }]),
 			...(step.images ?? []).map(({ media_type, data }) => ({
@@ -162,115 +267,138 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 				source: { type: "base64", media_type, data },
 			})),
 		]
-		messages = [{ role: "user", content: userContent }]
-		if (sessionId !== undefined) {
-			const appended = await relay(
-				new Request(`${NATIVE_RELAY_ORIGIN}/transcript/append`, {
-					method: "POST",
-					headers,
-					body: JSON.stringify({
-						key: { projectKey: "conformance", sessionId },
-						entries: [{ uuid: "user-0", message: messages[0] }],
-					}),
-					signal,
-				}),
-			)
-			if (!appended.ok)
-				throw new Error(`Claude fixture transcript append failed (${appended.status}).`)
-		}
+		const userMsg = { role: "user", content: userContent }
+		messages.push(userMsg)
+		await appendEntries([{ uuid: `user-${saved.length}`, message: userMsg }])
 	} else {
-		const first = saved[0]?.["message"]
-		messages = [
-			...(typeof first === "object" && first !== null
-				? [/** @type {Record<string, unknown>} */ (first)]
-				: []),
-			...step.results.flatMap(({ id, name, arguments: args, text, isError }) => [
-				{
-					role: "assistant",
-					content: [{ type: "tool_use", id, name: aliasByName.get(name) ?? name, input: args }],
-				},
-				{
-					role: "user",
-					content: [{ type: "tool_result", tool_use_id: id, content: text, is_error: isError }],
-				},
-			]),
-		]
+		for (const { id, name, arguments: args, text, isError } of step.results) {
+			const assistantMsg = {
+				role: "assistant",
+				content: [{ type: "tool_use", id, name: aliasByName.get(name) ?? name, input: args }],
+			}
+			const resultMsg = {
+				role: "user",
+				content: [{ type: "tool_result", tool_use_id: id, content: text, is_error: isError }],
+			}
+			messages.push(assistantMsg, resultMsg)
+		}
 	}
-	const response = await relay(
-		new Request(`${NATIVE_RELAY_ORIGIN}/v1/messages`, {
-			method: "POST",
-			headers,
-			body: JSON.stringify({
-				model: step.model,
-				stream: true,
-				max_tokens: 1024,
-				system: step.instructions,
-				messages,
-				tools: catalog.map(({ alias, description, parameters }) => ({
-					name: `mcp__checkfu__${alias}`,
-					description,
-					input_schema: parameters,
-				})),
+	let entrySeq = saved.length + 1
+	for (;;) {
+		const response = await relay(
+			new Request(`${NATIVE_RELAY_ORIGIN}/v1/messages`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({
+					model: step.model,
+					stream: true,
+					max_tokens: 1024,
+					system: step.instructions,
+					messages,
+					tools: catalog.map(({ alias, description, parameters }) => ({
+						name: `mcp__checkfu__${alias}`,
+						description,
+						input_schema: parameters,
+					})),
+				}),
+				signal,
 			}),
-			signal,
-		}),
-	)
-	if (!response.ok) throw new Error(`Claude fixture relay failed with ${response.status}.`)
-	const events = parseSse(await response.text())
-	/** @type {string | undefined} */
-	let callId
-	/** @type {string | undefined} */
-	let callName
-	let callJson = ""
-	let text = ""
-	for (const event of events) {
-		if (event["type"] === "content_block_start") {
-			const block = /** @type {Record<string, unknown> | undefined} */ (event["content_block"])
-			if (
-				block?.["type"] === "tool_use" &&
-				typeof block["id"] === "string" &&
-				typeof block["name"] === "string"
-			) {
-				callId = block["id"]
-				callName = block["name"]
-				callJson = ""
-			}
-		} else if (event["type"] === "content_block_delta") {
-			const delta = /** @type {Record<string, unknown> | undefined} */ (event["delta"])
-			if (delta?.["type"] === "input_json_delta" && typeof delta["partial_json"] === "string") {
-				callJson += delta["partial_json"]
-			} else if (delta?.["type"] === "text_delta" && typeof delta["text"] === "string") {
-				text += delta["text"]
+		)
+		if (!response.ok) throw new Error(`Claude fixture relay failed with ${response.status}.`)
+		const events = parseSse(await response.text())
+		/** @type {string | undefined} */
+		let callId
+		/** @type {string | undefined} */
+		let callName
+		let callJson = ""
+		let text = ""
+		for (const event of events) {
+			if (event["type"] === "content_block_start") {
+				const block = /** @type {Record<string, unknown> | undefined} */ (event["content_block"])
+				if (
+					block?.["type"] === "tool_use" &&
+					typeof block["id"] === "string" &&
+					typeof block["name"] === "string"
+				) {
+					callId = block["id"]
+					callName = block["name"]
+					callJson = ""
+				}
+			} else if (event["type"] === "content_block_delta") {
+				const delta = /** @type {Record<string, unknown> | undefined} */ (event["delta"])
+				if (delta?.["type"] === "input_json_delta" && typeof delta["partial_json"] === "string") {
+					callJson += delta["partial_json"]
+				} else if (delta?.["type"] === "text_delta" && typeof delta["text"] === "string") {
+					text += delta["text"]
+				}
 			}
 		}
-	}
-	if (callId !== undefined && callName !== undefined) {
-		const name = nameByAlias.get(callName)
-		if (name === undefined) throw new Error(`Unknown Claude alias ${callName}.`)
-		return {
-			type: "tool_call",
-			id: callId,
-			name,
-			arguments: /** @type {Record<string, import("effect/Schema").Json>} */ (
+		if (callId !== undefined && callName !== undefined) {
+			const name = nameByAlias.get(callName)
+			if (name === undefined) throw new Error(`Unknown Claude alias ${callName}.`)
+			const args = /** @type {Record<string, import("effect/Schema").Json>} */ (
 				JSON.parse(callJson || "{}")
-			),
+			)
+			const inline = await executeInline(
+				relay,
+				step.relayToken,
+				{ id: callId, name, arguments: args },
+				signal,
+			)
+			if (inline.kind === "result") {
+				const assistantMsg = {
+					role: "assistant",
+					content: [{ type: "tool_use", id: callId, name: callName, input: args }],
+				}
+				const resultMsg = {
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: callId,
+							content: inline.text,
+							is_error: inline.isError,
+						},
+					],
+				}
+				messages.push(assistantMsg, resultMsg)
+				await appendEntries([
+					{ uuid: `inline-use-${entrySeq++}`, message: assistantMsg },
+					{ uuid: `inline-res-${entrySeq++}`, message: resultMsg },
+				])
+				continue
+			}
+			return {
+				type: "tool_call",
+				id: callId,
+				name,
+				arguments: args,
+			}
 		}
+		const assistantReply = { role: "assistant", content: [{ type: "text", text }] }
+		await appendEntries([{ uuid: `reply-${entrySeq++}`, message: assistantReply }])
+		return { type: "reply", text }
 	}
-	return { type: "reply", text }
 }
 
 /**
  * @param {import("@checkfu/harnesses/native-protocol").NativeStepRequest} step
  * @param {(request: Request) => Promise<Response>} relay
+ * @param {DurableObjectStorage} storage
  * @param {AbortSignal} signal
  * @returns {Promise<import("@checkfu/harnesses/native-protocol").NativeStepResult>}
  */
-const runChatFixtureStep = async (step, relay, signal) => {
+const runChatFixtureStep = async (step, relay, storage, signal) => {
 	const isAntigravity = step.harness === "antigravity"
 	const agCatalog = isAntigravity ? antigravityToolAliases(step.tools) : []
 	const agNameByAlias = new Map(
 		agCatalog.map(({ name, alias }) => [`${antigravityFunctionPrefix}${alias}`, name]),
 	)
+	const sessionKey = isAntigravity
+		? `fixture:ag:${step.harness === "antigravity" && step.antigravityConversationId ? step.antigravityConversationId : "ag-conformance-session"}`
+		: `fixture:grok:${step.harness === "grok-build" && step.grokSessionId ? step.grokSessionId : "grok-conformance-session"}`
+	const sessionId = isAntigravity ? "ag-conformance-session" : "grok-conformance-session"
+	const persisted = loadStoredHistory(storage, sessionKey)
 	const tools =
 		step.tools.length === 0
 			? undefined
@@ -293,7 +421,10 @@ const runChatFixtureStep = async (step, relay, signal) => {
 							},
 						},
 					]
-	const prompt = managedStepPrompt(step)
+	const prompt =
+		step.results.length === 0 && (persisted.length > 0 || step.history.length === 0)
+			? step.input
+			: managedStepPrompt(step)
 	const userContent =
 		step.images === undefined || step.images.length === 0
 			? prompt
@@ -304,69 +435,120 @@ const runChatFixtureStep = async (step, relay, signal) => {
 						image_url: { url: `data:${media_type};base64,${data}` },
 					})),
 				]
+	/** @type {Array<Record<string, unknown>>} */
+	const messages = [
+		...(step.instructions === "" ? [] : [{ role: "system", content: step.instructions }]),
+		...(step.results.length === 0 ? persisted : []),
+		{ role: "user", content: userContent },
+	]
 	const url = isAntigravity
 		? `${NATIVE_RELAY_ORIGIN}/model/${step.relayToken}/v1/chat/completions`
 		: `${NATIVE_RELAY_ORIGIN}/v1/chat/completions`
-	const response = await relay(
-		new Request(url, {
-			method: "POST",
-			headers: {
-				...(isAntigravity ? {} : { authorization: `Bearer ${step.relayToken}` }),
-				"content-type": "application/json",
-			},
-			body: JSON.stringify({
-				model: step.model,
-				stream: true,
-				messages: [
-					...(step.instructions === "" ? [] : [{ role: "system", content: step.instructions }]),
-					{ role: "user", content: userContent },
-				],
-				...(tools === undefined ? {} : { tools }),
+	for (;;) {
+		const response = await relay(
+			new Request(url, {
+				method: "POST",
+				headers: {
+					...(isAntigravity ? {} : { authorization: `Bearer ${step.relayToken}` }),
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({
+					model: step.model,
+					stream: true,
+					messages,
+					...(tools === undefined ? {} : { tools }),
+				}),
+				signal,
 			}),
-			signal,
-		}),
-	)
-	if (!response.ok) throw new Error(`${step.harness} fixture relay failed with ${response.status}.`)
-	const events = parseSse(await response.text())
-	let toolId = ""
-	let toolName = ""
-	let toolArgs = ""
-	let text = ""
-	for (const event of events) {
-		const choices = event["choices"]
-		if (!Array.isArray(choices)) continue
-		const choice = /** @type {Record<string, unknown> | undefined} */ (choices[0])
-		const delta = /** @type {Record<string, unknown> | undefined} */ (choice?.["delta"])
-		if (delta === undefined) continue
-		if (typeof delta["content"] === "string") text += delta["content"]
-		const toolCalls = delta["tool_calls"]
-		if (Array.isArray(toolCalls) && toolCalls.length > 0) {
-			const call = /** @type {Record<string, unknown>} */ (toolCalls[0])
-			if (typeof call["id"] === "string") toolId = call["id"]
-			const fn = /** @type {Record<string, unknown> | undefined} */ (call["function"])
-			if (typeof fn?.["name"] === "string") toolName += fn["name"]
-			if (typeof fn?.["arguments"] === "string") toolArgs += fn["arguments"]
-		}
-	}
-	if (toolName !== "") {
-		const parsed = /** @type {Record<string, import("effect/Schema").Json>} */ (
-			JSON.parse(toolArgs || "{}")
 		)
-		if (isAntigravity) {
-			const name = agNameByAlias.get(toolName)
-			if (name === undefined) throw new Error(`Unknown Antigravity alias ${toolName}.`)
-			return { type: "tool_call", id: toolId || crypto.randomUUID(), name, arguments: parsed }
+		if (!response.ok)
+			throw new Error(`${step.harness} fixture relay failed with ${response.status}.`)
+		const events = parseSse(await response.text())
+		let toolId = ""
+		let toolName = ""
+		let toolArgs = ""
+		let text = ""
+		for (const event of events) {
+			const choices = event["choices"]
+			if (!Array.isArray(choices)) continue
+			const choice = /** @type {Record<string, unknown> | undefined} */ (choices[0])
+			const delta = /** @type {Record<string, unknown> | undefined} */ (choice?.["delta"])
+			if (delta === undefined) continue
+			if (typeof delta["content"] === "string") text += delta["content"]
+			const toolCalls = delta["tool_calls"]
+			if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+				const call = /** @type {Record<string, unknown>} */ (toolCalls[0])
+				if (typeof call["id"] === "string") toolId = call["id"]
+				const fn = /** @type {Record<string, unknown> | undefined} */ (call["function"])
+				if (typeof fn?.["name"] === "string") toolName += fn["name"]
+				if (typeof fn?.["arguments"] === "string") toolArgs += fn["arguments"]
+			}
 		}
-		const name = typeof parsed["tool_name"] === "string" ? parsed["tool_name"] : toolName
-		const args =
-			typeof parsed["arguments"] === "object" &&
-			parsed["arguments"] !== null &&
-			!Array.isArray(parsed["arguments"])
-				? /** @type {Record<string, import("effect/Schema").Json>} */ (parsed["arguments"])
-				: {}
-		return { type: "tool_call", id: toolId || crypto.randomUUID(), name, arguments: args }
+		if (toolName !== "") {
+			const parsed = /** @type {Record<string, import("effect/Schema").Json>} */ (
+				JSON.parse(toolArgs || "{}")
+			)
+			const callId = toolId || crypto.randomUUID()
+			let logicalName
+			/** @type {Record<string, import("effect/Schema").Json>} */
+			let logicalArgs
+			if (isAntigravity) {
+				logicalName = agNameByAlias.get(toolName)
+				if (logicalName === undefined) throw new Error(`Unknown Antigravity alias ${toolName}.`)
+				logicalArgs = parsed
+			} else {
+				logicalName = typeof parsed["tool_name"] === "string" ? parsed["tool_name"] : toolName
+				logicalArgs =
+					typeof parsed["arguments"] === "object" &&
+					parsed["arguments"] !== null &&
+					!Array.isArray(parsed["arguments"])
+						? /** @type {Record<string, import("effect/Schema").Json>} */ (parsed["arguments"])
+						: {}
+			}
+			const inline = await executeInline(
+				relay,
+				step.relayToken,
+				{ id: callId, name: logicalName, arguments: logicalArgs },
+				signal,
+			)
+			if (inline.kind === "result") {
+				messages.push(
+					{
+						role: "assistant",
+						content: null,
+						tool_calls: [
+							{
+								id: callId,
+								type: "function",
+								function: { name: toolName, arguments: toolArgs },
+							},
+						],
+					},
+					{ role: "tool", tool_call_id: callId, content: inline.text },
+				)
+				continue
+			}
+			return {
+				type: "tool_call",
+				id: callId,
+				name: logicalName,
+				arguments: logicalArgs,
+				...(isAntigravity
+					? { antigravityConversationId: sessionId }
+					: { grokSessionId: sessionId }),
+			}
+		}
+		const savedWithoutSystem = [
+			...messages.filter((msg) => msg["role"] !== "system"),
+			{ role: "assistant", content: text },
+		]
+		saveStoredHistory(storage, sessionKey, savedWithoutSystem)
+		return {
+			type: "reply",
+			text,
+			...(isAntigravity ? { antigravityConversationId: sessionId } : { grokSessionId: sessionId }),
+		}
 	}
-	return { type: "reply", text }
 }
 
 /**
@@ -393,7 +575,7 @@ export const conformanceSteppedSessionOptions = (host, harness, baseUrl, relay) 
 					env: { OPENAI_API_KEY: "fixture-model-key" },
 					baseUrlOverrides: { openai: baseUrl },
 				},
-				nativeStep: (step, signal) => runCodexFixtureStep(step, relay, signal),
+				nativeStep: (step, signal) => runCodexFixtureStep(step, relay, host.state.storage, signal),
 			}
 		case "claude-code":
 			return {
@@ -414,7 +596,7 @@ export const conformanceSteppedSessionOptions = (host, harness, baseUrl, relay) 
 					env: { OPENROUTER_API_KEY: "fixture-model-key" },
 					baseUrlOverrides: { openrouter: baseUrl },
 				},
-				nativeStep: (step, signal) => runChatFixtureStep(step, relay, signal),
+				nativeStep: (step, signal) => runChatFixtureStep(step, relay, host.state.storage, signal),
 			}
 	}
 }

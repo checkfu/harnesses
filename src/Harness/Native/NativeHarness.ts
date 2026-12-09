@@ -3,6 +3,9 @@ import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../../Protocol
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
 import { nativeStepReceiptToken, NativeStepImagesUnsupported } from "../../Protocol/Native.ts"
 import type {
+	NativeInlineToolContentPart,
+	NativeInlineToolRequest,
+	NativeInlineToolResponse,
 	NativeObservedTool,
 	NativeStepDispatch,
 	NativeStepRequest,
@@ -107,31 +110,20 @@ export const openNativeHarness = (options: {
 	readonly toolLimitReached?: SteppedHarnessContext["toolLimitReached"]
 	readonly restoreWorkspace: ReturnType<typeof makeHarnessToolActions>["restoreWorkspace"]
 	readonly stepToolImages?: ReturnType<typeof makeHarnessToolActions>["stepToolImages"]
-	/** Optional G2 native colocation settings (enabled for SandboxMachine-colocated turns). */
+	readonly nativeWorkspaceDir?: string
 	readonly g2Native?: {
-		readonly enabled: boolean
+		readonly enabled?: boolean
 		readonly workspaceDir?: string
 		readonly allowWebSearch?: boolean
 	}
 }): HarnessTurnDriver => {
 	const { storage } = options.ctx
-	const claudeG2Enabled =
-		options.harness === "claude-code" &&
-		options.g2Native?.enabled === true &&
-		options.first.repliesOnly !== true
-	const codexG2Enabled =
-		options.harness === "codex" &&
-		options.g2Native?.enabled === true &&
-		options.first.repliesOnly !== true
-	const grokG2Enabled =
-		options.harness === "grok-build" &&
-		options.g2Native?.enabled === true &&
-		options.first.repliesOnly !== true
-	const antigravityG2Enabled =
-		options.harness === "antigravity" &&
-		options.g2Native?.enabled === true &&
-		options.first.repliesOnly !== true
-	const g2Enabled = claudeG2Enabled || codexG2Enabled || grokG2Enabled || antigravityG2Enabled
+	const g2Enabled = options.first.repliesOnly !== true
+	const claudeG2Enabled = options.harness === "claude-code" && g2Enabled
+	const codexG2Enabled = options.harness === "codex" && g2Enabled
+	const grokG2Enabled = options.harness === "grok-build" && g2Enabled
+	const antigravityG2Enabled = options.harness === "antigravity" && g2Enabled
+	const workspaceDir = options.nativeWorkspaceDir ?? options.g2Native?.workspaceDir ?? "/workspace"
 	const observedByOperation = new Map<string, ObservedToolLedger>()
 	const ledgerFor = (operation: string, turn: number): ObservedToolLedger => {
 		const existing = observedByOperation.get(operation)
@@ -220,7 +212,7 @@ export const openNativeHarness = (options: {
 				is_error: result.isError,
 				...(truncated === undefined ? {} : { truncated }),
 			}),
-			exchange: async (prompt, turn, signal, segment, recordReceipt) => {
+			exchange: async (prompt, turn, signal, segment, recordReceipt, _protocol, inlineTool) => {
 				await options.relay.recoverUsage()
 				signal.throwIfAborted()
 				if (
@@ -281,6 +273,7 @@ export const openNativeHarness = (options: {
 				const existingAntigravitySession = antigravityG2Enabled
 					? persistentAntigravitySession()
 					: undefined
+				const allowWebSearch = turn.allowWebSearch ?? options.g2Native?.allowWebSearch === true
 				const engine =
 					options.harness === "claude-code"
 						? claudeG2Enabled
@@ -288,10 +281,8 @@ export const openNativeHarness = (options: {
 									harness: options.harness,
 									nativeSession: existingPersistentSession ?? crypto.randomUUID(),
 									nativeTools: true as const,
-									...(options.g2Native?.workspaceDir === undefined
-										? {}
-										: { workspaceDir: options.g2Native.workspaceDir }),
-									allowWebSearch: options.g2Native?.allowWebSearch === true,
+									workspaceDir,
+									allowWebSearch,
 									...(existingPersistentSession !== undefined
 										? { resumeNativeSession: true as const }
 										: {}),
@@ -304,10 +295,8 @@ export const openNativeHarness = (options: {
 							? {
 									harness: options.harness,
 									nativeTools: true as const,
-									...(options.g2Native?.workspaceDir === undefined
-										? {}
-										: { workspaceDir: options.g2Native.workspaceDir }),
-									allowWebSearch: options.g2Native?.allowWebSearch === true,
+									workspaceDir,
+									allowWebSearch,
 									...(existingCodexThread === undefined
 										? {}
 										: { codexThreadId: existingCodexThread }),
@@ -316,10 +305,8 @@ export const openNativeHarness = (options: {
 								? {
 										harness: options.harness,
 										nativeTools: true as const,
-										...(options.g2Native?.workspaceDir === undefined
-											? {}
-											: { workspaceDir: options.g2Native.workspaceDir }),
-										allowWebSearch: options.g2Native?.allowWebSearch === true,
+										workspaceDir,
+										allowWebSearch,
 										...(existingGrokSession === undefined
 											? {}
 											: { grokSessionId: existingGrokSession }),
@@ -328,10 +315,8 @@ export const openNativeHarness = (options: {
 									? {
 											harness: options.harness,
 											nativeTools: true as const,
-											...(options.g2Native?.workspaceDir === undefined
-												? {}
-												: { workspaceDir: options.g2Native.workspaceDir }),
-											allowWebSearch: options.g2Native?.allowWebSearch === true,
+											workspaceDir,
+											allowWebSearch,
 											...(existingAntigravitySession === undefined
 												? {}
 												: { antigravityConversationId: existingAntigravitySession }),
@@ -376,6 +361,35 @@ export const openNativeHarness = (options: {
 									completion = outcome
 								},
 							}
+				const executeTool =
+					inlineTool === undefined || !g2Enabled
+						? undefined
+						: async (
+								call: NativeInlineToolRequest,
+								callSignal: AbortSignal,
+							): Promise<NativeInlineToolResponse> => {
+								const outcome = await inlineTool(
+									{ type: "tool_call", id: call.id, name: call.name, arguments: call.arguments },
+									callSignal,
+								)
+								if (outcome.kind !== "result") {
+									return outcome
+								}
+								const projected = toolContent(turn, [outcome.wire]).get(outcome.wire.id)
+								const content: ReadonlyArray<NativeInlineToolContentPart> | undefined =
+									projected?.content.map((part) =>
+										part.type === "image"
+											? { type: "image" as const, data: part.data, mimeType: part.mimeType }
+											: { type: "text" as const, text: part.text },
+									)
+								return {
+									kind: "result",
+									text: outcome.wire.text,
+									isError: outcome.wire.is_error,
+									...(outcome.wire.truncated === true ? { truncated: true as const } : {}),
+									...(content === undefined || content.length === 0 ? {} : { content }),
+								}
+							}
 				const lease: NativeLease = options.relay.open({
 					step: { ...common, ...engine },
 					storedSession: "nativeSession" in engine ? engine.nativeSession : undefined,
@@ -385,6 +399,7 @@ export const openNativeHarness = (options: {
 					...(images === undefined ? {} : { inputImageCount: images.length }),
 					signal,
 					...(receipt === undefined ? {} : { receipt }),
+					...(executeTool === undefined ? {} : { executeTool }),
 					...(observedLedger === undefined ? {} : { recordObservedTool }),
 					startPreview: () => options.startPreview?.(turn.operationId),
 					observed: (count) =>

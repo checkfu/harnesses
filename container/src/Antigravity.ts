@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { executeInlineCheckfuTool } from "./InlineTool.ts"
 import { runManagedStep } from "./ManagedStep.ts"
 import { toolSchemaUri } from "./StepMcp.ts"
 import {
@@ -222,6 +223,10 @@ export const runAntigravityStep = async (
 		let completedConversationId: string | undefined
 		let observedTools: ReadonlyArray<typeof NativeObservedTool.Type> = []
 		const canResume = step.results.length === 0 && conversationId !== undefined
+		const directPrompt =
+			step.results.length === 0 && (conversationId !== undefined || step.history.length === 0)
+				? step.input
+				: undefined
 		const outcome = await runManagedStep(
 			step,
 			signal,
@@ -274,6 +279,15 @@ export const runAntigravityStep = async (
 			},
 			tools,
 			lazyTools,
+			{
+				...(observedToolRelay === undefined
+					? {}
+					: {
+							execute: (call, callSignal) =>
+								executeInlineCheckfuTool(observedToolRelay, call, callSignal),
+						}),
+				...(directPrompt === undefined ? {} : { prompt: directPrompt }),
+			},
 		)
 		if (outcome.type === "reply") {
 			return {

@@ -625,11 +625,33 @@ export const makeNativeDispatch = (
 ) => {
 	let meteringFailure: "budget" | "accounting" | undefined
 	let inFlight = false
+	let inFlightDone: Promise<void> = Promise.resolve()
 	let credentialRejected = false
 	const active = () => scope.active() && scope.inputImages?.rejected() !== true
+	const waitForTurn = async (signal: AbortSignal): Promise<boolean> => {
+		while (inFlight && scope.allowNativeTools === true) {
+			if (!active() || signal.aborted) {
+				return false
+			}
+			const aborted = new Promise<void>((resolve) => {
+				if (signal.aborted) {
+					resolve()
+					return
+				}
+				signal.addEventListener("abort", () => resolve(), { once: true })
+			})
+			await Promise.race([inFlightDone, aborted])
+		}
+		return active() && !signal.aborted
+	}
 	return async ({ signal, fetchUpstream, stream }: NativeDispatch): Promise<Response> => {
 		if (!active()) {
 			return new Response(null, { status: 403 })
+		}
+		if (inFlight && scope.allowNativeTools === true) {
+			if (!(await waitForTurn(signal))) {
+				return new Response(null, { status: 403 })
+			}
 		}
 		if (meteringFailure === "budget") {
 			return modelSpendRefusalResponse()
@@ -641,6 +663,12 @@ export const makeNativeDispatch = (
 			return new Response(null, { status: 409 })
 		}
 		inFlight = true
+		const turnDone = Promise.withResolvers<void>()
+		inFlightDone = turnDone.promise
+		const release = () => {
+			inFlight = false
+			turnDone.resolve()
+		}
 		const session_id = scope.session
 		const request_id = crypto.randomUUID()
 		const record = scope.record
@@ -657,7 +685,7 @@ export const makeNativeDispatch = (
 			await scope.checkpoint(cancelled)
 			if (!active() || signal.aborted) {
 				await record.settle(cancelled)
-				inFlight = false
+				release()
 				return new Response(null, { status: 403 })
 			}
 			await record.begin({
@@ -669,7 +697,7 @@ export const makeNativeDispatch = (
 				pricing_json: JSON.stringify(scope.pricing),
 			})
 		} catch (error) {
-			inFlight = false
+			release()
 			if (isModelSpendRefused(error)) {
 				meteringFailure = "budget"
 				return modelSpendRefusalResponse()
@@ -705,7 +733,7 @@ export const makeNativeDispatch = (
 					throw error
 				})
 				.finally(() => {
-					inFlight = false
+					release()
 				}))
 		if (!active() || signal.aborted) {
 			await settle()

@@ -5,8 +5,6 @@
 			"entry": [
 				"src/Alchemy.ts",
 				"src/ContainerImage.ts",
-				"src/Harness/Native/CloudflareNativeContainer.ts",
-				"src/Harness/Native/NativeContainer.ts",
 				"src/Host/Mcp.ts",
 				"src/Host/OpenApi.ts",
 				"src/Host/Pi.ts",

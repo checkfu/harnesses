@@ -101,8 +101,14 @@ const fixture = (inlineImages = false) => {
 }
 
 it.each([
-	["confirmation", "This tool needs a person's approval and the Session is unattended."],
-	["result", "This tool needs a result from the owner and the Session is unattended."],
+	[
+		"confirmation",
+		"This tool needs a person's approval and the Session is unattended. Continue without it and explain what you could not do.",
+	],
+	[
+		"result",
+		"This tool needs a result from the owner and the Session is unattended. Continue without it and explain what you could not do.",
+	],
 ] as const)("journals an unattended %s refusal before executing a tool", async (awaits, text) => {
 	const { open, snapshot, calls } = fixture()
 	const execute = vi.fn(async () => result)
@@ -844,7 +850,13 @@ it("records a tool without an MCP server under its own name", async () => {
 	await open().invoke(request, search, tool, signal())
 	const events = open().events(request)
 	expect(events).toEqual([
-		{ type: "tool_use", tool_use_id: "tu_1_1", name: "codemode", input: search.arguments },
+		{
+			type: "tool_use",
+			tool_use_id: "tu_1_1",
+			name: "codemode",
+			tool_kind: "checkfu",
+			input: search.arguments,
+		},
 		{ type: "tool_result", tool_use_id: "tu_1_1", content: result.content, is_error: false },
 	])
 	expect(events.every(isToolEvent)).toBe(true)
@@ -1079,7 +1091,14 @@ it("reopens a completed workspace receipt and bounds its public input and result
 		result: { isError: true },
 	})
 	expect(open().events(request)).toEqual([
-		{ type: "tool_use", tool_use_id: "tu_1_1", name: "write", input: {}, truncated: true },
+		{
+			type: "tool_use",
+			tool_use_id: "tu_1_1",
+			name: "write",
+			tool_kind: "write",
+			input: {},
+			truncated: true,
+		},
 		{ type: "tool_result", tool_use_id: "tu_1_1", content: large.content, is_error: false },
 	])
 })
@@ -1096,7 +1115,13 @@ it("restores a previously reserved workspace result once under its original ID",
 	actions.restoreWorkspace(request, 1, call, result, true)
 	open(state).restoreWorkspace(request, 1, call, { ...result, isError: true })
 	expect(open(state).events(request)).toEqual([
-		{ type: "tool_use", tool_use_id: "tu_1_1", name: "lookup", input: call.arguments },
+		{
+			type: "tool_use",
+			tool_use_id: "tu_1_1",
+			name: "lookup",
+			tool_kind: "other",
+			input: call.arguments,
+		},
 		{
 			type: "tool_result",
 			tool_use_id: "tu_1_1",
@@ -1291,7 +1316,11 @@ it.each([
 			kind: "result",
 			result: {
 				isError: true,
-				content: [{ text: "This tool needs a person's approval and the Session is unattended." }],
+				content: [
+					{
+						text: "This tool needs a person's approval and the Session is unattended. Continue without it and explain what you could not do.",
+					},
+				],
 			},
 		})
 	}

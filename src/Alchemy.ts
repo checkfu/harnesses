@@ -7,8 +7,6 @@ import type {
 import { harnessWorkerdPlugins } from "./Workerd.ts"
 import * as Effect from "effect/Effect"
 
-export { makeNativeContainer } from "./Harness/Native/NativeContainer.ts"
-
 const withTransport = <Context extends SourceContext>(context: Context): Context => {
 	const options: WorkerProps["build"] = context.extraOptions
 	return {
