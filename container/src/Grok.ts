@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, readdirSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -27,10 +27,18 @@ const EPHEMERAL_GROK_STATE_ENTRIES = [
 	"README.md",
 ] as const
 
+const hasPrebuiltGrokRuntime = (): boolean => {
+	try {
+		return readdirSync(PREBUILT_GROK_RUNTIME_DIR).some((entry) =>
+			existsSync(join(PREBUILT_GROK_RUNTIME_DIR, entry, ".unpacked")),
+		)
+	} catch {
+		return false
+	}
+}
+
 const grokRuntimeDir = (): string =>
-	existsSync(PREBUILT_GROK_RUNTIME_DIR)
-		? PREBUILT_GROK_RUNTIME_DIR
-		: join(tmpdir(), "checkfu-grok-runtime")
+	hasPrebuiltGrokRuntime() ? PREBUILT_GROK_RUNTIME_DIR : join(tmpdir(), "checkfu-grok-runtime")
 
 const cleanEphemeralGrokState = async (profile: string): Promise<void> => {
 	await Promise.all(
