@@ -89,6 +89,7 @@ interface StepTransport {
 		receipt?: (outcome: NativeStepReceipt) => Promise<void>,
 		protocol?: CustomStepProtocol,
 		inlineTool?: InlineStepToolExecutor,
+		onInlineContinuationDispatch?: (toolResultId: string) => void,
 	) => Promise<StepOutcome>
 	readonly toolResult: (
 		call: ToolCall,
@@ -453,9 +454,10 @@ export const openSteppedHarness = (
 												await storage.sync()
 											}
 								const initialResultCount = liveProgress.results.length
+								const dispatchedToolResults = new Set<string>()
 								let inlineChain: Promise<unknown> = Promise.resolve()
 								const inlineStatus: {
-									state: "idle" | "running" | "result" | "paused" | "tool_limit"
+									state: "idle" | "paused" | "tool_limit"
 									call: ToolCall | undefined
 								} = { state: "idle", call: undefined }
 								const inlineTool: InlineStepToolExecutor | undefined =
@@ -481,8 +483,8 @@ export const openSteppedHarness = (
 														)
 													}
 													await alarm()
-													inlineStatus.call = call
-													inlineStatus.state = "running"
+													assertActive()
+													inlineStatus.state = "idle"
 													write({
 														status: "tool",
 														progress: liveProgress,
@@ -522,6 +524,7 @@ export const openSteppedHarness = (
 														return { kind: "tool_limit" }
 													}
 													if (resolution.kind === "paused") {
+														inlineStatus.call = call
 														inlineStatus.state = "paused"
 														write({
 															status: "sending",
@@ -542,7 +545,6 @@ export const openSteppedHarness = (
 														...liveProgress,
 														results: [...liveProgress.results, { wire }],
 													}
-													inlineStatus.state = "result"
 													write({
 														status: "sending",
 														progress: liveProgress,
@@ -574,15 +576,14 @@ export const openSteppedHarness = (
 									record,
 									liveProgress.protocol,
 									inlineTool,
+									(id) => {
+										dispatchedToolResults.add(id)
+									},
 								)
-								// If an inline tool call is still in flight when the container step
-								// transport fails (e.g. worker shutdown or container restart), wait for
-								// the inline execution to settle or preserve the durable "tool" cursor
-								// instead of clobbering it with native_harness_unavailable.
-								if (inlineStatus.state === "running" || read()?.status === "tool") {
-									await inlineChain
-									assertActive()
-								}
+								// The closed native relay admits no new inline calls. Drain work already
+								// queued, including calls that have yet to write their tool cursor.
+								await inlineChain
+								assertActive()
 								const afterInline = read()
 								if (afterInline?.status === "tool") {
 									cursor = afterInline
@@ -607,6 +608,13 @@ export const openSteppedHarness = (
 										break
 									}
 									if (liveProgress.results.length > initialResultCount) {
+										const latestResult = liveProgress.results.at(-1)
+										if (
+											latestResult !== undefined &&
+											dispatchedToolResults.has(latestResult.wire.id)
+										) {
+											return finish(interruptedTurn)
+										}
 										cursor = ready(liveProgress, previousThinking)
 										break
 									}

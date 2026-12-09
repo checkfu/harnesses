@@ -92,6 +92,7 @@ interface Lease {
 		}
 	>
 	readonly noteLatestToolResultId: (id: string) => void
+	readonly onInlineContinuationDispatch?: (toolResultId: string) => void
 	readonly recordObservedTool?: (tool: typeof NativeObservedTool.Type) => void
 	readonly tools: ReturnType<typeof nativeToolAliases>
 }
@@ -297,7 +298,8 @@ export const makeNativeRelay = (options: {
 					: undefined
 			const deduplicateResumedHistory =
 				lease.step.harness === "claude-code" && lease.step.resumeNativeSession === true
-			let latestToolResultId = lease.step.results.at(-1)?.id
+			const previousToolResultId = lease.step.results.at(-1)?.id
+			let latestToolResultId = previousToolResultId
 			const stepResults =
 				lease.step.harness === "claude-code" && lease.step.results.length > 0
 					? lease.step.results.flatMap((result) => {
@@ -354,6 +356,11 @@ export const makeNativeRelay = (options: {
 				active: () => admitted?.token === token && !lease.signal.aborted,
 				signal: lease.signal,
 				checkpoint: receipts.checkpoint,
+				onDispatch: (toolResultId) => {
+					if (toolResultId !== undefined && toolResultId !== previousToolResultId) {
+						lease.onInlineContinuationDispatch?.(toolResultId)
+					}
+				},
 				record: {
 					begin: record.begin,
 					settle: receipts.settle,

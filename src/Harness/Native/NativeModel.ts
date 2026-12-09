@@ -62,6 +62,7 @@ export interface NativeModelScope {
 	readonly signal: AbortSignal
 	readonly record: ModelUsageRecorder
 	readonly checkpoint: (receipt: SettleUsageInput) => Promise<void>
+	readonly onDispatch?: (toolResultId: string | undefined) => void
 	readonly observed: (usage: Pick<SettleUsageInput, "input_tokens" | "output_tokens">) => void
 	readonly rejectedCredential?: () => void
 	readonly startResponse?: () => {
@@ -725,6 +726,10 @@ export const makeNativeDispatch = (
 		return active() && !signal.aborted
 	}
 	return async ({ signal, fetchUpstream, stream }: NativeDispatch): Promise<Response> => {
+		const toolResultId =
+			typeof scope.latestToolResultId === "function"
+				? scope.latestToolResultId()
+				: scope.latestToolResultId
 		if (!active()) {
 			return new Response(null, { status: 403 })
 		}
@@ -827,6 +832,7 @@ export const makeNativeDispatch = (
 			}
 			// A crash after this checkpoint leaves the provider's result unknown.
 			dispatched = true
+			scope.onDispatch?.(toolResultId)
 			const upstream = await fetchUpstream()
 			if (upstream.status === 401) {
 				credentialRejected = true

@@ -214,7 +214,16 @@ export const openNativeHarness = (options: {
 				is_error: result.isError,
 				...(truncated === undefined ? {} : { truncated }),
 			}),
-			exchange: async (prompt, turn, signal, segment, recordReceipt, _protocol, inlineTool) => {
+			exchange: async (
+				prompt,
+				turn,
+				signal,
+				segment,
+				recordReceipt,
+				_protocol,
+				inlineTool,
+				onInlineContinuationDispatch,
+			) => {
 				await options.relay.recoverUsage()
 				signal.throwIfAborted()
 				if (
@@ -406,6 +415,7 @@ export const openNativeHarness = (options: {
 					signal,
 					...(receipt === undefined ? {} : { receipt }),
 					...(executeTool === undefined ? {} : { executeTool }),
+					...(onInlineContinuationDispatch === undefined ? {} : { onInlineContinuationDispatch }),
 					...(observedLedger === undefined ? {} : { recordObservedTool }),
 					startPreview: () => options.startPreview?.(turn.operationId),
 					observed: (count) =>
