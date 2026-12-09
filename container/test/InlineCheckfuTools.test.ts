@@ -91,8 +91,11 @@ describe("inline Checkfu tools in container runner", () => {
 		}
 		assert.equal(directManagedPrompt(step, false), step.input)
 		assert.equal(directManagedPrompt(step, true), step.input)
-		assert.equal(directManagedPrompt(withImages, false), undefined)
-		assert.equal(directManagedPrompt(withImages, true), undefined)
+		for (const tools of [withImages.tools, []]) {
+			const input = { ...withImages, tools }
+			assert.equal(directManagedPrompt(input, false), undefined)
+			assert.equal(directManagedPrompt(input, true), undefined)
+		}
 	})
 
 	it("executes multiple auto-approved Checkfu MCP tools inline in one engine invocation", async () => {

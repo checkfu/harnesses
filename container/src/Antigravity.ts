@@ -186,9 +186,7 @@ export const runAntigravityStep = async (
 					save_directory: saveDir,
 					instructions: step.instructions,
 					prompt:
-						conversationId === undefined && step.history.length > 0
-							? managedStepPrompt(step)
-							: step.input,
+						directManagedPrompt(step, conversationId !== undefined) ?? managedStepPrompt(step),
 					...(step.images === undefined ? {} : { images: step.images }),
 					...(hasCheckfuTools ? { mcp_url: mcpUrl, mcp_token: mcpToken } : {}),
 					lazy_tools: lazyTools,

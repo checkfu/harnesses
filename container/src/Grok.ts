@@ -224,7 +224,7 @@ export const runGrokStep = async (
 		const disabledOption = disabledBuiltins === undefined ? {} : { disabledBuiltins }
 		if (step.tools.length === 0) {
 			const inputPrompt =
-				sessionId === undefined && step.history.length > 0 ? managedStepPrompt(step) : step.input
+				directManagedPrompt(step, sessionId !== undefined) ?? managedStepPrompt(step)
 			const promptText =
 				step.instructions !== "" && sessionId === undefined
 					? `${step.instructions}\n\n${inputPrompt}`
