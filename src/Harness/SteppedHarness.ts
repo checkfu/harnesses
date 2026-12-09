@@ -452,7 +452,12 @@ export const openSteppedHarness = (
 												}
 												await storage.sync()
 											}
+								const initialResultCount = liveProgress.results.length
 								let inlineChain: Promise<unknown> = Promise.resolve()
+								const inlineStatus: {
+									state: "idle" | "running" | "result" | "paused" | "tool_limit"
+									call: ToolCall | undefined
+								} = { state: "idle", call: undefined }
 								const inlineTool: InlineStepToolExecutor | undefined =
 									stepId === undefined
 										? undefined
@@ -464,6 +469,7 @@ export const openSteppedHarness = (
 														toolLimitReached() ||
 														liveProgress.results.length >= transport.maximumCalls
 													) {
+														inlineStatus.state = "tool_limit"
 														return { kind: "tool_limit" }
 													}
 													if (
@@ -475,6 +481,8 @@ export const openSteppedHarness = (
 														)
 													}
 													await alarm()
+													inlineStatus.call = call
+													inlineStatus.state = "running"
 													write({
 														status: "tool",
 														progress: liveProgress,
@@ -488,6 +496,9 @@ export const openSteppedHarness = (
 													).get(call.name)
 													const legacyDiscovery =
 														savedDiscovery === "ambiguous" ? undefined : savedDiscovery
+													// Pass the turn abort signal (not the container HTTP request signal)
+													// so a transient container disconnect does not abort an in-flight
+													// durable MCP call owned by the Durable Object.
 													const resolution = await tools.call(
 														request,
 														{
@@ -496,10 +507,11 @@ export const openSteppedHarness = (
 															arguments: call.arguments,
 															...(legacyDiscovery === undefined ? {} : { legacyDiscovery }),
 														},
-														AbortSignal.any([signal, callSignal]),
+														signal,
 													)
 													assertActive()
 													if (toolLimitReached()) {
+														inlineStatus.state = "tool_limit"
 														write({
 															status: "sending",
 															progress: liveProgress,
@@ -510,6 +522,7 @@ export const openSteppedHarness = (
 														return { kind: "tool_limit" }
 													}
 													if (resolution.kind === "paused") {
+														inlineStatus.state = "paused"
 														write({
 															status: "sending",
 															progress: liveProgress,
@@ -529,6 +542,7 @@ export const openSteppedHarness = (
 														...liveProgress,
 														results: [...liveProgress.results, { wire }],
 													}
+													inlineStatus.state = "result"
 													write({
 														status: "sending",
 														progress: liveProgress,
@@ -561,6 +575,42 @@ export const openSteppedHarness = (
 									liveProgress.protocol,
 									inlineTool,
 								)
+								// If an inline tool call is still in flight when the container step
+								// transport fails (e.g. worker shutdown or container restart), wait for
+								// the inline execution to settle or preserve the durable "tool" cursor
+								// instead of clobbering it with native_harness_unavailable.
+								if (inlineStatus.state === "running" || read()?.status === "tool") {
+									await inlineChain
+									assertActive()
+								}
+								const afterInline = read()
+								if (afterInline?.status === "tool") {
+									cursor = afterInline
+									break
+								}
+								if (
+									"ok" in response &&
+									!response.ok &&
+									response.error._tag === "TurnFailed" &&
+									response.error.error_type === "native_harness_unavailable"
+								) {
+									if (inlineStatus.state === "tool_limit" || toolLimitReached()) {
+										return finish(toolLimitFailure())
+									}
+									if (inlineStatus.state === "paused" && inlineStatus.call !== undefined) {
+										cursor = write({
+											status: "tool",
+											progress: liveProgress,
+											...carriedThinking(previousThinking),
+											call: inlineStatus.call,
+										})
+										break
+									}
+									if (liveProgress.results.length > initialResultCount) {
+										cursor = ready(liveProgress, previousThinking)
+										break
+									}
+								}
 							}
 							assertActive()
 							if (toolLimitReached()) return finish(toolLimitFailure())

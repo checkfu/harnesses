@@ -453,3 +453,156 @@ await it(
 		}
 	},
 )
+
+await it(
+	"Claude Code aborts without a second model call on inline tool transport failure and recovers via fallbackPrompt when SessionStore lacks the tool_use",
+	{ timeout: 90_000 },
+	async () => {
+		const model = "claude-sonnet-4-6"
+		const token = "g2-claude-recover-token"
+		const sessionId = randomUUID()
+		const fixture = await mkdtemp(join(tmpdir(), "checkfu-claude-recover-"))
+		const workspaceDir = join(fixture, "workspace")
+		const homeDir = join(fixture, "home")
+		await mkdir(workspaceDir, { recursive: true })
+		await mkdir(homeDir, { recursive: true })
+
+		const emptyTranscript: SessionStore = {
+			append: async () => {},
+			load: async () => null,
+		}
+
+		let modelTurns = 0
+		let phase: "crash" | "recover" = "crash"
+		const server = createServer((request, response) => {
+			void (async () => {
+				assert.equal(request.headers.authorization, `Bearer ${token}`)
+				const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+				if (pathname === "/mcp" && request.method === "GET") {
+					response.writeHead(405).end()
+					return
+				}
+				const raw = await text(request)
+				const body = decodeJson(raw)
+				if (pathname === "/mcp") {
+					if (body["id"] === undefined) {
+						response.writeHead(202).end()
+						return
+					}
+					const method = body["method"]
+					if (method === "initialize") {
+						sendJson(response, {
+							jsonrpc: "2.0",
+							id: body["id"],
+							result: {
+								protocolVersion: "2025-03-26",
+								capabilities: { tools: {} },
+								serverInfo: { name: "checkfu", version: "1" },
+							},
+						})
+						return
+					}
+					if (method === "tools/list") {
+						sendJson(response, {
+							jsonrpc: "2.0",
+							id: body["id"],
+							result: {
+								tools: [
+									{
+										name: "cf0_slow",
+										description: "Checkfu tool slow.",
+										inputSchema: { type: "object", properties: {} },
+									},
+								],
+							},
+						})
+						return
+					}
+					sendJson(response, { jsonrpc: "2.0", id: body["id"], result: {} })
+					return
+				}
+				if (pathname === "/checkfu-tool" && request.method === "POST") {
+					response.writeHead(502).end()
+					return
+				}
+				assert.equal(pathname, "/v1/messages")
+				modelTurns += 1
+				if (phase === "crash") {
+					streamAnthropic(response, model, {
+						kind: "tool_use",
+						id: "toolu_slow_crash",
+						name: "mcp__checkfu__cf0_slow",
+						input: {},
+					})
+					return
+				}
+				assert.ok(raw.includes("Run the slow job."))
+				streamAnthropic(response, model, { kind: "text", text: "Recovered after crash." })
+			})()
+		})
+
+		server.listen(0, "127.0.0.1")
+		await once(server, "listening")
+		const address = server.address()
+		assert.ok(address !== null && typeof address !== "string")
+		const relay = { origin: `http://127.0.0.1:${address.port}`, token }
+		const toolAliases = new Map([["cf0_slow", "slow"]])
+
+		try {
+			await assert.rejects(() =>
+				runClaudeStep({
+					cwd: workspaceDir,
+					model,
+					instructions: "Call slow once.",
+					sessionId,
+					resume: false,
+					input: { type: "prompt", text: "Run the slow job." },
+					relay,
+					toolAliases,
+					transcript: emptyTranscript,
+					signal: AbortSignal.timeout(60_000),
+					nativeMode: {
+						workspaceDir,
+						allowWebSearch: false,
+						homeDir,
+						mcpMode: "defer",
+					},
+				}),
+			)
+			// PreToolUse must abort on inline failure rather than sending a spurious 2nd model request.
+			assert.equal(modelTurns, 1)
+
+			phase = "recover"
+			const recovered = await runClaudeStep({
+				cwd: workspaceDir,
+				model,
+				instructions: "Call slow once.",
+				sessionId,
+				resume: true,
+				fallbackPrompt: { text: "Run the slow job." },
+				input: {
+					type: "tool_result",
+					id: "toolu_slow_crash",
+					alias: "cf0_slow",
+					arguments: {},
+				},
+				relay,
+				toolAliases,
+				transcript: emptyTranscript,
+				signal: AbortSignal.timeout(60_000),
+				nativeMode: {
+					workspaceDir,
+					allowWebSearch: false,
+					homeDir,
+					mcpMode: "defer",
+				},
+			})
+			assert.equal(recovered.type, "reply")
+			assert.equal(recovered.text, "Recovered after crash.")
+			assert.equal(modelTurns, 2)
+		} finally {
+			server.close()
+			await rm(fixture, { recursive: true, force: true })
+		}
+	},
+)

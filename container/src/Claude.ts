@@ -8,12 +8,13 @@ import type {
 	SDKResultSuccess,
 	SDKUserMessage,
 	SessionStore,
+	SessionStoreEntry,
 } from "@anthropic-ai/claude-agent-sdk"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
 import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
@@ -66,6 +67,10 @@ export interface ClaudeStepRequest {
 				readonly arguments: Schema.JsonObject
 		  }
 	readonly relay: { readonly origin: string; readonly token: string }
+	readonly fallbackPrompt?: {
+		readonly text: string
+		readonly images?: ReadonlyArray<HarnessImage>
+	}
 	readonly toolAliases: ReadonlyMap<string, string>
 	readonly transcript: SessionStore
 	readonly signal: AbortSignal
@@ -109,6 +114,32 @@ const serializeToolOutput = (value: unknown): string => {
 	}
 }
 
+const hasPendingToolUse = (
+	entries: ReadonlyArray<SessionStoreEntry> | null,
+	toolUseId: string,
+): boolean => {
+	if (entries === null || entries.length === 0) return false
+	let foundUse = false
+	for (const entry of entries) {
+		const record: unknown = entry
+		if (!Predicate.isObject(record)) continue
+		const message = record["message"]
+		if (!Predicate.isObject(message)) continue
+		const content = message["content"]
+		if (!Array.isArray(content)) continue
+		for (const block of content) {
+			if (!Predicate.isObject(block)) continue
+			if (block["type"] === "tool_use" && block["id"] === toolUseId) {
+				foundUse = true
+			}
+			if (block["type"] === "tool_result" && block["tool_use_id"] === toolUseId) {
+				return false
+			}
+		}
+	}
+	return foundUse
+}
+
 export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeStepResult> => {
 	const {
 		cwd,
@@ -130,15 +161,36 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		? claudeDisabledNativeTools(nativeMode.disabledBuiltins)
 		: new Set<string>()
 	signal.throwIfAborted()
+	if (request.input.type === "tool_result" && !resume) {
+		throw new NativeEngineFailure({ reason: "claude_replay_missing" })
+	}
+	let effectiveResume = resume
+	let effectiveInput: ClaudeStepRequest["input"] = request.input
+	if (request.input.type === "tool_result" && resume && request.fallbackPrompt !== undefined) {
+		const resolvedCwd = await realpath(effectiveCwd).catch(() => effectiveCwd)
+		const projectKey = resolvedCwd.replace(/[^a-zA-Z0-9]/g, "-")
+		const saved = await transcript.load({ projectKey, sessionId })
+		if (!hasPendingToolUse(saved, request.input.id)) {
+			// A crash mid-inline-tool leaves SessionStore without the deferred tool_use entry.
+			// Restart the turn cleanly; the relay injects the recovered tool_use/tool_result pair.
+			effectiveResume = false
+			effectiveInput = {
+				type: "prompt",
+				text: request.fallbackPrompt.text,
+				...(request.fallbackPrompt.images === undefined
+					? {}
+					: { images: request.fallbackPrompt.images }),
+			}
+		}
+	}
 	// A deferred resume has no new user message. Keep stdin open for the SDK
 	// to answer hook requests while Claude restores the earlier turn.
 	const finished = Promise.withResolvers<void>()
-	const input = request.input
 	const prompt =
-		input.type === "prompt" && (input.images?.length ?? 0) === 0
-			? input.text
+		effectiveInput.type === "prompt" && (effectiveInput.images?.length ?? 0) === 0
+			? effectiveInput.text
 			: (async function* (): AsyncGenerator<SDKUserMessage> {
-					if (input.type === "prompt") {
+					if (effectiveInput.type === "prompt") {
 						yield {
 							type: "user",
 							session_id: sessionId,
@@ -146,8 +198,10 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 							message: {
 								role: "user",
 								content: [
-									...(input.text.length === 0 ? [] : [{ type: "text" as const, text: input.text }]),
-									...(input.images ?? []).map(({ media_type, data }) => ({
+									...(effectiveInput.text.length === 0
+										? []
+										: [{ type: "text" as const, text: effectiveInput.text }]),
+									...(effectiveInput.images ?? []).map(({ media_type, data }) => ({
 										type: "image" as const,
 										source: { type: "base64" as const, media_type, data },
 									})),
@@ -157,9 +211,6 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 					}
 					await finished.promise
 				})()
-	if (request.input.type === "tool_result" && !resume) {
-		throw new NativeEngineFailure({ reason: "claude_replay_missing" })
-	}
 	const configDir = await mkdtemp(join(tmpdir(), "checkfu-claude-"))
 	const abortController = new AbortController()
 	const abort = () => abortController.abort(signal.reason)
@@ -203,7 +254,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 			alias: input.tool_name.slice(toolPrefix.length),
 			arguments: decodeToolArguments(input.tool_input),
 		}
-		const supplied = request.input
+		const supplied = effectiveInput
 		if (supplied.type === "tool_result" && call.id === supplied.id) {
 			// Resume only the same deferred call. The relay returns its retained result.
 			if (
@@ -243,13 +294,20 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
 		}
 		if (isG2Native) {
-			const inline = await executeInlineCheckfuTool(
-				relay,
-				{ id: call.id, name, arguments: call.arguments },
-				signal,
-			)
-			if (inline.kind === "result") {
-				return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
+			try {
+				const inline = await executeInlineCheckfuTool(
+					relay,
+					{ id: call.id, name, arguments: call.arguments },
+					signal,
+				)
+				if (inline.kind === "result") {
+					return {
+						hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" },
+					}
+				}
+			} catch {
+				refused = "engine_failure"
+				return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "defer" } }
 			}
 		}
 		called = call
@@ -294,7 +352,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		const options: Options = {
 			abortController,
 			cwd: effectiveCwd,
-			...(resume ? { resume: sessionId } : { sessionId }),
+			...(effectiveResume ? { resume: sessionId } : { sessionId }),
 			model,
 			...(effort === undefined ? {} : { effort }),
 			...(isG2Native
@@ -335,10 +393,11 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 								url: new URL("/mcp", relay.origin).href,
 								headers: { Authorization: `Bearer ${relay.token}` },
 								alwaysLoad: true,
+								timeout: 360_000,
 							},
 						},
 			hooks: {
-				PreToolUse: [{ hooks: [beforeTool] }],
+				PreToolUse: [{ hooks: [beforeTool], timeout: 360 }],
 				...(isG2Native
 					? {
 							PostToolUse: [{ hooks: [afterTool] }],
@@ -409,7 +468,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		if (result.is_error || result.session_id !== sessionId) {
 			throw new NativeEngineFailure({ reason: "claude_rejected_result" })
 		}
-		if (request.input.type === "tool_result" && !replayed) {
+		if (effectiveInput.type === "tool_result" && !replayed) {
 			throw new NativeEngineFailure({ reason: "claude_replay_missing" })
 		}
 		if (result.stop_reason === "tool_deferred") {

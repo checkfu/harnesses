@@ -199,4 +199,68 @@ describe("inline Checkfu tools in container runner", () => {
 			await relay.close()
 		}
 	})
+
+	it("routes inline Checkfu tool calls through HTTP_PROXY with Basic auth and respects NO_PROXY", async () => {
+		const proxiedRequests: Array<{
+			url: string
+			proxyAuth: string | undefined
+			host: string | undefined
+		}> = []
+		const proxy = createServer(async (request, response) => {
+			proxiedRequests.push({
+				url: request.url ?? "",
+				proxyAuth: request.headers["proxy-authorization"],
+				host: request.headers.host,
+			})
+			for await (const _chunk of request) {
+				// Drain request body
+			}
+			response.writeHead(200, { "content-type": "application/json" })
+			response.end(JSON.stringify({ kind: "result", text: "via-proxy", isError: false }))
+		})
+		proxy.listen(0, "127.0.0.1")
+		await once(proxy, "listening")
+		const address = proxy.address()
+		if (address === null || typeof address === "string") {
+			throw new Error("Expected numeric proxy port")
+		}
+		const directRelay = await startMockRelay(() => ({
+			kind: "result",
+			text: "direct-no-proxy",
+			isError: false,
+		}))
+		try {
+			const proxyUrl = `http://sess_123:secret-token@127.0.0.1:${address.port}`
+			const viaProxy = await executeInlineCheckfuTool(
+				{ origin: "http://checkfu.internal", token: "relay-tok" },
+				{ id: "call_proxy_1", name: "mcp__srv__echo", arguments: { text: "hi" } },
+				new AbortController().signal,
+				{ HTTP_PROXY: proxyUrl, NO_PROXY: "127.0.0.1,localhost" },
+			)
+			assert.deepEqual(viaProxy, { kind: "result", text: "via-proxy", isError: false })
+			assert.equal(proxiedRequests.length, 1)
+			assert.equal(proxiedRequests[0]?.url, "http://checkfu.internal/checkfu-tool")
+			assert.equal(proxiedRequests[0]?.host, "checkfu.internal")
+			assert.equal(
+				proxiedRequests[0]?.proxyAuth,
+				`Basic ${Buffer.from("sess_123:secret-token").toString("base64")}`,
+			)
+
+			const bypassed = await executeInlineCheckfuTool(
+				{ origin: directRelay.origin, token: "relay-tok" },
+				{ id: "call_direct_1", name: "mcp__srv__echo", arguments: {} },
+				new AbortController().signal,
+				{ HTTP_PROXY: proxyUrl, NO_PROXY: "127.0.0.1,localhost" },
+			)
+			assert.deepEqual(bypassed, { kind: "result", text: "direct-no-proxy", isError: false })
+			assert.equal(proxiedRequests.length, 1)
+			assert.equal(directRelay.received.length, 1)
+		} finally {
+			await directRelay.close()
+			await new Promise<void>((resolve, reject) => {
+				proxy.close((error) => (error ? reject(error) : resolve()))
+				proxy.closeAllConnections()
+			})
+		}
+	})
 })
