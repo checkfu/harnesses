@@ -84,9 +84,9 @@ export interface AlternateSessionOptions {
 		readonly fetch?: typeof fetch
 	}
 	readonly nativeStep?: (step: NativeStepDispatch, signal: AbortSignal) => Promise<NativeStepResult>
-	/** Optional G2 native colocation settings for container harnesses (Claude Code, Codex, Grok Build, Antigravity). */
+	readonly nativeWorkspaceDir?: string
 	readonly g2Native?: {
-		readonly enabled: boolean
+		readonly enabled?: boolean
 		readonly workspaceDir?: string
 		readonly allowWebSearch?: boolean
 	}
@@ -323,6 +323,9 @@ export const makeAlternateSession = (
 							...(hasInlineToolImages(first) ? { stepToolImages: actions.stepToolImages } : {}),
 							relay,
 							send,
+							...(options.nativeWorkspaceDir === undefined
+								? {}
+								: { nativeWorkspaceDir: options.nativeWorkspaceDir }),
 							...(options.g2Native === undefined ? {} : { g2Native: options.g2Native }),
 							toolLimitReached: toolLimit.reached,
 							history: (request) => alternate.history(request),

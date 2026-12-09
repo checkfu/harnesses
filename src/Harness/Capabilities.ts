@@ -2,7 +2,20 @@ import { PI_DEFAULT_MAX_OUTPUT_TOKENS } from "../Pi/PiContextBudget.ts"
 import type { AgentHarness } from "../Protocol/HarnessIds.ts"
 import { MAX_TOOL_CALLS_PER_TURN } from "../Protocol/Limits.ts"
 
+export type HarnessHost = "durable-object" | "sandbox" | "endpoint"
+
+export interface NativeHarnessCapabilities {
+	readonly tools: boolean
+	readonly skills: "native" | "prompt"
+	readonly instructions: "native" | "prompt"
+	readonly web: "none" | "provider" | "local" | "both"
+	readonly subagents: boolean
+}
+
 export interface HarnessCapability {
+	readonly host: HarnessHost
+	readonly native: NativeHarnessCapabilities
+	readonly detachedWait: "exact" | "note"
 	readonly images: {
 		/** These input paths also require a model that accepts images. */
 		readonly user: boolean
@@ -15,7 +28,7 @@ export interface HarnessCapability {
 	readonly effort: false | "model" | "engine" | "endpoint" | "chat-gateway"
 	/** Whether a final reply can include model reasoning text. */
 	readonly reasoningText: boolean
-	/** Whether ordinary tools proposed in the same model response can run concurrently. */
+	/** Whether ordinary Checkfu tools proposed in the same model response can run concurrently. */
 	readonly parallelTools: boolean | "unverified"
 	/** Threshold for the tool-call policy described by toolCallOverflow. */
 	readonly toolCallsPerTurn: number
@@ -37,6 +50,15 @@ const toolLimit = {
 
 const stepped = {
 	...toolLimit,
+	host: "endpoint" as const,
+	native: {
+		tools: false,
+		skills: "prompt" as const,
+		instructions: "prompt" as const,
+		web: "none" as const,
+		subagents: false,
+	},
+	detachedWait: "exact" as const,
 	images: { user: false, toolResult: false, mcp: "inline-for-vision-model" },
 	subagents: false,
 	reasoningText: false,
@@ -48,12 +70,16 @@ const stepped = {
 
 const native = {
 	...stepped,
+	host: "sandbox" as const,
+	crossTurnToolHistory: true,
 	images: { ...stepped.images, user: true, toolResult: true },
 	reasoningText: true,
 } as const
 
 const alternate = {
 	...toolLimit,
+	host: "durable-object" as const,
+	detachedWait: "exact" as const,
 	subagents: false,
 	reasoningText: false,
 	crossTurnToolHistory: true,
@@ -64,6 +90,15 @@ const alternate = {
 export const harnessCapabilities = {
 	pi: {
 		...toolLimit,
+		host: "durable-object",
+		native: {
+			tools: true,
+			skills: "prompt",
+			instructions: "prompt",
+			web: "none",
+			subagents: true,
+		},
+		detachedWait: "exact",
 		images: { user: true, toolResult: true, mcp: "inline-for-vision-model" },
 		subagents: true,
 		effort: "model",
@@ -75,6 +110,13 @@ export const harnessCapabilities = {
 	},
 	deepseek: {
 		...alternate,
+		native: {
+			tools: true,
+			skills: "native",
+			instructions: "prompt",
+			web: "local",
+			subagents: false,
+		},
 		images: { user: true, toolResult: true, mcp: "inline-for-vision-model" },
 		effort: "model",
 		reasoningText: true,
@@ -84,6 +126,13 @@ export const harnessCapabilities = {
 	},
 	opencode: {
 		...alternate,
+		native: {
+			tools: true,
+			skills: "native",
+			instructions: "prompt",
+			web: "local",
+			subagents: false,
+		},
 		images: { user: true, toolResult: true, mcp: "inline-for-vision-model" },
 		effort: "engine",
 		reasoningText: true,
@@ -96,10 +145,54 @@ export const harnessCapabilities = {
 		effort: "endpoint",
 		outputCap: { kind: "endpoint", managedModelMaximumTokens: 1_024 },
 	},
-	codex: { ...native, effort: "engine" },
-	"claude-code": { ...native, effort: "engine" },
-	antigravity: { ...native, effort: "chat-gateway" },
-	"grok-build": { ...native, effort: "chat-gateway" },
+	codex: {
+		...native,
+		native: {
+			tools: true,
+			skills: "native",
+			instructions: "native",
+			web: "provider",
+			subagents: false,
+		},
+		detachedWait: "note",
+		effort: "engine",
+	},
+	"claude-code": {
+		...native,
+		native: {
+			tools: true,
+			skills: "native",
+			instructions: "native",
+			web: "both",
+			subagents: true,
+		},
+		detachedWait: "exact",
+		effort: "engine",
+	},
+	antigravity: {
+		...native,
+		native: {
+			tools: true,
+			skills: "native",
+			instructions: "native",
+			web: "provider",
+			subagents: false,
+		},
+		detachedWait: "note",
+		effort: "chat-gateway",
+	},
+	"grok-build": {
+		...native,
+		native: {
+			tools: true,
+			skills: "native",
+			instructions: "native",
+			web: "provider",
+			subagents: false,
+		},
+		detachedWait: "note",
+		effort: "chat-gateway",
+	},
 } as const satisfies Readonly<Record<AgentHarness, HarnessCapability>>
 
 /** Effort field used on the Antigravity and Grok Build Chat Completions routes. */

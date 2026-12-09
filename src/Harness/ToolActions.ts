@@ -8,6 +8,8 @@ import {
 	ResourceId,
 	ToolAnnotations,
 	ToolTitle,
+	UNATTENDED_APPROVAL_REFUSAL,
+	UNATTENDED_RESULT_REFUSAL,
 } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { TOOL_IMAGE_METADATA_CHARS } from "../Protocol/ImageInput.ts"
@@ -81,10 +83,10 @@ const unattendedBlock = (request: HarnessTurnRequest, awaits: ManagedTool["await
 		request.unattended !== undefined &&
 		request.unattended.approvals !== "wait"
 	) {
-		return "This tool needs a person's approval and the Session is unattended."
+		return UNATTENDED_APPROVAL_REFUSAL
 	}
 	if (awaits === "result" && request.unattended?.custom_tools === "refuse") {
-		return "This tool needs a result from the owner and the Session is unattended."
+		return UNATTENDED_RESULT_REFUSAL
 	}
 	return undefined
 }

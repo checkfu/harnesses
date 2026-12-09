@@ -634,7 +634,7 @@ describe("an operation that waits on a custom tool", () => {
 			if (attendance.approvals !== "wait") {
 				expect(outcome).toMatchObject({
 					ok: true,
-					reply: { text: expect.stringContaining("started by an automation") },
+					reply: { text: expect.stringContaining("Session is unattended") },
 				})
 				expect(executed).toEqual([])
 				return

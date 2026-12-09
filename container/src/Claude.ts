@@ -23,6 +23,7 @@ import {
 	reportObservedTool,
 	runtimeCaEnv,
 } from "./HarnessEnv.ts"
+import { executeInlineCheckfuTool } from "./InlineTool.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const claudeCodeVersion = "2.1.332"
@@ -240,6 +241,16 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		if (called !== undefined) {
 			refused = "claude_parallel_tool"
 			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
+		}
+		if (isG2Native) {
+			const inline = await executeInlineCheckfuTool(
+				relay,
+				{ id: call.id, name, arguments: call.arguments },
+				signal,
+			)
+			if (inline.kind === "result") {
+				return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
+			}
 		}
 		called = call
 		return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "defer" } }

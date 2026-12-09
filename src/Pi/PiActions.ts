@@ -8,6 +8,8 @@ import {
 	ResourceId,
 	ToolAnnotations,
 	ToolTitle,
+	UNATTENDED_APPROVAL_REFUSAL,
+	UNATTENDED_RESULT_REFUSAL,
 } from "../Protocol/SessionFields.ts"
 import type { Unattended } from "../Protocol/SessionFields.ts"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
@@ -158,7 +160,7 @@ export const gateDecision = (
 	if (attendance !== undefined && attendance.approvals !== "wait") {
 		return {
 			kind: "refuse",
-			message: `${mcp.tool} needs a person's approval. This session was started by an automation. Continue without the tool and explain what you could not do.`,
+			message: UNATTENDED_APPROVAL_REFUSAL,
 		}
 	}
 	if (call.parent !== undefined) {
@@ -198,8 +200,7 @@ const tooLarge = (name: string) =>
 const denial = (message: string) =>
 	message.length === 0 ? "The user denied this call." : `The user denied this call: ${message}`
 
-const NOBODY_ANSWERS =
-	"This tool needs a result from the owner's application. This session was started by an automation. Continue without the tool and explain what you could not do."
+const NOBODY_ANSWERS = UNATTENDED_RESULT_REFUSAL
 
 const TURN_FULL = `This turn has recorded ${MAX_TOOL_CALLS_PER_TURN} tool calls, its limit, so a call that waits for an answer cannot start in it. Finish the turn; the call can be made in the next one.`
 

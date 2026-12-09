@@ -1,5 +1,9 @@
 export { chatGatewayEffortFormat, harnessCapabilities } from "../Harness/Capabilities.ts"
-export type { HarnessCapability } from "../Harness/Capabilities.ts"
+export type {
+	HarnessCapability,
+	HarnessHost,
+	NativeHarnessCapabilities,
+} from "../Harness/Capabilities.ts"
 export { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
 export { canonicalSessionOf, conversationName } from "../Harness/RuntimeConversation.ts"
 export { MAX_HARNESS_TOOL_IMAGE_CHARS, toolImageWireSize } from "../Protocol/ImageInput.ts"
@@ -65,10 +69,14 @@ export {
 	ModelUsage,
 	ToolEvent,
 	ToolInput,
+	ToolKind,
 	ToolResult,
 	ToolResultText,
 	ToolUse,
+	UNATTENDED_APPROVAL_REFUSAL,
+	UNATTENDED_RESULT_REFUSAL,
 	Unattended,
+	classifyToolKind,
 } from "../Protocol/SessionFields.ts"
 export { truncateText } from "../Protocol/TextBounds.ts"
 export { boundToolEvents, toolUseId, toolUseOf, turnCalls } from "../Protocol/ToolEventBounds.ts"

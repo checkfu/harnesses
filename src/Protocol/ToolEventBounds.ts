@@ -6,6 +6,7 @@ import {
 	MAX_TOOL_INPUT_JSON_LENGTH,
 	MAX_TOOL_TITLE_LENGTH,
 	MAX_TURN_PUBLISHED_TOOL_TEXT_LENGTH,
+	classifyToolKind,
 } from "./SessionFields.ts"
 import type {
 	PermissionSource,
@@ -205,6 +206,7 @@ export const boundToolEvents = (
 							type: "tool_use",
 							tool_use_id,
 							name: clampName(mcp?.tool ?? call.name),
+							tool_kind: classifyToolKind(mcp?.tool ?? call.name, mcp?.server),
 							input: fits ? input : {},
 							...(fits && call.truncated !== true ? {} : { truncated: true as const }),
 							...(mcp === undefined ? {} : { mcp_server_name: mcp.server }),

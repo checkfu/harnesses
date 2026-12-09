@@ -9,6 +9,9 @@ import {
 	NATIVE_RELAY_ORIGIN,
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_STEP_RECEIPT_HEADER,
+	NativeInlineToolContentPart,
+	NativeInlineToolRequest,
+	NativeInlineToolResponse,
 	NativeObservedTool,
 	NativeStepWireResult,
 	NativeTranscriptAppend,
@@ -77,11 +80,25 @@ interface Lease {
 		readonly record: (result: NativeStepResult) => Promise<void>
 	}
 	readonly checkfuMcp?: ReturnType<typeof createCheckfuMcpHandler>
+	readonly executeTool?: (
+		call: typeof NativeInlineToolRequest.Type,
+		signal: AbortSignal,
+	) => Promise<typeof NativeInlineToolResponse.Type>
+	readonly inlineMcpResults: Map<
+		string,
+		{
+			readonly content: ReadonlyArray<typeof NativeInlineToolContentPart.Type>
+			readonly isError: boolean
+		}
+	>
 	readonly recordObservedTool?: (tool: typeof NativeObservedTool.Type) => void
 	readonly tools: ReturnType<typeof nativeToolAliases>
 }
 
 const decodeAppend = Schema.decodeUnknownSync(Schema.fromJsonString(NativeTranscriptAppend))
+const decodeInlineTool = Schema.decodeUnknownSync(Schema.fromJsonString(NativeInlineToolRequest), {
+	onExcessProperty: "error",
+})
 const decodeObservedTool = Schema.decodeUnknownSync(Schema.fromJsonString(NativeObservedTool), {
 	onExcessProperty: "error",
 })
@@ -154,13 +171,23 @@ const mcp = async (request: Request, lease: Lease, current: () => boolean) => {
 		})),
 	}))
 	server.setRequestHandler("tools/call", ({ params }) => {
+		if (!current() || !isCall(params)) {
+			throw new ProtocolError(ProtocolErrorCode.InvalidParams, "No retained result for this call")
+		}
+		const callId = params._meta["claudecode/toolUseId"]
+		const inline = lease.inlineMcpResults.get(callId)
+		if (inline !== undefined) {
+			lease.inlineMcpResults.delete(callId)
+			return {
+				content: [...inline.content],
+				isError: inline.isError,
+			}
+		}
 		const result = lease.step.results.at(-1)
 		if (
-			!current() ||
 			result === undefined ||
-			!isCall(params) ||
 			!lease.tools.some(({ alias, name }) => alias === params.name && name === result.name) ||
-			params._meta["claudecode/toolUseId"] !== result.id ||
+			callId !== result.id ||
 			!Equal.equals(result.arguments, params.arguments ?? {})
 		) {
 			throw new ProtocolError(ProtocolErrorCode.InvalidParams, "No retained result for this call")
@@ -216,7 +243,7 @@ export const makeNativeRelay = (options: {
 				await receipts.recover()
 			}
 		},
-		open: (lease: Omit<Lease, "token" | "fetchModel" | "tools">) => {
+		open: (lease: Omit<Lease, "token" | "fetchModel" | "tools" | "inlineMcpResults">) => {
 			if (admitted !== undefined) {
 				throw new Error("The native engine already has an admitted step.")
 			}
@@ -289,6 +316,9 @@ export const makeNativeRelay = (options: {
 									lease.binding.format === "chat-completions"
 										? managedStepPrompt(lease.step)
 										: lease.step.input,
+								...(lease.binding.format === "chat-completions"
+									? { alternatePrompt: lease.step.input }
+									: {}),
 								rejected: () => imagesRejected,
 								reject: () => {
 									imagesRejected = true
@@ -355,26 +385,15 @@ export const makeNativeRelay = (options: {
 							lease.step.effort,
 						)
 					: makeNativeModel(lease.binding, scope)
-			let modelQueue: Promise<unknown> = Promise.resolve()
-			const serializedModel = (request: Request): Promise<Response> => {
-				const next = modelQueue.then(
-					() => fetchModel(request),
-					() => fetchModel(request),
-				)
-				modelQueue = next.then(
-					() => undefined,
-					() => undefined,
-				)
-				return next
-			}
 			const current = {
 				...lease,
 				token,
 				tools,
+				inlineMcpResults: new Map(),
 				fetchModel: async (request: Request) => {
 					if (imagesRejected) return new Response(null, { status: 422 })
 					if (ending?.type === "refusal") return stoppedAfterProviderRefusal()
-					return g2Native ? serializedModel(request) : fetchModel(request)
+					return fetchModel(request)
 				},
 			} satisfies Lease
 			admitted = current
@@ -455,6 +474,29 @@ export const makeNativeRelay = (options: {
 					}
 					lease.recordObservedTool(tool)
 					return empty(204)
+				}
+				if (url.pathname === "/checkfu-tool") {
+					if (lease.executeTool === undefined || admitted !== lease || lease.signal.aborted) {
+						return empty(404)
+					}
+					const call = decodeInlineTool(await leaseBody(request, lease, MAX_STEP_RECEIPT_BYTES))
+					if (admitted !== lease || lease.signal.aborted) {
+						return empty(404)
+					}
+					const outcome = await lease.executeTool(
+						call,
+						AbortSignal.any([request.signal, lease.signal]),
+					)
+					if (admitted !== lease || lease.signal.aborted) {
+						return empty(404)
+					}
+					if (outcome.kind === "result" && lease.step.harness === "claude-code") {
+						lease.inlineMcpResults.set(call.id, {
+							content: outcome.content ?? [{ type: "text", text: outcome.text }],
+							isError: outcome.isError,
+						})
+					}
+					return Response.json(outcome)
 				}
 				if (lease.binding.format === "chat-completions") {
 					return privateAntigravityPath || url.pathname === "/v1/chat/completions"

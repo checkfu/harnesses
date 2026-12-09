@@ -368,7 +368,14 @@ export const makeSteppedConformance = () => {
 			const max = id === "overflow" ? limit + 1 : limit
 			if (seen.length <= max) {
 				return {
-					answer: { id: `call_limit_${seen.length}`, name: "read", input: { path: "/report" } },
+					answer:
+						harness === "custom"
+							? { id: `call_limit_${seen.length}`, name: "read", input: { path: "/report" } }
+							: {
+									id: `call_limit_${seen.length}`,
+									name: "read_host_note",
+									input: { note: "Vancouver" },
+								},
 				}
 			}
 			return { answer: limitReply }

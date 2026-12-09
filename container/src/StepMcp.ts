@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema"
 import { timingSafeEqual } from "node:crypto"
 import { once } from "node:events"
 import { createServer } from "node:http"
-import type { NativeTool } from "../../src/Protocol/Native.ts"
+import type { NativeInlineToolContentPart, NativeTool } from "../../src/Protocol/Native.ts"
 
 const MAX_REQUEST_BYTES = 64 * 1024
 const argsSchema = Schema.decodeUnknownSync(Schema.JsonObject)
@@ -41,7 +41,11 @@ export const openStepMcp = async (options: {
 		name: string,
 		arguments_: Schema.JsonObject,
 		signal: AbortSignal,
-	) => Promise<{ readonly text: string; readonly isError: boolean }>
+	) => Promise<{
+		readonly text: string
+		readonly isError: boolean
+		readonly content?: ReadonlyArray<NativeInlineToolContentPart>
+	}>
 }) => {
 	const expected = Buffer.from(`Bearer ${options.token}`)
 	const tools = new Map(options.tools.map((tool) => [tool.name, tool]))
@@ -75,7 +79,15 @@ export const openStepMcp = async (options: {
 					argsSchema(params.arguments ?? {}),
 					context.mcpReq.signal,
 				)
-				return { content: [{ type: "text", text: returned.text }], isError: returned.isError }
+				const content =
+					returned.content !== undefined && returned.content.length > 0
+						? returned.content.map((part) =>
+								part.type === "image"
+									? { type: "image" as const, data: part.data, mimeType: part.mimeType }
+									: { type: "text" as const, text: part.text },
+							)
+						: [{ type: "text" as const, text: returned.text }]
+				return { content, isError: returned.isError }
 			})
 			return server
 		},

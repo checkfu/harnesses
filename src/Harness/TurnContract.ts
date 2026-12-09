@@ -96,6 +96,7 @@ export const HarnessTurnRequest = Schema.Struct({
 	tools: Schema.optionalKey(AgentToolsText),
 	builtins: Schema.optionalKey(BuiltinTools),
 	subagents: Schema.optionalKey(Subagents),
+	allowWebSearch: Schema.optionalKey(Schema.Boolean),
 })
 export type HarnessTurnRequest = typeof HarnessTurnRequest.Type
 

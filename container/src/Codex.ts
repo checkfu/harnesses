@@ -15,6 +15,7 @@ import {
 	reportObservedTool,
 	runtimeCaEnv,
 } from "./HarnessEnv.ts"
+import { executeInlineCheckfuTool } from "./InlineTool.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const provider = "checkfu"
@@ -209,6 +210,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 	let threadId: string | undefined
 	let requestedTurn: string | undefined
 	let waiting = false
+	const inlineIds = new Set<string>()
 	const observedTools: Array<NativeObservedTool> = []
 	const reporting: Array<Promise<void>> = []
 	const recordObserved = (entry: NativeObservedTool) => {
@@ -231,13 +233,14 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		}
 		return closeTool.promise
 	})
-	native.onServerRequest("item/tool/call", (params) => {
+	native.onServerRequest("item/tool/call", async (params) => {
 		const name = names.get(params.tool)
 		if (
 			waiting ||
 			params.threadId !== threadId ||
 			params.namespace !== null ||
 			name === undefined ||
+			inlineIds.has(params.callId) ||
 			results.some((result) => result.id === params.callId)
 		) {
 			reject("Codex requested an unavailable or repeated tool call.")
@@ -247,6 +250,25 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		const refusal = toolArgumentRefusal(name, arguments_)
 		if (refusal !== undefined) {
 			return { success: false, contentItems: [{ type: "inputText", text: refusal }] }
+		}
+		if (isG2Native) {
+			const inline = await executeInlineCheckfuTool(
+				relay,
+				{ id: params.callId, name, arguments: arguments_ },
+				signal,
+			)
+			if (inline.kind === "result") {
+				inlineIds.add(params.callId)
+				const contentItems: Array<v2.DynamicToolCallOutputContentItem> =
+					inline.content !== undefined && inline.content.length > 0
+						? inline.content.map((part) =>
+								part.type === "image"
+									? { type: "inputImage", imageUrl: `data:${part.mimeType};base64,${part.data}` }
+									: { type: "inputText", text: part.text },
+							)
+						: [{ type: "inputText", text: inline.text }]
+				return { success: !inline.isError, contentItems }
+			}
 		}
 		waiting = true
 		requestedTurn = params.turnId

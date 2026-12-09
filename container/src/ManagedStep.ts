@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import type {
+	NativeInlineToolRequest,
+	NativeInlineToolResponse,
 	NativeStepResult,
 	VendorStepRequest,
 	nativeToolAliases,
@@ -31,6 +33,13 @@ export const runManagedStep = async (
 		alias: tool.name,
 	})),
 	exposeToolSchemas = false,
+	inline?: {
+		readonly execute?: (
+			call: NativeInlineToolRequest,
+			signal: AbortSignal,
+		) => Promise<NativeInlineToolResponse>
+		readonly prompt?: string
+	},
 ): Promise<NativeStepResult> => {
 	signal.throwIfAborted()
 	const engine = new AbortController()
@@ -55,7 +64,21 @@ export const runManagedStep = async (
 			}
 			const refusal = toolArgumentRefusal(name, arguments_)
 			if (refusal !== undefined) return { text: refusal, isError: true }
-			observed.resolve({ type: "tool_call", id: randomUUID(), name, arguments: arguments_ })
+			const id = randomUUID()
+			if (inline?.execute !== undefined) {
+				const outcome = await inline.execute(
+					{ id, name, arguments: arguments_ },
+					AbortSignal.any([active, requested]),
+				)
+				if (outcome.kind === "result") {
+					return {
+						text: outcome.text,
+						isError: outcome.isError,
+						...(outcome.content === undefined ? {} : { content: outcome.content }),
+					}
+				}
+			}
+			observed.resolve({ type: "tool_call", id, name, arguments: arguments_ })
 			// An error response during shutdown lets the runner continue the model turn
 			// while the host is still collecting the tool call for approval.
 			const waiting = AbortSignal.any([parked.signal, requested])
@@ -67,7 +90,7 @@ export const runManagedStep = async (
 	const task = Promise.resolve().then(() =>
 		run({
 			instructions: step.instructions,
-			prompt: managedStepPrompt(step),
+			prompt: inline?.prompt ?? managedStepPrompt(step),
 			mcp: { url: mcp.url, token },
 			toolNames: new Set(names.keys()),
 			signal: active,

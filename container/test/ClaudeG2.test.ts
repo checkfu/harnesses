@@ -158,6 +158,10 @@ await it(
 					response.writeHead(204).end()
 					return
 				}
+				if (pathname === "/checkfu-tool" && request.method === "POST") {
+					sendJson(response, { kind: "paused" })
+					return
+				}
 				assert.equal(pathname, "/v1/messages")
 				const tools = Array.isArray(body["tools"])
 					? (body["tools"] as ReadonlyArray<Schema.JsonObject>).map((t) => String(t["name"] ?? ""))
@@ -339,6 +343,10 @@ await it(
 				}
 				if (pathname === "/observed-tool" && request.method === "POST") {
 					response.writeHead(204).end()
+					return
+				}
+				if (pathname === "/checkfu-tool" && request.method === "POST") {
+					sendJson(response, { kind: "paused" })
 					return
 				}
 				assert.equal(pathname, "/v1/messages")

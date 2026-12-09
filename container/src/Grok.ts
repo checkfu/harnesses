@@ -12,6 +12,7 @@ import {
 	reportObservedTool,
 	runtimeCaEnv,
 } from "./HarnessEnv.ts"
+import { executeInlineCheckfuTool } from "./InlineTool.ts"
 import { runManagedStep } from "./ManagedStep.ts"
 
 const profileModel = "checkfu"
@@ -262,6 +263,10 @@ export const runGrokStep = async (
 		let completedSessionId: string | undefined
 		let observedTools: ReadonlyArray<NativeObservedTool> = []
 		const canResume = step.results.length === 0 && sessionId !== undefined
+		const directPrompt =
+			step.results.length === 0 && (sessionId !== undefined || step.history.length === 0)
+				? step.input
+				: undefined
 		const outcome = await runManagedStep(
 			step,
 			signal,
@@ -303,6 +308,17 @@ export const runGrokStep = async (
 				completedSessionId = result.sessionId
 				observedTools = result.observedTools
 				return result.text
+			},
+			undefined,
+			false,
+			{
+				execute: (call, callSignal) =>
+					executeInlineCheckfuTool(
+						{ origin: step.relay.baseUrl.origin, token: step.relay.token },
+						call,
+						callSignal,
+					),
+				...(directPrompt === undefined ? {} : { prompt: directPrompt }),
 			},
 		)
 		if (outcome.type === "reply") {

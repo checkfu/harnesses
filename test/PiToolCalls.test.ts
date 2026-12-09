@@ -269,7 +269,13 @@ describe("Reading a settled turn's tool events", () => {
 			5,
 		)
 		expect(events).toEqual([
-			{ type: "tool_use", tool_use_id: "tu_5_41", name: "read", input: { attempt: 3 } },
+			{
+				type: "tool_use",
+				tool_use_id: "tu_5_41",
+				name: "read",
+				tool_kind: "read",
+				input: { attempt: 3 },
+			},
 			{
 				type: "tool_result",
 				tool_use_id: "tu_5_41",
@@ -290,7 +296,13 @@ describe("Reading a settled turn's tool events", () => {
 			5,
 		)
 		expect(events).toEqual([
-			{ type: "tool_use", tool_use_id: "tu_5_61", name: "read", input: { round: 2 } },
+			{
+				type: "tool_use",
+				tool_use_id: "tu_5_61",
+				name: "read",
+				tool_kind: "read",
+				input: { round: 2 },
+			},
 			{
 				type: "tool_result",
 				tool_use_id: "tu_5_61",

@@ -33,9 +33,26 @@ const RESERVED_ENV_KEYS = new Set([
 	"ANTHROPIC_AUTH_TOKEN",
 	"SSL_CERT_FILE",
 	"REQUESTS_CA_BUNDLE",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"NO_PROXY",
+	"no_proxy",
 ])
 
-const RUNTIME_CA_ENV_KEYS = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"] as const
+const RUNTIME_CA_ENV_KEYS = [
+	"NODE_EXTRA_CA_CERTS",
+	"SSL_CERT_FILE",
+	"REQUESTS_CA_BUNDLE",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"NO_PROXY",
+	"no_proxy",
+	"NODE_USE_ENV_PROXY",
+] as const
 
 /**
  * Propagate container-configured CA bundle paths (e.g. Cloudflare egress proxy CA)
