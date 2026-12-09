@@ -363,6 +363,7 @@ export const openNativeHarness = (options: {
 									completion = outcome
 								},
 							}
+				const leaseToolContent = toolContent(turn, prompt.tool_results)
 				const executeTool =
 					inlineTool === undefined || !g2Enabled
 						? undefined
@@ -378,6 +379,9 @@ export const openNativeHarness = (options: {
 									return outcome
 								}
 								const projected = toolContent(turn, [outcome.wire]).get(outcome.wire.id)
+								if (projected !== undefined) {
+									leaseToolContent.set(outcome.wire.id, projected)
+								}
 								const content: ReadonlyArray<NativeInlineToolContentPart> | undefined =
 									projected?.content.map((part) =>
 										part.type === "image"
@@ -397,7 +401,7 @@ export const openNativeHarness = (options: {
 					storedSession: "nativeSession" in engine ? engine.nativeSession : undefined,
 					binding: options.binding,
 					pricing,
-					toolContent: toolContent(turn, prompt.tool_results),
+					toolContent: leaseToolContent,
 					...(images === undefined ? {} : { inputImageCount: images.length }),
 					signal,
 					...(receipt === undefined ? {} : { receipt }),

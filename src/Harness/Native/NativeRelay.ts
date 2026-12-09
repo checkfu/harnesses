@@ -91,6 +91,7 @@ interface Lease {
 			readonly isError: boolean
 		}
 	>
+	readonly noteLatestToolResultId: (id: string) => void
 	readonly recordObservedTool?: (tool: typeof NativeObservedTool.Type) => void
 	readonly tools: ReturnType<typeof nativeToolAliases>
 }
@@ -243,7 +244,12 @@ export const makeNativeRelay = (options: {
 				await receipts.recover()
 			}
 		},
-		open: (lease: Omit<Lease, "token" | "fetchModel" | "tools" | "inlineMcpResults">) => {
+		open: (
+			lease: Omit<
+				Lease,
+				"token" | "fetchModel" | "tools" | "inlineMcpResults" | "noteLatestToolResultId"
+			>,
+		) => {
 			if (admitted !== undefined) {
 				throw new Error("The native engine already has an admitted step.")
 			}
@@ -291,6 +297,24 @@ export const makeNativeRelay = (options: {
 					: undefined
 			const deduplicateResumedHistory =
 				lease.step.harness === "claude-code" && lease.step.resumeNativeSession === true
+			let latestToolResultId = lease.step.results.at(-1)?.id
+			const stepResults =
+				lease.step.harness === "claude-code" && lease.step.results.length > 0
+					? lease.step.results.flatMap((result) => {
+							const alias = tools.find(({ name }) => name === result.name)?.alias
+							return alias === undefined
+								? []
+								: [
+										{
+											id: result.id,
+											name: `mcp__checkfu__${alias}`,
+											arguments: result.arguments,
+											text: result.text,
+											isError: result.isError,
+										},
+									]
+						})
+					: undefined
 			const scope: NativeModelScope = {
 				session,
 				turn: lease.step.turn,
@@ -298,7 +322,8 @@ export const makeNativeRelay = (options: {
 				pricing: lease.pricing,
 				history: lease.step.history,
 				toolContent: lease.toolContent,
-				latestToolResultId: lease.step.results.at(-1)?.id,
+				latestToolResultId: () => latestToolResultId,
+				...(stepResults === undefined || stepResults.length === 0 ? {} : { stepResults }),
 				...(g2Native
 					? {
 							allowNativeTools: true,
@@ -390,6 +415,9 @@ export const makeNativeRelay = (options: {
 				token,
 				tools,
 				inlineMcpResults: new Map(),
+				noteLatestToolResultId: (id: string) => {
+					latestToolResultId = id
+				},
 				fetchModel: async (request: Request) => {
 					if (imagesRejected) return new Response(null, { status: 422 })
 					if (ending?.type === "refusal") return stoppedAfterProviderRefusal()
@@ -490,11 +518,14 @@ export const makeNativeRelay = (options: {
 					if (admitted !== lease || lease.signal.aborted) {
 						return empty(404)
 					}
-					if (outcome.kind === "result" && lease.step.harness === "claude-code") {
-						lease.inlineMcpResults.set(call.id, {
-							content: outcome.content ?? [{ type: "text", text: outcome.text }],
-							isError: outcome.isError,
-						})
+					if (outcome.kind === "result") {
+						lease.noteLatestToolResultId(call.id)
+						if (lease.step.harness === "claude-code") {
+							lease.inlineMcpResults.set(call.id, {
+								content: outcome.content ?? [{ type: "text", text: outcome.text }],
+								isError: outcome.isError,
+							})
+						}
 					}
 					return Response.json(outcome)
 				}

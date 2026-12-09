@@ -144,6 +144,10 @@ const runStep = (
 	return runClaudeStep({
 		...common,
 		resume: true,
+		fallbackPrompt: {
+			text: step.input,
+			...(step.images === undefined ? {} : { images: step.images }),
+		},
 		input: {
 			type: "tool_result",
 			id: result.id,

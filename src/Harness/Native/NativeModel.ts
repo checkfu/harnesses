@@ -31,6 +31,14 @@ export interface NativeModelBinding extends ProviderTransport {
 	readonly provider: string
 }
 
+interface NativeRecoveredToolResult {
+	readonly id: string
+	readonly name: string
+	readonly arguments: Schema.JsonObject
+	readonly text: string
+	readonly isError: boolean
+}
+
 export interface NativeModelScope {
 	readonly session: string
 	readonly turn: number
@@ -38,7 +46,8 @@ export interface NativeModelScope {
 	readonly pricing: ModelPricingSnapshot
 	readonly history: NativeStepRequest["history"]
 	readonly toolContent?: ReadonlyMap<string, WorkspaceToolResult> | undefined
-	readonly latestToolResultId?: string | undefined
+	readonly latestToolResultId?: string | (() => string | undefined) | undefined
+	readonly stepResults?: ReadonlyArray<NativeRecoveredToolResult> | undefined
 	readonly names: ReadonlySet<string>
 	/** Explicitly allows vetted native built-in tools and parallel tool calls (G2 harnesses). */
 	readonly allowNativeTools?: boolean
@@ -191,11 +200,81 @@ const openAIInputWithToolContent = (
 	})
 }
 
+const anthropicMessagesWithRecoveredResults = (
+	messages: ReadonlyArray<Schema.JsonObject>,
+	{ stepResults, toolContent }: NativeModelScope,
+): ReadonlyArray<Schema.JsonObject> => {
+	if (stepResults === undefined || stepResults.length === 0 || messages.length === 0) {
+		return messages
+	}
+	const presentIds = new Set<string>()
+	for (const message of messages) {
+		const content = message["content"]
+		if (!isJsonArray(content)) continue
+		for (const block of content) {
+			if (
+				isObject(block) &&
+				block["type"] === "tool_result" &&
+				typeof block["tool_use_id"] === "string"
+			) {
+				presentIds.add(block["tool_use_id"])
+			}
+		}
+	}
+	const missing = stepResults.filter((result) => !presentIds.has(result.id))
+	if (missing.length === 0) {
+		return messages
+	}
+	const recovered: Array<Schema.JsonObject> = []
+	for (const result of missing) {
+		const rich = toolContent?.get(result.id)
+		const content: Schema.Json =
+			rich === undefined
+				? result.text
+				: rich.content.map((part) =>
+						part.type === "text"
+							? part
+							: {
+									type: "image",
+									source: { type: "base64", media_type: part.mimeType, data: part.data },
+								},
+					)
+		recovered.push(
+			{
+				role: "assistant",
+				content: [
+					{
+						type: "tool_use",
+						id: result.id,
+						name: result.name,
+						input: result.arguments,
+					},
+				],
+			},
+			{
+				role: "user",
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: result.id,
+						content,
+						...(result.isError ? { is_error: true } : {}),
+					},
+				],
+			},
+		)
+	}
+	const [first, ...rest] = messages
+	return first === undefined ? messages : [first, ...recovered, ...rest]
+}
+
 const anthropicMessagesWithToolImages = (
 	messages: ReadonlyArray<Schema.JsonObject>,
 	{ toolContent, latestToolResultId }: NativeModelScope,
 ): ReadonlyArray<Schema.JsonObject> => {
-	if (toolContent === undefined || toolContent.size === 0 || latestToolResultId === undefined) {
+	const latestId =
+		typeof latestToolResultId === "function" ? latestToolResultId() : latestToolResultId
+	if (toolContent === undefined || toolContent.size === 0 || latestId === undefined) {
 		return messages
 	}
 	const restored = new Set<string>()
@@ -224,7 +303,7 @@ const anthropicMessagesWithToolImages = (
 			const id = item["tool_use_id"]
 			const result = toolContent.get(id)
 			if (
-				isLatestMessage !== (id === latestToolResultId) ||
+				isLatestMessage !== (id === latestId) ||
 				result?.isError !== true ||
 				restored.has(id) ||
 				!result.content.some(({ type }) => type === "image") ||
@@ -355,9 +434,10 @@ const providerBody = (
 		role,
 		content,
 	}))
+	const recovered = anthropicMessagesWithRecoveredResults(messages, scope)
 	return {
 		...payload,
-		messages: [...prefix, ...anthropicMessagesWithToolImages(messages, scope)],
+		messages: [...prefix, ...anthropicMessagesWithToolImages(recovered, scope)],
 		tools,
 		...(tools.length > 0
 			? {
