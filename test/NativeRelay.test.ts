@@ -1041,6 +1041,77 @@ it("streams an ordered transcript snapshot and preserves scope, retries and clea
 	expect((await load()).status).toBe(404)
 })
 
+it.each([
+	{ label: "a standalone host", options: {}, native: false },
+	{
+		label: "a host that explicitly disables native tools",
+		options: { g2Native: { enabled: false, workspaceDir: "/workspace" } },
+		native: false,
+	},
+	{
+		label: "a host that supplies a native workspace",
+		options: { nativeWorkspaceDir: "/workspace" },
+		native: true,
+	},
+	{
+		label: "a host with the original opt-in",
+		options: { g2Native: { enabled: true } },
+		native: true,
+	},
+])("offers native workspace tools only for opted-in hosts: $label", async ({ options, native }) => {
+	const session = "sess_00000000000000000000000000000000"
+	const first = {
+		operationId: "turn:1",
+		turn: 1,
+		provider: "anthropic",
+		modelId: "claude-sonnet-4-6",
+		system: null,
+		text: "Review the report.",
+		unpublishedOperationIds: [],
+	}
+	const storage = {
+		kv: memoryKv(),
+		sql: { exec: () => [] },
+		transactionSync: <A>(action: () => A) => action(),
+		sync: async () => {},
+		setAlarm: async () => {},
+	}
+	const relay = makeNativeRelay({
+		session,
+		storage,
+		record: { begin: async () => {}, settle: async () => {} },
+	})
+	const send = vi.fn(async (_step: NativeStepRequest) => {
+		throw new Error("The dispatch envelope is all this fixture needs.")
+	})
+	const driver = openNativeHarness({
+		...options,
+		harness: "claude-code",
+		first,
+		ctx: { id: { name: session }, storage } as unknown as Parameters<
+			typeof openNativeHarness
+		>[0]["ctx"],
+		relay,
+		binding: {
+			format: "anthropic-messages",
+			provider: "anthropic",
+			model: first.modelId,
+			endpoint: new URL("https://provider.test/v1/messages"),
+			headers: { "x-api-key": "fixture" },
+		},
+		pricing: providerModelPrice("anthropic", first.modelId),
+		history: () => [],
+		restoreWorkspace: () => {},
+		tools: { list: async () => [], call: vi.fn() },
+		send,
+	})
+	await driver.settle(first, AbortSignal.timeout(10_000))
+	expect(send).toHaveBeenCalledTimes(1)
+	const step = send.mock.calls[0]?.[0]
+	expect(step?.nativeTools === true).toBe(native)
+	expect(step?.workspaceDir).toBe(native ? "/workspace" : undefined)
+})
+
 it("retains live-reported observed native tools across mid-step failures and deduplicates replays", async () => {
 	const session = "sess_00000000000000000000000000000000"
 	const first = {

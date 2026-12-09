@@ -118,7 +118,9 @@ export const openNativeHarness = (options: {
 	}
 }): HarnessTurnDriver => {
 	const { storage } = options.ctx
-	const g2Enabled = options.first.repliesOnly !== true
+	const g2Enabled =
+		options.first.repliesOnly !== true &&
+		(options.g2Native?.enabled ?? options.nativeWorkspaceDir !== undefined)
 	const claudeG2Enabled = options.harness === "claude-code" && g2Enabled
 	const codexG2Enabled = options.harness === "codex" && g2Enabled
 	const grokG2Enabled = options.harness === "grok-build" && g2Enabled

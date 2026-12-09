@@ -13,7 +13,7 @@ import {
 	runtimeCaEnv,
 } from "./HarnessEnv.ts"
 import { executeInlineCheckfuTool } from "./InlineTool.ts"
-import { runManagedStep } from "./ManagedStep.ts"
+import { directManagedPrompt, runManagedStep } from "./ManagedStep.ts"
 
 const profileModel = "checkfu"
 const routeTokenEnv = "CHECKFU_GROK_ROUTE_TOKEN"
@@ -263,10 +263,7 @@ export const runGrokStep = async (
 		let completedSessionId: string | undefined
 		let observedTools: ReadonlyArray<NativeObservedTool> = []
 		const canResume = step.results.length === 0 && sessionId !== undefined
-		const directPrompt =
-			step.results.length === 0 && (sessionId !== undefined || step.history.length === 0)
-				? step.input
-				: undefined
+		const directPrompt = directManagedPrompt(step, sessionId !== undefined)
 		const outcome = await runManagedStep(
 			step,
 			signal,

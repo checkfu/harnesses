@@ -16,6 +16,14 @@ type Step = Pick<
 	"instructions" | "input" | "history" | "tools" | "results" | "images"
 >
 
+// Older relays bind attached images to the wrapped managed prompt.
+export const directManagedPrompt = (step: Step, hasNativeSession: boolean): string | undefined =>
+	!step.images?.length &&
+	step.results.length === 0 &&
+	(hasNativeSession || step.history.length === 0)
+		? step.input
+		: undefined
+
 interface EngineInput {
 	readonly instructions: string
 	readonly prompt: string

@@ -30,7 +30,7 @@ Pi reports an interrupted turn when a restart cuts off its model request. It rec
 
 The Claude Agent SDK, Codex app-server, Antigravity SDK, and Grok Build ACP run their own native workspace tools inside the session sandbox while Checkfu tools (MCP, OpenAPI, artifacts, codemode, custom tools) execute through the host relay's policy and durable journal.
 
-For a standalone native runner, build `container/Dockerfile` via `harnessContainerImage()`. Use `makeCloudflareNativeContainer` from `/cloudflare-container` with Wrangler or `makeNativeContainer` from `/alchemy` with Alchemy.
+For a standalone native runner, build `container/Dockerfile` via `harnessContainerImage()`. Set `nativeWorkspaceDir` to enable the agent's native workspace tools. Use `makeCloudflareNativeContainer` from `/cloudflare-container` with Wrangler or `makeNativeContainer` from `/alchemy` with Alchemy.
 
 To bring your own harness, set `harness` to `"custom"` and supply `custom.endpoint` and `custom.token`. The endpoint validates the bearer token and uses the request and response schemas in `/custom-harness`. Opt in to `custom.protocol: 2` for images and reasoning text. [Deploy the starter](examples/custom-harness)
 

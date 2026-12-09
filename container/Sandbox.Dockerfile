@@ -38,6 +38,7 @@ COPY --from=dependencies /claude-platform/ /srv/node_modules/.bun/
 COPY --from=dependencies /codex-platform/ /srv/node_modules/.bun/
 COPY --from=dependencies /srv /srv
 FROM native-base AS standalone
+RUN install -d -o node -g node -m 0700 /workspace /.checkfu-native-state
 WORKDIR /engine
 USER node
 EXPOSE 8080

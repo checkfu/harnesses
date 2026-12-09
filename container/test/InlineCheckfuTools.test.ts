@@ -3,7 +3,7 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import { describe, it } from "node:test"
 import { executeInlineCheckfuTool } from "../src/InlineTool.ts"
-import { runManagedStep } from "../src/ManagedStep.ts"
+import { directManagedPrompt, runManagedStep } from "../src/ManagedStep.ts"
 
 const startMockRelay = async (
 	handler: (call: { id: string; name: string; arguments: Record<string, unknown> }) => unknown,
@@ -77,6 +77,24 @@ const callMcp = async (
 }
 
 describe("inline Checkfu tools in container runner", () => {
+	it("retains the wrapped prompt for images regardless of native session reuse", () => {
+		const step = {
+			instructions: "Use the image.",
+			input: "Read the attached image.",
+			history: [],
+			tools: [{ name: "note", description: "Save a note", parameters: { type: "object" } }],
+			results: [],
+		}
+		const withImages = {
+			...step,
+			images: [{ media_type: "image/png" as const, data: "AA==" }],
+		}
+		assert.equal(directManagedPrompt(step, false), step.input)
+		assert.equal(directManagedPrompt(step, true), step.input)
+		assert.equal(directManagedPrompt(withImages, false), undefined)
+		assert.equal(directManagedPrompt(withImages, true), undefined)
+	})
+
 	it("executes multiple auto-approved Checkfu MCP tools inline in one engine invocation", async () => {
 		const relay = await startMockRelay((call) => ({
 			kind: "result",

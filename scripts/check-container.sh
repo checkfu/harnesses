@@ -28,8 +28,13 @@ standalone=$(docker run --rm --detach --network none \
 	--env CHECKFU_NATIVE_CONTROL_TOKEN=installed-fixture "$(cat "$scratch/standalone-image")")
 docker exec "$standalone" node --input-type=module -e '
 	import assert from "node:assert/strict"
+	import { constants } from "node:fs"
+	import { access } from "node:fs/promises"
 	import { setTimeout } from "node:timers/promises"
 
+	assert.equal(process.getuid(), 1000)
+	await access("/workspace", constants.W_OK)
+	await access("/.checkfu-native-state", constants.W_OK)
 	const url = "http://127.0.0.1:8080/capabilities"
 	const signal = AbortSignal.timeout(10_000)
 	let reply
