@@ -35,8 +35,9 @@ RUN case "$TARGETARCH" in \
 	printf '%s  /opt/checkfu-grok/grok\n' "$digest" | sha256sum --check --strict && \
 	chmod 0755 /opt/checkfu-grok/grok && \
 	mkdir -p /opt/checkfu-grok/runtime && \
-	(GROK_AGENT_HOST_RUNTIME_DIR=/opt/checkfu-grok/runtime GROK_HOME=/tmp/grok-unpack /opt/checkfu-grok/grok local-admission unpack >/dev/null || true) && \
-	rm -rf /tmp/grok-unpack
+	GROK_AGENT_HOST_RUNTIME_DIR=/opt/checkfu-grok/runtime GROK_HOME=/tmp/grok-unpack /opt/checkfu-grok/grok local-admission unpack >/dev/null && \
+	rm -rf /tmp/grok-unpack /opt/checkfu-grok/runtime/.host-* /opt/checkfu-grok/runtime/.lock-* && \
+	test -f /opt/checkfu-grok/runtime/*/.unpacked
 COPY --from=dependencies /claude-platform/ /srv/node_modules/.bun/
 COPY --from=dependencies /codex-platform/ /srv/node_modules/.bun/
 COPY --from=dependencies /srv /srv

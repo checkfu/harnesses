@@ -213,12 +213,16 @@ export const createNativeStepServer = (
 				finished.resolve()
 			}
 		})().catch((error: unknown) => {
+			const reason = isNativeEngineFailure(error)
+				? error.reason
+				: Schema.isSchemaError(error)
+					? "invalid_step"
+					: "engine_failure"
+			if (!signal.aborted) {
+				const message = error instanceof Error ? error.message : String(error)
+				console.error(`[checkfu-native-step] reason=${reason} error=${message}`)
+			}
 			if (!response.destroyed && !response.headersSent) {
-				const reason = isNativeEngineFailure(error)
-					? error.reason
-					: Schema.isSchemaError(error)
-						? "invalid_step"
-						: "engine_failure"
 				response.writeHead(500, { [NATIVE_FAILURE_HEADER]: reason }).end()
 			}
 		})
