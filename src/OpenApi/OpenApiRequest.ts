@@ -397,6 +397,22 @@ export const buildRequest = (
 		for (const spec of querySpecs) {
 			const value = own(queryArgs, spec.name)
 			if (!absent(value, spec)) {
+				const schema = schemaChild(queryProperties, spec.name)
+				const fixed = schemaChild(schema, "const")
+				const values = schemaChild(schema, "enum")
+				if (
+					(typeof fixed === "string" && value !== fixed) ||
+					(isJsonArray(values) &&
+						values.length === 1 &&
+						typeof values[0] === "string" &&
+						value !== values[0])
+				) {
+					return yield* fail(
+						"invalid_arguments",
+						`The query parameter "${spec.name}" must keep its declared value.`,
+						spec.name,
+					)
+				}
 				const pairs = yield* queryPairs(spec, value)
 				if (spec.required && pairs.length === 0) {
 					return yield* fail(
