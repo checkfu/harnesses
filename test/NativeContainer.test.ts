@@ -586,3 +586,63 @@ it("applies per-step environment additions, updates, and revocations across turn
 		{},
 	])
 })
+
+it("aborts an in-flight step on POST /abort and preempts stale turns when a newer turn arrives", async () => {
+	const startedTurn1 = Promise.withResolvers<void>()
+	const startedTurn2 = Promise.withResolvers<void>()
+	const abortedTurns: Array<number> = []
+	const engine = vi.fn(async (step: NativeStepRequest, signal: AbortSignal) => {
+		if (step.turn === 1) {
+			startedTurn1.resolve()
+			await new Promise<void>((_, reject) => {
+				signal.addEventListener(
+					"abort",
+					() => {
+						abortedTurns.push(1)
+						reject(new Error("aborted"))
+					},
+					{ once: true },
+				)
+			})
+		}
+		if (step.turn === 2) {
+			startedTurn2.resolve()
+			await new Promise<void>((_, reject) => {
+				signal.addEventListener(
+					"abort",
+					() => {
+						abortedTurns.push(2)
+						reject(new Error("aborted"))
+					},
+					{ once: true },
+				)
+			})
+		}
+		return { type: "reply" as const, text: `turn ${step.turn} completed` }
+	})
+	const origin = await listen(createNativeStepServer(controlToken, engine))
+
+	// Explicit POST /abort cancels turn 1 immediately.
+	const turn1Promise = post(origin, { ...request, turn: 1 }, 1)
+	await startedTurn1.promise
+	const unauthAbort = await fetch(`${origin}/abort`, { method: "POST" })
+	expect(unauthAbort.status).toBe(401)
+	const abortRes = await fetch(`${origin}/abort`, {
+		method: "POST",
+		headers: { authorization },
+	})
+	expect(abortRes.status).toBe(204)
+	expect((await turn1Promise).status).toBe(500)
+	expect(abortedTurns).toEqual([1])
+
+	// A strictly newer turn preempts a lingering prior turn instead of failing with 409,
+	// while a duplicate of the same turn still receives 409.
+	const turn2Promise = post(origin, { ...request, turn: 2 }, 1)
+	await startedTurn2.promise
+	expect((await post(origin, { ...request, turn: 2 }, 1)).status).toBe(409)
+	const turn3Res = await post(origin, { ...request, turn: 3 }, 1)
+	expect(turn3Res.status).toBe(200)
+	expect(await turn3Res.json()).toEqual({ type: "reply", text: "turn 3 completed", protocol: 1 })
+	expect((await turn2Promise).status).toBe(500)
+	expect(abortedTurns).toEqual([1, 2])
+})

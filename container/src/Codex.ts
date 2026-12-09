@@ -347,8 +347,10 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		if (isG2Native) {
 			const disabledBuiltins = new Set(nativeMode.disabledBuiltins ?? [])
 			const shellDisabled = disabledBuiltins.has("bash")
-			const writeDisabled = disabledBuiltins.has("write") || disabledBuiltins.has("edit")
-			const sandbox = writeDisabled ? ("read-only" as const) : ("workspace-write" as const)
+			// Codex already runs inside Checkfu's isolated container sandbox with root-owned
+			// read-only mounts, egress interception, and relay-enforced tool allowlists.
+			// Codex's nested Linux bubblewrap sandbox fails inside containers without CAP_NET_ADMIN.
+			const sandbox = "danger-full-access" as const
 			const g2Config = {
 				web_search: nativeMode.allowWebSearch ? ("live" as const) : ("disabled" as const),
 				features: {
