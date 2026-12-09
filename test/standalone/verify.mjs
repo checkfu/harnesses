@@ -1,11 +1,14 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { access, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { crc32, deflateSync } from "node:zlib"
 import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/harnesses"
+import { makeCloudflareNativeContainer } from "@checkfu/harnesses/cloudflare-container"
+import { harnessContainerImage, sandboxContainerImage } from "@checkfu/harnesses/container-image"
+import { makeNativeContainer } from "@checkfu/harnesses/native-container"
 import {
 	HarnessTurnRequest as hostTurnRequest,
 	MAX_MESSAGE_TEXT_LENGTH,
@@ -38,6 +41,11 @@ import { verifySessionWorker } from "./verify-session-worker.mjs"
 import { verifyOpenCodeReceipt } from "./verify-opencode-receipt.mjs"
 import { verifyNativeStepReceipts } from "./verify-native-step-receipt.mjs"
 
+assert.equal(typeof makeCloudflareNativeContainer, "function")
+assert.equal(typeof makeNativeContainer, "function")
+for (const image of [harnessContainerImage(), sandboxContainerImage()]) {
+	await access(join(image.context, image.dockerfile))
+}
 assert.equal(hostTurnRequest, HarnessTurnRequest)
 assert.equal(MAX_MESSAGE_TEXT_LENGTH, 16_384)
 assert.equal(MAX_QUERY_INTEGER, 999_999_999_999_999)

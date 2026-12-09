@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 	mv /srv/node_modules/.bun/@anthropic-ai+claude-agent-sdk-linux-*@* /claude-platform/ && \
 	mv /srv/node_modules/.bun/@openai+codex@*-linux-* /codex-platform/
 
-FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS native-base
 ARG TARGETARCH
 RUN apt-get update && \
 	apt-get install -y --no-install-recommends ca-certificates curl git jq python3 python3-pip python3-venv ripgrep unzip zstd && \
@@ -37,6 +37,14 @@ RUN case "$TARGETARCH" in \
 COPY --from=dependencies /claude-platform/ /srv/node_modules/.bun/
 COPY --from=dependencies /codex-platform/ /srv/node_modules/.bun/
 COPY --from=dependencies /srv /srv
+FROM native-base AS standalone
+WORKDIR /engine
+USER node
+EXPOSE 8080
+# Avoid reverse DNS stalls in the Claude SDK's diagnostic report.
+CMD ["node", "--report-exclude-network", "/srv/container/src/Serve.ts"]
+
+FROM native-base AS sandbox
 # UID 1000 (harness) runs native harness runtimes; UID 1001 (agent) owns shared workspace group access.
 # Container stays USER root so SandboxMachine can install egress CA certs and set mount ownership
 # before dropping privileges per command.

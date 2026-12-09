@@ -3,7 +3,12 @@ set -euo pipefail
 
 archive="${1:?Usage: bash scripts/check-container.sh <tarball>}"
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+standalone=""
+cleanup() {
+	if [[ -n "$standalone" ]]; then docker rm -f "$standalone" >/dev/null 2>&1 || true; fi
+	rm -rf "$scratch"
+}
+trap cleanup EXIT
 
 tar -xzf "$archive" -C "$scratch"
 docker build --iidfile "$scratch/sandbox-image" -f "$scratch/package/container/Sandbox.Dockerfile" "$scratch/package"
@@ -17,3 +22,28 @@ docker run --rm --network none \
   --entrypoint setpriv "$(cat "$scratch/sandbox-image")" \
   --reuid=harness --regid=harness --init-groups -- \
   node --report-exclude-network --test /srv/container/test/*.test.ts
+
+docker build --iidfile "$scratch/standalone-image" -f "$scratch/package/container/Dockerfile" "$scratch/package"
+standalone=$(docker run --rm --detach --network none \
+	--env CHECKFU_NATIVE_CONTROL_TOKEN=installed-fixture "$(cat "$scratch/standalone-image")")
+docker exec "$standalone" node --input-type=module -e '
+	import assert from "node:assert/strict"
+	import { setTimeout } from "node:timers/promises"
+
+	const url = "http://127.0.0.1:8080/capabilities"
+	const signal = AbortSignal.timeout(10_000)
+	let reply
+	while (reply === undefined) {
+		signal.throwIfAborted()
+		reply = await fetch(url, { signal }).catch(() => undefined)
+		if (reply === undefined) await setTimeout(100, undefined, { signal })
+	}
+	assert.equal(reply.status, 401)
+	await reply.body?.cancel()
+	const ready = await fetch(url, { headers: { authorization: "Bearer installed-fixture" }, signal })
+	assert.equal(ready.status, 200)
+	const { protocol, features } = await ready.json()
+	assert.equal(protocol.length, 2)
+	assert.ok(protocol.every(Number.isInteger))
+	assert.ok(Array.isArray(features))
+'
