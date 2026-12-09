@@ -556,7 +556,14 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 		expect(received[0]?.text).toContain("may have changed")
 	})
 
-	it("injects inline MCP image results into chat-completions follow-up requests for grok-build", async () => {
+	const continuationModes = [
+		"normal",
+		"drop before dispatch",
+		"drop after dispatch",
+		"drop during later tool",
+		"drop while scheduling later tool",
+	] as const
+	it.each(continuationModes)("keeps MCP images on Grok continuation (%s)", async (mode) => {
 		const session = "sess_00000000000000000000000000000014"
 		const { storage } = memoryStorage()
 		const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
@@ -581,18 +588,39 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			unpublishedOperationIds: [],
 		}
 		const upstreamBodies: Array<Record<string, unknown>> = []
+		const laterToolStarted = Promise.withResolvers<void>()
+		const finishLaterTool = Promise.withResolvers<void>()
+		const alarmStarted = Promise.withResolvers<void>()
+		const setAlarm = storage.setAlarm
+		let holdLaterAlarm = false
+		storage.setAlarm = async () => {
+			if (holdLaterAlarm) {
+				holdLaterAlarm = false
+				alarmStarted.resolve()
+				await finishLaterTool.promise
+			}
+			await setAlarm()
+		}
+		const laterToolDrop =
+			mode === "drop during later tool" || mode === "drop while scheduling later tool"
+		let steps = 0
 		const send = vi.fn(async (step: NativeStepRequest) => {
-			const inline = await relay.fetch(
-				new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
-					method: "POST",
-					headers: {
-						authorization: `Bearer ${step.relayToken}`,
-						"content-type": "application/json",
-					},
-					body: JSON.stringify({ id: "call_img_1", name: "mcp__srv__report", arguments: {} }),
-				}),
-			)
-			expect(inline.status).toBe(200)
+			const inlineTool = (id: string) =>
+				relay.fetch(
+					new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
+						method: "POST",
+						headers: {
+							authorization: `Bearer ${step.relayToken}`,
+							"content-type": "application/json",
+						},
+						body: JSON.stringify({ id, name: "mcp__srv__report", arguments: {} }),
+					}),
+				)
+			if (++steps === 1) {
+				const inline = await inlineTool("call_img_1")
+				expect(inline.status).toBe(200)
+				if (mode === "drop before dispatch") throw new Error("The container response was lost.")
+			}
 			const modelResponse = await relay.fetch(
 				new Request(`${NATIVE_RELAY_ORIGIN}/v1/chat/completions`, {
 					method: "POST",
@@ -605,13 +633,27 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 						stream: true,
 						messages: [
 							{ role: "user", content: "Fetch the sample image." },
-							{ role: "tool", tool_call_id: "call_img_1", content: "Sample report caption" },
+							{
+								role: "tool",
+								tool_call_id: step.results.at(-1)?.id ?? "call_img_1",
+								content: "Sample report caption",
+							},
 						],
 					}),
 				}),
 			)
 			expect(modelResponse.status).toBe(200)
 			await modelResponse.text()
+			if (steps === 1 && laterToolDrop) {
+				holdLaterAlarm = mode === "drop while scheduling later tool"
+				void inlineTool("call_img_2")
+				await (holdLaterAlarm ? alarmStarted.promise : laterToolStarted.promise)
+				setTimeout(() => finishLaterTool.resolve(), 0)
+				throw new Error("The container response was lost.")
+			}
+			if (steps === 1 && mode === "drop after dispatch") {
+				throw new Error("The container response was lost.")
+			}
 			return { type: "reply" as const, text: "Saw the image." }
 		})
 		const driver = openNativeHarness({
@@ -647,13 +689,19 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 							name: "report",
 							server: "srv",
 							awaits: null,
-							execute: async () => ({
-								content: [
-									{ type: "image" as const, data: pngBase64, mimeType: "image/png" },
-									{ type: "text" as const, text: "Sample report caption" },
-								],
-								isError: false,
-							}),
+							execute: async () => {
+								if (call.id === "call_img_2" && mode === "drop during later tool") {
+									laterToolStarted.resolve()
+									await finishLaterTool.promise
+								}
+								return {
+									content: [
+										{ type: "image" as const, data: pngBase64, mimeType: "image/png" },
+										{ type: "text" as const, text: "Sample report caption" },
+									],
+									isError: false,
+								}
+							},
 						},
 						signal,
 					),
@@ -664,9 +712,17 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			stepToolImages: actions.stepToolImages,
 		})
 		const outcome = await driver.settle(first, new AbortController().signal)
-		expect(outcome).toMatchObject({ ok: true, reply: { text: "Saw the image." } })
-		expect(upstreamBodies).toHaveLength(1)
-		const messages = upstreamBodies[0]?.["messages"] as Array<{ role: string; content: unknown }>
+		expect(send).toHaveBeenCalledTimes(mode === "drop before dispatch" || laterToolDrop ? 2 : 1)
+		if (mode === "drop after dispatch") {
+			expect(outcome).toMatchObject({ ok: false, error: { _tag: "TurnInterrupted" } })
+		} else {
+			expect(outcome).toMatchObject({ ok: true, reply: { text: "Saw the image." } })
+		}
+		expect(upstreamBodies).toHaveLength(laterToolDrop ? 2 : 1)
+		const messages = upstreamBodies.at(-1)?.["messages"] as Array<{
+			role: string
+			content: unknown
+		}>
 		const attachment = messages.at(-1)
 		expect(attachment?.role).toBe("user")
 		expect(JSON.stringify(attachment?.content)).toContain(`data:image/png;base64,${pngBase64}`)

@@ -364,6 +364,48 @@ it("returns a terminal refusal to the native SDK when a Session cannot spend", a
 	expect(fetchUpstream).not.toHaveBeenCalled()
 })
 
+it("attributes a queued native request to the tool result it had before waiting", async () => {
+	const signal = AbortSignal.timeout(5000)
+	const firstStarted = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<void>()
+	const onDispatch = vi.fn()
+	let latestToolResultId = "first"
+	const dispatch = makeNativeDispatch("anthropic", {
+		session,
+		turn: 1,
+		model,
+		pricing,
+		allowNativeTools: true,
+		latestToolResultId: () => latestToolResultId,
+		onDispatch,
+		active: () => true,
+		signal,
+		record: { begin: async () => {}, settle: async () => {} },
+		checkpoint: async () => {},
+		observed: () => {},
+	})
+	const first = dispatch({
+		signal,
+		fetchUpstream: async () => {
+			firstStarted.resolve()
+			await release.promise
+			return new Response(null, { status: 204 })
+		},
+		stream: (body) => body,
+	})
+	await firstStarted.promise
+	latestToolResultId = "queued"
+	const second = dispatch({
+		signal,
+		fetchUpstream: async () => new Response(null, { status: 204 }),
+		stream: (body) => body,
+	})
+	latestToolResultId = "later"
+	release.resolve()
+	await Promise.all([first, second])
+	expect(onDispatch.mock.calls).toEqual([["first"], ["queued"]])
+})
+
 it("settles one rejected provider credential without redispatching SDK retries", async () => {
 	const signal = AbortSignal.timeout(5000)
 	const session = "customer/agent/42"
