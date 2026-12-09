@@ -89,6 +89,16 @@ export const verifySessionWorker = async () => {
 
 		worker = start()
 		assert.equal((await send("example", 1, firstPrompt, "Bearer incorrect")).status, 401)
+		const unsupported = await worker.dispatchFetch(
+			"http://starter.test/sessions/example/turns/1/approvals/tu_1_1",
+			{
+				method: "POST",
+				headers: { authorization: `Bearer ${token}` },
+				body: "approve",
+			},
+		)
+		assert.equal(unsupported.status, 404)
+		await unsupported.body?.cancel()
 		assert.equal(prompts.length, 0)
 		assert.equal(await reply("example", 1, firstPrompt), "I will remember.")
 		await worker.dispose()

@@ -3,7 +3,7 @@ import { makePiSession } from "@checkfu/harnesses/pi"
 import { staticPiProviderRuntime } from "@checkfu/harnesses/provider-runtime"
 import * as Effect from "effect/Effect"
 import sessionEndpoint from "./http.mjs"
-import { replyOnlyPorts, replyOnlyTurn } from "./reply-only.mjs"
+import { replyOnlyPorts, sessionTurn } from "./reply-only.mjs"
 
 export class Session extends DurableObject {
 	#session = Effect.runPromise(
@@ -20,7 +20,10 @@ export class Session extends DurableObject {
 	async reply(turn, text) {
 		const session = await this.#session
 		return Effect.runPromise(
-			session.runTurn(replyOnlyTurn(turn, text, "anthropic", this.env.MODEL_ID)),
+			session.runTurn({
+				...sessionTurn(turn, text, "anthropic", this.env.MODEL_ID),
+				repliesOnly: true,
+			}),
 		)
 	}
 
