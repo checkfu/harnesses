@@ -1,10 +1,7 @@
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type * as Schema from "effect/Schema"
-import type {
-	LegacyConnectorDiscovery,
-	SavedConnectorDiscovery,
-} from "./LegacyConnectorDiscovery.ts"
+import type { LegacyConnectorDiscovery, ProjectLegacyDiscovery } from "../LegacyDiscovery/index.ts"
 import type { HarnessImage, HarnessParkedCall, HarnessTurnRequest } from "./TurnContract.ts"
 import type { WorkspaceTool, WorkspaceToolCall, WorkspaceToolResult } from "../Workspace/Tools.ts"
 import { TOOL_IMAGE_METADATA_CHARS } from "../Protocol/ImageInput.ts"
@@ -16,13 +13,6 @@ export type HarnessToolDeclaration = WorkspaceTool & {
 	readonly structuredOutputOptional?: true
 }
 export type HarnessToolResult = WorkspaceToolResult & { readonly structuredOutput?: Schema.Json }
-
-export type ProjectLegacyDiscovery = (
-	request: HarnessTurnRequest,
-	call: WorkspaceToolCall & { readonly arguments: Schema.JsonObject },
-	discovery: SavedConnectorDiscovery,
-	signal: AbortSignal,
-) => Promise<HarnessToolResult | undefined>
 
 export type HarnessToolOutcome =
 	| {

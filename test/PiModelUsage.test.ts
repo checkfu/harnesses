@@ -12,7 +12,8 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/e
 import { expect, it } from "vitest"
 import { readFileSync } from "node:fs"
 import type { BeginUsageInput, SettleUsageInput } from "../src/Pi/ModelUsageCalls.ts"
-import { deferSavedTurnCompaction, recordModelRequests } from "../src/Pi/PiModelUsage.ts"
+import { deferSavedTurnCompaction } from "../src/LegacyDiscovery/index.ts"
+import { recordModelRequests } from "../src/Pi/PiModelUsage.ts"
 import { requestCost, snapshotRequestPricing } from "../src/Pi/PiRequestPricing.ts"
 import { makeProviderUsageReceipts, unknownRequest } from "../src/Harness/ProviderUsageReceipts.ts"
 

@@ -1,4 +1,4 @@
-import type { ConnectorEntry } from "./ConnectorCall.ts"
+import type { ConnectorEntry } from "../Harness/ConnectorCall.ts"
 
 // Preserve the ranking of tool_search declarations saved before deferred discovery.
 // The scorer previously shipped in @checkfu/integrations 0.0.4.

@@ -17,7 +17,7 @@ import { CustomStepV2Cursor } from "../src/Harness/SteppedHarness.ts"
 import {
 	LEGACY_DISCLOSURE_UNAVAILABLE,
 	savedSearchDeclaration,
-} from "../src/Harness/LegacyConnectorDiscovery.ts"
+} from "../src/LegacyDiscovery/index.ts"
 import type { HarnessParkedCall, HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 import type { StartRuntimePreview } from "../src/Harness/TurnPreviews.ts"
 

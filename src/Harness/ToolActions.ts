@@ -39,12 +39,13 @@ import {
 	interleaveToolImages,
 	MAX_HARNESS_TOOL_IMAGE_CHARS,
 } from "./HarnessTools.ts"
-import type {
-	HarnessToolOutcome,
-	HarnessToolResult,
-	ProjectLegacyDiscovery,
-} from "./HarnessTools.ts"
-import { LEGACY_DISCLOSURE_UNAVAILABLE, legacyConnectorName } from "./LegacyConnectorDiscovery.ts"
+import type { HarnessToolOutcome, HarnessToolResult } from "./HarnessTools.ts"
+import {
+	confirmLegacyActionEvents,
+	isLegacyActionRow,
+	legacyDisclosureUnavailableError,
+} from "../LegacyDiscovery/index.ts"
+import type { ProjectLegacyDiscovery } from "../LegacyDiscovery/index.ts"
 import type { PublishedToolResult } from "./McpToolResult.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
 
@@ -172,10 +173,6 @@ const reservationKey = (operation: string, providerCallId: string, visibility?: 
 // Checkfu's own tools, such as codemode, have no MCP server and keep their names in events.
 const isMcpTool = (tool: { readonly server: string; readonly workspace?: true }) =>
 	tool.workspace !== true && tool.server !== ""
-const legacyDiscoveryOf = (row: ActionRow) =>
-	row.tool.server === "" && row.tool.awaits === null && row.tool.workspace !== true
-		? legacyConnectorName(row.providerName)
-		: undefined
 const validActionName = Schema.is(ResourceId)
 const isJsonObject = Schema.is(Schema.JsonObject)
 const encoder = new TextEncoder()
@@ -567,51 +564,25 @@ export const makeHarnessToolActions = (
 			row?.state === "finished" &&
 			row.operation === request.operationId &&
 			row.providerName === call.name &&
-			legacyDiscoveryOf(row) === undefined
+			!isLegacyActionRow(row)
 		)
 	}
 
-	const confirmLegacyEvents = async (
+	const confirmLegacyEvents = (
 		request: HarnessTurnRequest,
 		reported: ReadonlySet<string>,
 		project: ProjectLegacyDiscovery | undefined,
 		signal: AbortSignal,
-	): Promise<ReadonlySet<string>> => {
-		const confirmed = new Set<string>()
-		if (project === undefined) {
-			return confirmed
-		}
-		for (const taskId of callsFor(request.turn).admitted()) {
-			const id = toolUseId(request.turn, taskId)
-			const row = reported.has(id) ? undefined : action(id)
-			if (
-				row?.state !== "finished" ||
-				row.operation !== request.operationId ||
-				row.result.isError ||
-				row.tool.visibility === "private"
-			) {
-				continue
-			}
-			const legacy = legacyDiscoveryOf(row)
-			if (legacy === undefined) {
-				continue
-			}
-			const current = await project(
-				request,
-				{ id, name: row.providerName, arguments: row.input },
-				legacy,
-				signal,
-			)
-			if (
-				current !== undefined &&
-				!current.isError &&
-				JSON.stringify(current.content) === JSON.stringify(row.result.content)
-			) {
-				confirmed.add(id)
-			}
-		}
-		return confirmed
-	}
+	): Promise<ReadonlySet<string>> =>
+		confirmLegacyActionEvents(
+			request,
+			callsFor(request.turn).admitted(),
+			toolUseId,
+			action,
+			reported,
+			project,
+			signal,
+		)
 
 	const events = (
 		request: HarnessTurnRequest,
@@ -691,7 +662,7 @@ export const makeHarnessToolActions = (
 				!reported.has(id) &&
 				!confirmedLegacy.has(id) &&
 				!row.result.isError &&
-				legacyDiscoveryOf(row) !== undefined
+				isLegacyActionRow(row)
 			const truncated = withheld
 				? undefined
 				: row.published === undefined
@@ -701,7 +672,7 @@ export const makeHarnessToolActions = (
 				id,
 				task_id: taskId,
 				content: withheld
-					? toolError(LEGACY_DISCLOSURE_UNAVAILABLE).content
+					? legacyDisclosureUnavailableError().content
 					: (row.published?.content ??
 						row.result.content.flatMap((part) => (part.type === "text" ? [part] : []))),
 				is_error: withheld || row.result.isError,

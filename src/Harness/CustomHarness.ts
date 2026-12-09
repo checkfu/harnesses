@@ -29,7 +29,7 @@ import { failedHarnessTurn, interruptedTurn } from "./HarnessTurn.ts"
 import { hasImages } from "./ImageInput.ts"
 import { interleaveToolImages, type HarnessToolImage } from "./HarnessTools.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
-import { legacyConnectorDeclarations } from "./LegacyConnectorDiscovery.ts"
+import { nonLegacyToolResultIds } from "../LegacyDiscovery/index.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
 import { openSteppedHarness } from "./SteppedHarness.ts"
 import type {
@@ -256,8 +256,7 @@ const requestBodyV2 = (
 	turn: HarnessTurnRequest,
 	protocol: CustomStepProtocol,
 ) => {
-	const legacy = legacyConnectorDeclarations(request.tools)
-	const calls = request.tool_results.filter(({ name }) => !legacy.has(name)).map(({ id }) => id)
+	const calls = nonLegacyToolResultIds(request.tools, request.tool_results)
 	const projected =
 		protocol.images === true && calls.length > 0 ? options.stepToolImages?.(turn, calls) : undefined
 	const toolResults = request.tool_results.map((result) => {
