@@ -8,6 +8,7 @@
 		"@effect/platform-node": "4.1.7",
 		"effect": "4.1.7",
 		"miniflare": "5.20261117.0-beta",
-		"rolldown": "1.2.16"
+		"rolldown": "1.2.16",
+		"wrangler": "4.171.0"
 	}
 }
