@@ -34,6 +34,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: bun install --frozen-lockfile
+      - run: bun install --cwd container --frozen-lockfile
       - run: bun run mutation
       - name: Most mutants are killed by a failing test, not by a timeout
         run: |
