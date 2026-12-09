@@ -14,7 +14,7 @@ import {
 	legacyConnectorDeclarations,
 	legacyDescribeTool,
 	legacySearchPage,
-} from "../src/Harness/LegacyConnectorDiscovery.ts"
+} from "../src/LegacyDiscovery/index.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome } from "../src/Pi/PiMcpTypes.ts"

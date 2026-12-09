@@ -13,7 +13,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { SCRIPT_DEADLINE, SCRIPT_LIMITS } from "../Workspace/CodeModeLimits.ts"
 import type { ScriptDeadline, ScriptLimits } from "../Workspace/CodeModeLimits.ts"
-import { SAVED_CONNECTOR_SEARCH_EXTENSION } from "./PiMcp.ts"
+import { takeLegacySearchExtension } from "../LegacyDiscovery/index.ts"
 
 const IMAGE_LABEL_BYTES = 512
 
@@ -337,15 +337,15 @@ export const loadToolSurface = async (): Promise<ToolSurface> => {
 	])
 	return (sandbox, extensions, options = {}) => {
 		const created = codemode.createCodemodeExtension({ sandbox, models: false })
-		const savedSearch = extensions.find(({ name }) => name === SAVED_CONNECTOR_SEARCH_EXTENSION)
+		const { legacy: savedSearch, rest } = takeLegacySearchExtension(extensions)
 		const search =
 			savedSearch ??
-			(extensions.some((extension) => extension.tools?.some((tool) => tool.deferred === true))
+			(rest.some((extension) => extension.tools?.some((tool) => tool.deferred === true))
 				? createToolSearchExtension()
 				: undefined)
 		return [
 			scriptOptionsExtension(codemode.CODEMODE_TOOL_NAME, source, options),
-			...extensions.filter((extension) => extension !== savedSearch),
+			...rest,
 			{
 				...created,
 				tools: (created.tools ?? []).map((tool) =>

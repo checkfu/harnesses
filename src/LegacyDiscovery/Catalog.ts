@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema"
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { toolParameters } from "../Workspace/Tools.ts"
-import type { ConnectorCatalog } from "./ConnectorCall.ts"
+import type { ConnectorCatalog } from "../Harness/ConnectorCall.ts"
 
 const DescriptionInput = Schema.Struct({
 	name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(192)),
@@ -120,7 +120,7 @@ export const legacySearchPage = async (catalog: ConnectorCatalog, input: unknown
 		return undefined
 	}
 	const { query, limit = 8, offset = 0 } = parsed
-	const { searchLegacyConnectors } = await import("./LegacyConnectorSearch.ts")
+	const { searchLegacyConnectors } = await import("./Search.ts")
 	const page = searchLegacyConnectors(catalog.tools, query, offset, limit)
 	const connections = catalog.connections
 		.slice(0, MAX_MCP_SERVERS + MAX_OPENAPI_TOOLSETS)

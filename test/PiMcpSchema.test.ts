@@ -8,16 +8,14 @@ import * as Schema from "effect/Schema"
 import { ApiAnswer, openApiAnswerOf } from "../src/Host/OpenApi.ts"
 import { outcomeOf } from "../src/OpenApi/OpenApiCall.ts"
 import { loadToolSurface } from "../src/Pi/Codemode.ts"
-import {
-	SAVED_CONNECTOR_SEARCH_EXTENSION,
-	mcpExtension,
-	mcpRegistry,
-	withinCatalog,
-} from "../src/Pi/PiMcp.ts"
+import { mcpExtension, mcpRegistry, withinCatalog } from "../src/Pi/PiMcp.ts"
 import { makeSessionMcp } from "../src/Pi/PiMcpSession.ts"
 import type { McpCallOutcome, McpToolDescriptor } from "../src/Pi/PiMcpTypes.ts"
 import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
-import { withholdSavedConnectorResult } from "../src/Pi/SavedConnectorResults.ts"
+import {
+	SAVED_CONNECTOR_SEARCH_EXTENSION,
+	withholdSavedConnectorResult,
+} from "../src/LegacyDiscovery/index.ts"
 
 const binding = {
 	name: "docs",

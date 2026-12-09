@@ -23,33 +23,17 @@ import {
 import type { ApiRequest } from "../OpenApi/OpenApiCall.ts"
 import { buildRequest } from "../OpenApi/OpenApiRequest.ts"
 import type { ConnectorDiscovery } from "../Harness/ConnectorCall.ts"
-import {
-	legacyDescriptionName,
-	legacyDescriptionText,
-	legacySearchPage,
-	savedSearchCatalog,
-} from "../Harness/LegacyConnectorDiscovery.ts"
+import { createPiLegacyMcpSupport } from "../LegacyDiscovery/index.ts"
 import {
 	MAX_TOOL_LIST_BYTES,
 	cacheableTools,
-	legacyMcpDiscovery,
 	mcpExtension,
 	mcpRegistry,
 	mcpToolDeclaration,
 	withinCatalog,
 } from "./PiMcp.ts"
-import type {
-	McpDispatch,
-	McpRegistered,
-	McpRegistry,
-	McpResultWorkspace,
-	McpServerEntry,
-} from "./PiMcp.ts"
-import { mcpPermission } from "./PiActions.ts"
+import type { McpDispatch, McpRegistry, McpResultWorkspace, McpServerEntry } from "./PiMcp.ts"
 import type { McpCaller, McpPeer } from "./PiMcpCaller.ts"
-import { schemaFault } from "./PiSchemaFault.ts"
-import { projectSavedConnectorResult } from "./SavedConnectorResults.ts"
-import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
 import {
 	MAX_MCP_RESPONSE_BYTES,
 	MCP_CALL_TIMEOUT_MS,
@@ -789,62 +773,6 @@ export const makeSessionMcp = (options: {
 				)
 	}
 
-	const legacyDiscovery = (turn: number): boolean => {
-		const admission = brought()
-		return (
-			admission?.turn === turn &&
-			admission.toolDiscovery === undefined &&
-			admission.servers.length > 0 &&
-			options.admittedTurn() === turn
-		)
-	}
-
-	const legacyAuthority = async (
-		turn: number,
-		binding: McpServerBinding,
-		authorization: ToolAuthorization | null | undefined,
-		signal: AbortSignal | undefined,
-	): Promise<boolean> => {
-		const admitted = () => legacyDiscovery(turn) && refusal(binding, turn, signal) === undefined
-		if (!admitted()) {
-			return false
-		}
-		const { vault_id, credential_id } = binding
-		if (credential_id === null) {
-			return true
-		}
-		const authorize = options.vaults.authorization
-		if (vault_id === null || authorize === undefined || authorization == null) {
-			return false
-		}
-		const generation = await withMcpDeadline(
-			(deadline) => authorize(vault_id, credential_id, deadline),
-			signal,
-		)
-		return generation === authorization.generation && admitted()
-	}
-
-	const describeLegacyTool = async (
-		turn: number,
-		name: string,
-		{ binding, tool, authorization }: McpRegistered,
-		signal: AbortSignal | undefined,
-	): Promise<Schema.JsonObject | undefined> => {
-		if (
-			schemaFault(tool.inputSchema) !== null ||
-			!(await legacyAuthority(turn, binding, authorization, signal)) ||
-			mcpPermission(options.agentTools(), binding.name, tool) === null
-		) {
-			return undefined
-		}
-		return {
-			name,
-			input_schema: tool.inputSchema,
-			...(tool.outputSchema !== undefined && schemaFault(tool.outputSchema) === null
-				? { output_schema: tool.outputSchema }
-				: {}),
-		}
-	}
 	const refresh = () => {
 		const catalog = discoverCatalog()
 		registry = catalog.registry
@@ -892,59 +820,26 @@ export const makeSessionMcp = (options: {
 		)
 		return { tools, connections: connectionsOf(discovered) }
 	}
-	const legacySearchableServers = async (turn: number, signal?: AbortSignal) => {
-		const allowed = await Promise.all(
-			current().servers.map(async (binding) =>
-				(await legacyAuthority(turn, binding, authorizationOf(binding), signal))
-					? binding.name
-					: undefined,
-			),
-		)
-		return new Set(allowed.filter((name) => name !== undefined))
-	}
-	const searchLegacyTool = async (turn: number, args: unknown, signal?: AbortSignal) => {
-		const { tools, connections } = managedCatalog()
-		const allowed = await legacySearchableServers(turn, signal)
-		const page = await legacySearchPage(savedSearchCatalog(tools, connections, allowed), args)
-		signal?.throwIfAborted()
-		return legacyDiscovery(turn) ? page : undefined
-	}
-	const savedCatalogProjection =
-		(turn: number): SavedConnectorResultProjection =>
-		(message, call, signal) =>
-			projectSavedConnectorResult(message, call, async (submitted, discovery) => {
-				signal?.throwIfAborted()
-				if (!legacyDiscovery(turn)) return undefined
-				try {
-					if (discovery === "search") {
-						return (await searchLegacyTool(turn, submitted.arguments, signal))?.text
-					}
-					const name = legacyDescriptionName(submitted.arguments)
-					const tool = name === undefined ? undefined : registry.byName.get(name)
-					const definition =
-						name === undefined || tool === undefined
-							? undefined
-							: await describeLegacyTool(turn, name, tool, signal)
-					return definition === undefined ? undefined : legacyDescriptionText(definition)
-				} catch {
-					signal?.throwIfAborted()
-					return undefined
-				}
-			})
+	const legacy = createPiLegacyMcpSupport({
+		brought,
+		servers: () => current().servers,
+		admittedTurn: options.admittedTurn,
+		agentTools: options.agentTools,
+		refusal,
+		authorizationOf,
+		vaultAuthorization: options.vaults.authorization,
+		registry: () => registry,
+		managedCatalog,
+	})
 
 	return {
 		managedTools: () => managedCatalog().tools,
 		managedCatalog,
 		mcpErrors: turnErrors,
-		legacyDiscovery,
-		legacySearchableServers,
-		savedCatalogProjection,
-		legacyDescribe: (turn: number, name: string, signal: AbortSignal) => {
-			const registered = registry.byName.get(name)
-			return registered === undefined
-				? Promise.resolve(undefined)
-				: describeLegacyTool(turn, name, registered, signal)
-		},
+		legacyDiscovery: legacy.legacyDiscovery,
+		legacySearchableServers: legacy.legacySearchableServers,
+		savedCatalogProjection: legacy.savedCatalogProjection,
+		legacyDescribe: legacy.legacyDescribe,
 		extensions: (workspace?: McpResultWorkspace): ReadonlyArray<Extension> => {
 			const { discovered, scriptSources } = refresh()
 			const extensions = discovered.map(({ binding, tools, kind }) =>
@@ -958,16 +853,9 @@ export const makeSessionMcp = (options: {
 					scriptSources.has(binding.name),
 				),
 			)
-			const turn = options.admittedTurn()
-			if (discovered.length > 0 && legacyDiscovery(turn)) {
-				extensions.push(
-					legacyMcpDiscovery(
-						registry.byName,
-						(args, signal) => searchLegacyTool(turn, args, signal),
-						(name, tool, signal) => describeLegacyTool(turn, name, tool, signal),
-						savedCatalogProjection(turn),
-					),
-				)
+			const legacyExtension = legacy.extensionForTurn(options.admittedTurn(), discovered.length)
+			if (legacyExtension !== undefined) {
+				extensions.push(legacyExtension)
 			}
 			return extensions
 		},

@@ -48,17 +48,20 @@ import {
 } from "./PiDurableEngine.ts"
 import type { PiDurableBackend } from "./PiDurableEngine.ts"
 import { previewModelRequests } from "./PiEventPreviews.ts"
-import { SAVED_CONNECTOR_SEARCH_EXTENSION } from "./PiMcp.ts"
 import type { McpResultWorkspace } from "./PiMcp.ts"
-import { deferSavedTurnCompaction, recordModelRequests } from "./PiModelUsage.ts"
+import { recordModelRequests } from "./PiModelUsage.ts"
 import { createCheckfuRegistry } from "./PiRefusals.ts"
 import { interruptPiRequestsOnOpen } from "./PiRequestRecovery.ts"
 import { turnCallLog } from "./PiTurnCalls.ts"
 import type { PiProviderRuntimeService } from "./Providers.ts"
 import { subagentExtension } from "./Subagent.ts"
 import { SqliteTurnFence } from "./TurnFence.ts"
-import { withholdSavedConnectorResult } from "./SavedConnectorResults.ts"
-import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
+import {
+	deferSavedTurnCompaction,
+	savedCatalogProjectionFor,
+	uninstallLegacySearchExtension,
+} from "../LegacyDiscovery/index.ts"
+import type { SavedConnectorResultProjection } from "../LegacyDiscovery/index.ts"
 
 type RawDurableObjectState = WorkerObjectState
 
@@ -449,10 +452,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 						segment: 1,
 					})
 					if (replaceSavedSearch) {
-						const legacy = registry.snapshot().extension(SAVED_CONNECTOR_SEARCH_EXTENSION)
-						if (legacy !== undefined) {
-							registry.uninstall(legacy)
-						}
+						uninstallLegacySearchExtension(registry)
 						installTools()
 					}
 				}
@@ -477,9 +477,7 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			turnCalls,
 			toolLimitReached: toolLimit.reached,
 			savedCatalogProjection: (operationId, turn) =>
-				currentOperationId() === operationId && mcp?.legacyDiscovery?.(turn) === true
-					? (mcp.savedCatalogProjection?.(turn) ?? withholdSavedConnectorResult)
-					: withholdSavedConnectorResult,
+				savedCatalogProjectionFor(mcp, currentOperationId() === operationId, turn),
 			publishMcp: async (request) => {
 				const execution = admittedExecution()
 				if (

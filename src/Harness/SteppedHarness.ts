@@ -8,17 +8,13 @@ import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import { NativeToolCall } from "../Protocol/Native.ts"
 import * as Schema from "effect/Schema"
 import * as Struct from "effect/Struct"
-import {
-	LEGACY_DISCLOSURE_UNAVAILABLE,
-	legacyConnectorDeclarations,
-} from "./LegacyConnectorDiscovery.ts"
+import { legacyDiscoveryForStepCall, projectLegacyStep } from "../LegacyDiscovery/index.ts"
 import type { HarnessParkedCall, HarnessTurnOutcome, HarnessTurnRequest } from "./TurnContract.ts"
 import { HarnessParkedCall as ParkedCall, HarnessSettledTurn } from "./TurnContract.ts"
 import type { WorkspaceToolResult } from "../Workspace/Tools.ts"
 import type { HarnessToolHost } from "./HarnessTools.ts"
 import { failedHarnessTurn, interruptedTurn } from "./HarnessTurn.ts"
 import type { HarnessTurnDriver } from "./HarnessTurn.ts"
-import { toolError } from "./ToolActions.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
 import { toolLimitFailure } from "./ToolLimit.ts"
 import { hasImages } from "./ImageInput.ts"
@@ -229,55 +225,15 @@ export const openSteppedHarness = (
 	}
 	const { storage } = ctx
 	const alarm = () => storage.setAlarm(Date.now() + RECOVERY_ALARM_DELAY_MS)
-	const projectStep = async (
-		progress: StepProgress,
-		turn: HarnessTurnRequest,
-		signal: AbortSignal,
-	) => {
-		const step = requestOf(progress)
-		const project = tools.projectLegacyDiscovery
-		const legacy = legacyConnectorDeclarations(progress.prompt.tools)
-		if (legacy.size === 0) {
-			return step
-		}
-		const tool_results = await Promise.all(
-			step.tool_results.map(async (wire) => {
-				const kind = legacy.get(wire.name)
-				if (kind === undefined || wire.is_error) {
-					return wire
-				}
-				const call = {
-					type: "tool_call" as const,
-					id: wire.id,
-					name: wire.name,
-					arguments: wire.arguments,
-				}
-				if (project === undefined) {
-					return transport.toolResult(
-						call,
-						toolError(LEGACY_DISCLOSURE_UNAVAILABLE),
-						undefined,
-						progress.protocol,
-					)
-				}
-				const current = await project(turn, call, kind, signal)
-				if (
-					current === undefined ||
-					(!current.isError &&
-						transport.toolResult(call, current, undefined, progress.protocol).text === wire.text)
-				) {
-					return wire
-				}
-				return transport.toolResult(
-					call,
-					toolError(LEGACY_DISCLOSURE_UNAVAILABLE),
-					undefined,
-					progress.protocol,
-				)
-			}),
+	const projectStep = (progress: StepProgress, turn: HarnessTurnRequest, signal: AbortSignal) =>
+		projectLegacyStep(
+			requestOf(progress),
+			progress.protocol,
+			turn,
+			tools.projectLegacyDiscovery,
+			transport.toolResult,
+			signal,
 		)
-		return { ...step, tool_results }
-	}
 
 	return {
 		submit: async () => {},
@@ -493,11 +449,10 @@ export const openSteppedHarness = (
 													})
 													await storage.sync()
 													assertActive()
-													const savedDiscovery = legacyConnectorDeclarations(
+													const legacyDiscovery = legacyDiscoveryForStepCall(
 														liveProgress.prompt.tools,
-													).get(call.name)
-													const legacyDiscovery =
-														savedDiscovery === "ambiguous" ? undefined : savedDiscovery
+														call.name,
+													)
 													// Pass the turn abort signal (not the container HTTP request signal)
 													// so a transient container disconnect does not abort an in-flight
 													// durable MCP call owned by the Durable Object.
@@ -664,10 +619,7 @@ export const openSteppedHarness = (
 							await alarm()
 							await storage.sync()
 							assertActive()
-							const savedDiscovery = legacyConnectorDeclarations(progress.prompt.tools).get(
-								call.name,
-							)
-							const legacyDiscovery = savedDiscovery === "ambiguous" ? undefined : savedDiscovery
+							const legacyDiscovery = legacyDiscoveryForStepCall(progress.prompt.tools, call.name)
 							const resolution = await tools.call(
 								request,
 								{

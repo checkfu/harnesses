@@ -14,7 +14,7 @@ import {
 import type { HarnessActionAnswer, HarnessTurnOutcome, McpServerError } from "./TurnContract.ts"
 import type { makeTurnPreviews } from "./TurnPreviews.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
-import type { ProjectLegacyDiscovery } from "./HarnessTools.ts"
+import type { HarnessToolHost } from "./HarnessTools.ts"
 import { boundedToolImages, harnessToolImages } from "./HarnessTools.ts"
 import type { SqliteTurnFence } from "../Pi/TurnFence.ts"
 import { readHarnessRecord } from "./StoredHarnessRecord.ts"
@@ -122,7 +122,7 @@ interface RuntimeControls {
 	readonly reset: () => Promise<void>
 	readonly keepAlive: (work: Promise<unknown>) => void
 	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
-	readonly projectLegacyDiscovery?: ProjectLegacyDiscovery
+	readonly projectLegacyDiscovery?: HarnessToolHost["projectLegacyDiscovery"]
 	readonly declaredBytes?: (turn: number) => number | undefined
 }
 

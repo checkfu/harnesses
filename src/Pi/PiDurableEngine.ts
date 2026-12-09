@@ -66,7 +66,6 @@ import {
 	settleTurnUsage,
 } from "./PiTurnUsage.ts"
 import { failedHarnessTurn, unavailableModelCredential } from "../Harness/HarnessTurn.ts"
-import { legacyConnectorName } from "../Harness/LegacyConnectorDiscovery.ts"
 import { toolLimitFailure } from "../Harness/ToolLimit.ts"
 import { HarnessAnswerRefused, mcpServerErrorKey } from "../Harness/TurnContract.ts"
 import type {
@@ -78,7 +77,8 @@ import type {
 import { hasImages, imageRefusal, userInput } from "./PiImages.ts"
 import { SUBAGENT_TOOL_NAME, subagentCredentialConflict } from "../Protocol/Subagents.ts"
 import { subagentChildren, subagentRequestId } from "./Subagent.ts"
-import type { SavedConnectorResultProjection } from "./SavedConnectorResults.ts"
+import { projectSavedToolResult } from "../LegacyDiscovery/index.ts"
+import type { SavedConnectorResultProjection } from "../LegacyDiscovery/index.ts"
 
 export interface PiDurableBackend {
 	readonly withLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
@@ -304,10 +304,12 @@ export const readTurnToolEvents = async (
 					if (subagent_id === undefined && delegations.has(message.toolCallId)) {
 						delegatedBy.add(entry.byTaskId)
 					}
-					const result =
-						projectSavedCatalog === undefined || legacyConnectorName(message.toolName) === undefined
-							? message
-							: await projectSavedCatalog(message, askedBy.get(message.toolCallId)?.call, signal)
+					const result = await projectSavedToolResult(
+						projectSavedCatalog,
+						message,
+						askedBy.get(message.toolCallId)?.call,
+						signal,
+					)
 					const rejected = rejectionIn(result.details)
 					const published = publishedIn(result.details)
 					const truncated =
