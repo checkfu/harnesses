@@ -253,7 +253,7 @@ export const runAntigravityStep = async (
 						mcp_url: mcp.url,
 						mcp_token: mcp.token,
 						lazy_tools: lazyTools,
-						max_mcp_output_bytes: lazyTools ? 32_768 : null,
+						max_mcp_output_bytes: 65_536,
 						native_mode: true,
 						allow_web_search: allowWebSearch,
 						...disabledField,
@@ -340,7 +340,7 @@ export const runAntigravityStep = async (
 							mcp_url: mcp.url,
 							mcp_token: mcp.token,
 							lazy_tools: lazyTools,
-							max_mcp_output_bytes: lazyTools ? 32_768 : null,
+							max_mcp_output_bytes: 65_536,
 						},
 						signal,
 					)

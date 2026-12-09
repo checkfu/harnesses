@@ -600,6 +600,55 @@ await it(
 			assert.equal(recovered.type, "reply")
 			assert.equal(recovered.text, "Recovered after crash.")
 			assert.equal(modelTurns, 2)
+
+			// Also verify recovery when SessionStore has an eagerly flushed assistant(tool_use)
+			// entry WITHOUT a hook_deferred_tool attachment (mid-PreToolUse kill).
+			const partialTranscript: SessionStore = {
+				append: async () => {},
+				load: async () => [
+					{
+						type: "assistant",
+						message: {
+							role: "assistant",
+							content: [
+								{
+									type: "tool_use",
+									id: "toolu_slow_crash",
+									name: "mcp__checkfu__cf0_slow",
+									input: {},
+								},
+							],
+						},
+					} as unknown as SessionStoreEntry,
+				],
+			}
+			const recoveredPartial = await runClaudeStep({
+				cwd: workspaceDir,
+				model,
+				instructions: "Call slow once.",
+				sessionId,
+				resume: true,
+				fallbackPrompt: { text: "Run the slow job." },
+				input: {
+					type: "tool_result",
+					id: "toolu_slow_crash",
+					alias: "cf0_slow",
+					arguments: {},
+				},
+				relay,
+				toolAliases,
+				transcript: partialTranscript,
+				signal: AbortSignal.timeout(15_000),
+				nativeMode: {
+					workspaceDir,
+					allowWebSearch: false,
+					homeDir,
+					mcpMode: "defer",
+				},
+			})
+			assert.equal(recoveredPartial.type, "reply")
+			assert.equal(recoveredPartial.text, "Recovered after crash.")
+			assert.equal(modelTurns, 3)
 		} finally {
 			server.close()
 			await rm(fixture, { recursive: true, force: true })

@@ -114,30 +114,41 @@ const serializeToolOutput = (value: unknown): string => {
 	}
 }
 
-const hasPendingToolUse = (
+const hasDeferredToolUse = (
 	entries: ReadonlyArray<SessionStoreEntry> | null,
 	toolUseId: string,
 ): boolean => {
 	if (entries === null || entries.length === 0) return false
-	let foundUse = false
+	let deferred = false
 	for (const entry of entries) {
 		const record: unknown = entry
 		if (!Predicate.isObject(record)) continue
+		if (record["type"] === "attachment") {
+			const attachment = record["attachment"]
+			if (
+				Predicate.isObject(attachment) &&
+				attachment["type"] === "hook_deferred_tool" &&
+				attachment["toolUseID"] === toolUseId
+			) {
+				deferred = true
+			}
+			continue
+		}
 		const message = record["message"]
 		if (!Predicate.isObject(message)) continue
 		const content = message["content"]
 		if (!Array.isArray(content)) continue
 		for (const block of content) {
-			if (!Predicate.isObject(block)) continue
-			if (block["type"] === "tool_use" && block["id"] === toolUseId) {
-				foundUse = true
-			}
-			if (block["type"] === "tool_result" && block["tool_use_id"] === toolUseId) {
+			if (
+				Predicate.isObject(block) &&
+				block["type"] === "tool_result" &&
+				block["tool_use_id"] === toolUseId
+			) {
 				return false
 			}
 		}
 	}
-	return foundUse
+	return deferred
 }
 
 export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeStepResult> => {
@@ -170,8 +181,9 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		const resolvedCwd = await realpath(effectiveCwd).catch(() => effectiveCwd)
 		const projectKey = resolvedCwd.replace(/[^a-zA-Z0-9]/g, "-")
 		const saved = await transcript.load({ projectKey, sessionId })
-		if (!hasPendingToolUse(saved, request.input.id)) {
-			// A crash mid-inline-tool leaves SessionStore without the deferred tool_use entry.
+		if (!hasDeferredToolUse(saved, request.input.id)) {
+			// A crash mid-inline-tool leaves SessionStore without the hook_deferred_tool
+			// attachment (even if the assistant tool_use entry was eagerly flushed).
 			// Restart the turn cleanly; the relay injects the recovered tool_use/tool_result pair.
 			effectiveResume = false
 			effectiveInput = {
