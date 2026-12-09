@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises"
+import { cp, mkdtemp, readFile, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { modelResponse } from "./messages.mjs"
 
@@ -18,7 +19,20 @@ export const verifySessionWorker = async () => {
 		await cp("node_modules/@checkfu/harnesses/examples/session-worker", directory, {
 			recursive: true,
 		})
-		execFileSync(process.execPath, ["build.mjs"], { cwd: directory, stdio: "inherit" })
+		const wrangler = fileURLToPath(
+			new URL("./bin/wrangler.js", import.meta.resolve("wrangler/package.json")),
+		)
+		const build = join(directory, "build")
+		execFileSync(
+			process.execPath,
+			[wrangler, "deploy", "--dry-run", "--minify", "--outdir", build],
+			{
+				cwd: directory,
+				stdio: "inherit",
+			},
+		)
+		const bundles = (await readdir(build)).filter((name) => /\.m?js$/u.test(name))
+		assert.equal(bundles.length, 1)
 		const config = JSON.parse(await readFile(join(directory, "wrangler.json"), "utf8"))
 		const prompts = []
 		const providerErrors = []
@@ -28,7 +42,7 @@ export const verifySessionWorker = async () => {
 					compatibilityDate: config.compatibility_date,
 					compatibilityFlags: config.compatibility_flags,
 					modulesRoot: directory,
-					modules: [{ type: "ESModule", path: join(directory, config.main) }],
+					modules: [{ type: "ESModule", path: join(build, bundles[0]) }],
 					bindings: {
 						...config.vars,
 						ANTHROPIC_API_KEY: "fixture-anthropic-key",

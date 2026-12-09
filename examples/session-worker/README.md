@@ -3,7 +3,7 @@
 Copy the starter into the project where you installed Harnesses.
 
 ```sh
-npm install -D @alchemy.run/cloudflare-runtime@2.0.0-beta.87 rolldown@1.2.16 wrangler
+npm install -D wrangler
 cp -R node_modules/@checkfu/harnesses/examples/session-worker ./starter
 cd starter
 ```
