@@ -382,7 +382,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 print(json.dumps(reported))
 `
-		const raw = execFileSync("python3", ["-c", pythonProbe, scriptDir], { encoding: "utf8" })
+		const raw = execFileSync("python3", ["-B", "-c", pythonProbe, scriptDir], { encoding: "utf8" })
 		const reported = JSON.parse(raw) as ReadonlyArray<{
 			readonly id: string
 			readonly name: string
