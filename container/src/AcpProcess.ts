@@ -4,8 +4,14 @@ import { spawn } from "node:child_process"
 import { Writable } from "node:stream"
 
 const MAX_ACP_MESSAGE_BYTES = 4 * 1024 * 1024
-const MAX_STDERR_CHARS = 4096
 const PROCESS_STOP_TIMEOUT_MS = 1000
+const EXIT_SETTLE_WAIT_MS = 100
+
+export interface AcpProcessOutcome {
+	readonly spawnFailed: boolean
+	readonly exitCode: number | null
+	readonly signalCode: NodeJS.Signals | null
+}
 
 interface ProcessOptions {
 	readonly executable: string
@@ -13,6 +19,7 @@ interface ProcessOptions {
 	readonly cwd: string
 	readonly env: NodeJS.ProcessEnv
 	readonly signal: AbortSignal
+	readonly classifyFailure?: (error: unknown, outcome: AcpProcessOutcome) => unknown
 }
 
 export const runAcpProcess = async <A>(
@@ -20,21 +27,19 @@ export const runAcpProcess = async <A>(
 	app: ClientApp,
 	run: (agent: ClientContext) => Promise<A>,
 ): Promise<A> => {
-	const { executable, args, cwd, env, signal } = options
+	const { executable, args, cwd, env, signal, classifyFailure } = options
 	signal.throwIfAborted()
 	const child = spawn(executable, args, {
 		cwd,
 		env,
 		detached: true,
-		stdio: ["pipe", "pipe", "pipe"],
-	})
-	let stderrTail = ""
-	child.stderr.on("data", (chunk: Buffer | string) => {
-		const text = typeof chunk === "string" ? chunk : chunk.toString("utf8")
-		stderrTail = (stderrTail + text).slice(-MAX_STDERR_CHARS)
+		stdio: ["pipe", "pipe", "ignore"],
 	})
 	const closed = new Promise<void>((resolve) => {
 		child.once("close", () => resolve())
+	})
+	const exited = new Promise<void>((resolve) => {
+		child.once("exit", () => resolve())
 	})
 	const kill = (termination: NodeJS.Signals) => {
 		if (child.pid !== undefined) {
@@ -45,9 +50,15 @@ export const runAcpProcess = async <A>(
 			}
 		}
 	}
+	let stopping = false
+	let spawnFailed = false
+	let naturalExit:
+		| { readonly code: number | null; readonly signal: NodeJS.Signals | null }
+		| undefined
 	let forceStop: ReturnType<typeof setTimeout> | undefined
 	let drainOutput: ReturnType<typeof setTimeout> | undefined
 	const stop = () => {
+		stopping = true
 		if (forceStop !== undefined) {
 			return
 		}
@@ -57,14 +68,22 @@ export const runAcpProcess = async <A>(
 			// Allow buffered replies to reach the parser even if another process still holds stdout.
 			drainOutput = setTimeout(() => {
 				child.stdout.destroy(new Error("ACP engine output did not close."))
-				child.stderr.destroy()
 			}, PROCESS_STOP_TIMEOUT_MS)
 		}, PROCESS_STOP_TIMEOUT_MS)
 	}
 	let connection: ReturnType<ClientApp["connect"]> | undefined
 	const abort = () => connection?.close(signal.reason)
-	const onError = () => connection?.close(new Error("Could not start the ACP engine."))
-	child.once("exit", stop)
+	const onError = () => {
+		spawnFailed = true
+		connection?.close(new Error("Could not start the ACP engine."))
+	}
+	const onExit = (code: number | null, signalCode: NodeJS.Signals | null) => {
+		if (!stopping && naturalExit === undefined) {
+			naturalExit = { code, signal: signalCode }
+		}
+		stop()
+	}
+	child.once("exit", onExit)
 	child.once("error", onError)
 	try {
 		const read = async function* () {
@@ -83,12 +102,22 @@ export const runAcpProcess = async <A>(
 		signal.throwIfAborted()
 		return await run(connection.agent)
 	} catch (error) {
-		if (!signal.aborted) {
-			const message = error instanceof Error ? error.message : String(error)
-			const detail = stderrTail.trim()
-			console.error(
-				`[checkfu-acp] executable=${executable} exit=${String(child.exitCode)} signal=${String(child.signalCode)} error=${message}${detail === "" ? "" : ` stderr=${detail}`}`,
-			)
+		if (classifyFailure !== undefined && !signal.aborted) {
+			if (!spawnFailed && naturalExit === undefined) {
+				let timer: ReturnType<typeof setTimeout> | undefined
+				await Promise.race([
+					exited,
+					new Promise<void>((resolve) => {
+						timer = setTimeout(resolve, EXIT_SETTLE_WAIT_MS)
+					}),
+				])
+				clearTimeout(timer)
+			}
+			throw classifyFailure(error, {
+				spawnFailed,
+				exitCode: naturalExit?.code ?? child.exitCode,
+				signalCode: naturalExit?.signal ?? child.signalCode,
+			})
 		}
 		throw error
 	} finally {
@@ -103,7 +132,7 @@ export const runAcpProcess = async <A>(
 			}
 			clearTimeout(forceStop)
 			clearTimeout(drainOutput)
-			child.removeListener("exit", stop)
+			child.removeListener("exit", onExit)
 			child.removeListener("error", onError)
 		}
 	}

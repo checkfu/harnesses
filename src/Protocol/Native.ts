@@ -56,6 +56,16 @@ export const NativeFailureReason = Schema.Literals([
 	"claude_error_max_turns",
 	"claude_error_max_budget_usd",
 	"claude_error_max_structured_output_retries",
+	"acp_spawn_failure",
+	"acp_process_killed",
+	"acp_initialize_exit",
+	"acp_initialize_failure",
+	"acp_protocol_mismatch",
+	"acp_session_exit",
+	"acp_session_failure",
+	"acp_prompt_exit",
+	"acp_prompt_failure",
+	"acp_incomplete_turn",
 ])
 export type NativeFailureReason = typeof NativeFailureReason.Type
 

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ContentBlock, McpServerHttp } from "@agentclientprotocol/sdk"
-import { managedStepPrompt } from "../../src/Protocol/Native.ts"
+import { managedStepPrompt, NativeEngineFailure } from "../../src/Protocol/Native.ts"
 import type { NativeObservedTool, NativeStepResult } from "../../src/Protocol/Native.ts"
 import { grokDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { runAcpSession } from "./AcpSession.ts"
@@ -262,7 +262,7 @@ export const runGrokStep = async (
 				},
 			})
 			if (result.stopReason !== "end_turn") {
-				throw new Error("Grok Build did not finish the Checkfu step.")
+				throw new NativeEngineFailure({ reason: "acp_incomplete_turn" })
 			}
 			return {
 				type: "reply",
@@ -311,7 +311,7 @@ export const runGrokStep = async (
 					},
 				})
 				if (result.stopReason !== "end_turn") {
-					throw new Error("Grok Build did not finish the Checkfu step.")
+					throw new NativeEngineFailure({ reason: "acp_incomplete_turn" })
 				}
 				completedSessionId = result.sessionId
 				observedTools = result.observedTools
@@ -370,7 +370,7 @@ export const runGrokStep = async (
 					signal,
 				})
 				if (result.stopReason !== "end_turn") {
-					throw new Error("Grok Build did not finish the Checkfu step.")
+					throw new NativeEngineFailure({ reason: "acp_incomplete_turn" })
 				}
 				return result.text
 			},
