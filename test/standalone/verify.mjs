@@ -127,9 +127,11 @@ const credentialPrompt = "Exercise the provider credential refusal."
 const privateProviderError = "Private provider fixture diagnostic."
 let deepSeekRequests = 0
 const deepSeekEfforts = []
+const deepSeekOutputCaps = []
 const deepSeekImageRequests = []
 let custodiedDeepSeekRequests = 0
 const openCodeEfforts = []
+const openCodeOutputCaps = []
 const openCodeReasoningPrompt = "Compare the two reasoning fixture choices."
 const openCodeThinking = "The first choice preserves the original document."
 const openCodeMessages = []
@@ -206,6 +208,7 @@ const startWorker = (path = script, bindImages = true) =>
 					const body = JSON.stringify(payload)
 					assert.ok(body.includes(hostWorkspacePrompt))
 					deepSeekEfforts.push(payload.output_config?.effort)
+					deepSeekOutputCaps.push(payload.max_tokens)
 					deepSeekRequests++
 					if (body.includes(deepSeekImagePrompt)) {
 						const owner = payload.messages.find(
@@ -262,6 +265,7 @@ const startWorker = (path = script, bindImages = true) =>
 					const payload = await request.clone().json()
 					assert.ok(JSON.stringify(payload).includes(hostWorkspacePrompt))
 					openCodeEfforts.push(payload.output_config?.effort)
+					openCodeOutputCaps.push(payload.max_tokens)
 					openCodeMessages.push(payload.messages)
 					openCodeSystems.push(payload.system)
 					const last = payload.messages?.at(-1)?.content
@@ -691,6 +695,7 @@ try {
 		modelId: "deepseek/deepseek-v4.1-flash",
 	})
 	assert.equal(routedVision.reply?.text, "Installed DeepSeek reply.", JSON.stringify(routedVision))
+	assert.deepEqual(deepSeekOutputCaps.slice(-2), [8_192, 32_000])
 	const textOnly = await post(worker, "/deepseek-vision-text-only", {
 		...deepSeekVision,
 		modelId: "deepseek-v4-pro",
@@ -1020,6 +1025,7 @@ try {
 	const nextOpenCode = await post(worker, "/opencode", openCodeTurn)
 	assert.equal(nextOpenCode.reply?.text, "Installed OpenCode reply.", JSON.stringify(nextOpenCode))
 	assert.deepEqual(openCodeEfforts, ["low", "high"])
+	assert.deepEqual(openCodeOutputCaps, [32_000, 32_000])
 	expectOpenCodeImage(openCodeMessages.at(-1))
 
 	await worker.dispose()

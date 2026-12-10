@@ -1,6 +1,5 @@
-import { PI_DEFAULT_MAX_OUTPUT_TOKENS } from "../Pi/PiContextBudget.ts"
 import type { AgentHarness } from "../Protocol/HarnessIds.ts"
-import { MAX_TOOL_CALLS_PER_TURN } from "../Protocol/Limits.ts"
+import { MAX_MODEL_OUTPUT_TOKENS, MAX_TOOL_CALLS_PER_TURN } from "../Protocol/Limits.ts"
 
 export type HarnessHost = "durable-object" | "sandbox" | "endpoint"
 
@@ -110,7 +109,7 @@ export const harnessCapabilities = {
 		parallelTools: true,
 		crossTurnToolHistory: true,
 		stepReattach: "not-applicable",
-		outputCap: { kind: "model", maximumTokens: PI_DEFAULT_MAX_OUTPUT_TOKENS },
+		outputCap: { kind: "model", maximumTokens: MAX_MODEL_OUTPUT_TOKENS },
 	},
 	deepseek: {
 		...alternate,
@@ -125,8 +124,8 @@ export const harnessCapabilities = {
 		effort: "model",
 		reasoningText: true,
 		parallelTools: true,
-		// The pinned DeepSeek engine configures this ceiling.
-		outputCap: { kind: "configured", maximumTokens: 8_192 },
+		// Direct or uncataloged routes keep the engine's 8,192-token default.
+		outputCap: { kind: "model", maximumTokens: MAX_MODEL_OUTPUT_TOKENS },
 	},
 	opencode: {
 		...alternate,
@@ -141,7 +140,7 @@ export const harnessCapabilities = {
 		effort: "engine",
 		reasoningText: true,
 		parallelTools: true,
-		outputCap: { kind: "configured", maximumTokens: 8_192 },
+		outputCap: { kind: "model", maximumTokens: MAX_MODEL_OUTPUT_TOKENS },
 	},
 	custom: {
 		...stepped,
@@ -150,7 +149,7 @@ export const harnessCapabilities = {
 		outputCap: {
 			kind: "endpoint",
 			managedModelMaximumTokens: 1_024,
-			managedModelV2MaximumTokens: PI_DEFAULT_MAX_OUTPUT_TOKENS,
+			managedModelV2MaximumTokens: MAX_MODEL_OUTPUT_TOKENS,
 		},
 	},
 	codex: {

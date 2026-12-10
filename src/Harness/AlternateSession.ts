@@ -334,6 +334,7 @@ export const makeAlternateSession = (
 					}
 					case "deepseek": {
 						const { openDeepSeek } = await import("./DeepSeek/DeepSeek.ts")
+						const model = models.getModel(first.provider, first.modelId)
 						const images = deepSeekImages(first)
 						const openRouter = first.provider === "openrouter"
 						const direct = first.provider === "deepseek"
@@ -357,6 +358,7 @@ export const makeAlternateSession = (
 								: undefined
 						return openDeepSeek({
 							...host,
+							...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
 							...(workspace.native === undefined ? {} : { native: workspace.native }),
 							recoverTool,
 							...(images === undefined
@@ -379,6 +381,7 @@ export const makeAlternateSession = (
 					}
 					case "opencode": {
 						const { openOpenCode } = await import("./OpenCode.ts")
+						const model = models.getModel(first.provider, first.modelId)
 						const resolved = await resolveProviderDispatch(
 							harnessProviderConfig,
 							{
@@ -400,6 +403,7 @@ export const makeAlternateSession = (
 									}
 						return openOpenCode({
 							...host,
+							...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
 							...(workspace.native === undefined ? {} : { native: workspace.native }),
 							recoverTool,
 							toolLimitReached: toolLimit.reached,

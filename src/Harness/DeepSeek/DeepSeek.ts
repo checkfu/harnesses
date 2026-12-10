@@ -4,6 +4,7 @@ import type { PublishedTurn } from "../../Protocol/PublishedTurn.ts"
 import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
+import { MAX_MODEL_OUTPUT_TOKENS } from "../../Protocol/Limits.ts"
 import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import {
 	DeepSeekImageAdmissionError,
@@ -94,6 +95,7 @@ export const openDeepSeek = async (options: {
 	readonly startPreview?: StartRuntimePreview
 	readonly apiKey: string | null
 	readonly baseUrl: string | null
+	readonly modelMaxTokens?: number
 	readonly imagesBinding?: DeepSeekImagesBinding
 	readonly maxInputImages?: number
 	readonly modelFetch?: typeof fetch
@@ -180,6 +182,9 @@ export const openDeepSeek = async (options: {
 		sessionId: "checkfu",
 		includeReasoning: true,
 		first,
+		...(options.modelMaxTokens === undefined
+			? {}
+			: { maxTokens: Math.min(MAX_MODEL_OUTPUT_TOKENS, options.modelMaxTokens) }),
 		...(options.imagesBinding === undefined ? {} : { imagesBinding: options.imagesBinding }),
 		...(options.maxInputImages === undefined ? {} : { maxInputImages: options.maxInputImages }),
 		...(options.publishedSeed === undefined ? {} : { publishedSeed: options.publishedSeed }),
