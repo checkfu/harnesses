@@ -24,6 +24,7 @@ const toolResult = {
 	is_error: false,
 }
 const token = "fixture-harness-token"
+const image = { media_type: "image/png", data: "iVBORw==" }
 
 export const verifyStarter = async ({ compatibilityDate, directory }) => {
 	const script = join(directory, "starter.mjs")
@@ -44,13 +45,50 @@ export const verifyStarter = async ({ compatibilityDate, directory }) => {
 				compatibilityDate,
 				modulesRoot: directory,
 				modules: [{ type: "ESModule", path: script }],
-				bindings: { HARNESS_TOKEN: token, OPENAI_API_KEY: "fixture-openai-key" },
+				bindings: {
+					HARNESS_TOKEN: token,
+					OPENAI_API_KEY: "fixture-openai-key",
+					HARNESS_IMAGE_MODELS: "gpt-4o-mini",
+				},
 				outboundService: async (request) => {
 					dispatched++
-					assert.equal(request.url, "https://api.openai.com/v1/chat/completions")
 					assert.equal(request.headers.get("authorization"), "Bearer fixture-openai-key")
 					const body = await request.json()
 					assert.equal(body.model, "gpt-4o-mini")
+					if (request.url === "https://api.openai.com/v1/responses") {
+						assert.equal(body.store, false)
+						assert.equal(body.tools[0].name, tool.name)
+						const latest = body.input.at(-1)
+						if (latest.type === "function_call_output") {
+							assert.equal(latest.call_id, toolCall.id)
+							assert.equal(body.input.at(-2).call_id, toolCall.id)
+							assert.deepEqual(latest.output[1], {
+								type: "input_image",
+								image_url: "data:image/png;base64,iVBORw==",
+								detail: "auto",
+							})
+							return Response.json({
+								status: "completed",
+								output: [
+									{ type: "message", content: [{ type: "output_text", text: hostNoteReply }] },
+								],
+							})
+						}
+						assert.equal(latest.role, "user")
+						return Response.json({
+							status: "completed",
+							output: [
+								{
+									type: "function_call",
+									status: "completed",
+									call_id: toolCall.id,
+									name: tool.name,
+									arguments: toolCall.function.arguments,
+								},
+							],
+						})
+					}
+					assert.equal(request.url, "https://api.openai.com/v1/chat/completions")
 					assert.equal(body.tools[0].function.name, tool.name)
 					const latest = body.messages.at(-1)
 					if (latest?.role === "tool") {
@@ -105,6 +143,24 @@ export const verifyStarter = async ({ compatibilityDate, directory }) => {
 		assert.equal(reply.status, 200)
 		assert.deepEqual(await reply.json(), { version: 1, type: "reply", text: hostNoteReply })
 		assert.equal(dispatched, 2)
+
+		const v2 = { ...step, version: 2, operation_id: "turn:2" }
+		const imageCall = await post(v2, `Bearer ${token}`)
+		assert.equal(imageCall.status, 200)
+		assert.deepEqual(await imageCall.json(), {
+			version: 2,
+			type: "tool_call",
+			id: toolCall.id,
+			name: tool.name,
+			arguments: toolResult.arguments,
+		})
+		const imageReply = await post(
+			{ ...v2, step: 2, tool_results: [{ ...toolResult, content: [{ type: "image", ...image }] }] },
+			`Bearer ${token}`,
+		)
+		assert.equal(imageReply.status, 200)
+		assert.deepEqual(await imageReply.json(), { version: 2, type: "reply", text: hostNoteReply })
+		assert.equal(dispatched, 4)
 	} finally {
 		await worker?.dispose()
 		await rm(directory, { recursive: true, force: true })

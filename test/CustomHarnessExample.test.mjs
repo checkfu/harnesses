@@ -64,10 +64,10 @@ const example = (answer) => {
 	const requests = []
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async (_url, init) => {
+		vi.fn(async (url, init) => {
 			const request = JSON.parse(init.body)
 			requests.push(request)
-			return answer(request)
+			return answer(request, url)
 		}),
 	)
 	return { requests, step }
@@ -144,7 +144,16 @@ it.each([429, 500, 302])(
 )
 
 it("advertises v2 only to the host and forwards both kinds of attachments to the model", async () => {
-	const { requests } = example(() => providerAnswer("stop", { content: "Read the attachments." }))
+	const { requests } = example((_, url) => {
+		expect(url).toBe("https://api.openai.com/v1/responses")
+		return Response.json({
+			status: "completed",
+			output: [
+				{ type: "message", content: [{ type: "output_text", text: "Read the attachments." }] },
+			],
+			usage: { input_tokens: 20, output_tokens: 7, input_tokens_details: { cached_tokens: 3 } },
+		})
+	})
 	const url = "https://harness.example.test/step"
 	const env = {
 		HARNESS_TOKEN: token,
@@ -184,24 +193,38 @@ it("advertises v2 only to the host and forwards both kinds of attachments to the
 		version: 2,
 		type: "reply",
 		text: "Read the attachments.",
+		usage: { input_tokens: 17, output_tokens: 7, cache_read_input_tokens: 3 },
 	})
 	expect(requests).toHaveLength(1)
-	expect(requests[0].messages.filter(({ role }) => role === "user")).toEqual([
-		{
-			role: "user",
-			content: [
-				{ type: "text", text: "Read the report." },
-				{ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw==" } },
-			],
-		},
-		{
-			role: "user",
-			content: [
-				{ type: "text", text: "Attachments from the preceding tool result." },
-				{ type: "image_url", image_url: { url: "data:image/webp;base64,UklGRg==" } },
-			],
-		},
-	])
+	expect(requests[0]).toEqual({
+		model: "fixture-model",
+		store: false,
+		parallel_tool_calls: false,
+		tools: [{ type: "function", ...tool, strict: false }],
+		input: [
+			{
+				role: "user",
+				content: [
+					{ type: "input_text", text: "Read the report." },
+					{ type: "input_image", image_url: "data:image/png;base64,iVBORw==", detail: "auto" },
+				],
+			},
+			{
+				type: "function_call",
+				call_id: result.id,
+				name: tool.name,
+				arguments: '{"section":7}',
+			},
+			{
+				type: "function_call_output",
+				call_id: result.id,
+				output: [
+					{ type: "input_text", text: JSON.stringify({ text, is_error: false, truncated: false }) },
+					{ type: "input_image", image_url: "data:image/webp;base64,UklGRg==", detail: "auto" },
+				],
+			},
+		],
+	})
 })
 
 it("stops reading an oversized chunked request before forwarding anything", async () => {
