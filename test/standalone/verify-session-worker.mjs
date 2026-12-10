@@ -8,6 +8,105 @@ import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { modelResponse } from "./messages.mjs"
 
 const token = "fixture-session-token"
+const endpoint = "https://custom-harness.test/step"
+const endpointToken = "fixture-endpoint-token"
+const reportPrompt = "Read the service report."
+const reportTurn = "/sessions/example/turns/1"
+const readCall = {
+	version: 2,
+	type: "tool_call",
+	id: "read-report",
+	name: "read",
+	arguments: { path: "/report" },
+}
+
+const customResponse = async (request, requests) => {
+	assert.equal(request.url, endpoint)
+	assert.equal(request.headers.get("authorization"), `Bearer ${endpointToken}`)
+	assert.equal(request.headers.get("x-api-key"), null)
+	requests.push(request.method)
+	if (request.method === "GET") return Response.json({ versions: [2] })
+	assert.equal(request.method, "POST")
+	const step = await request.json()
+	assert.equal(step.version, 2)
+	assert.equal(step.input, reportPrompt)
+	assert.deepEqual(
+		step.tools.map(({ name }) => name),
+		["read"],
+	)
+	if (step.step === 1) {
+		assert.deepEqual(step.tool_results, [])
+		return Response.json(readCall)
+	}
+	assert.equal(step.step, 2)
+	assert.deepEqual(step.tool_results, [
+		{
+			id: readCall.id,
+			name: readCall.name,
+			arguments: readCall.arguments,
+			text: "The service is healthy.",
+			is_error: false,
+		},
+	])
+	return Response.json({ version: 2, type: "reply", text: "Approved report read." })
+}
+
+const post = (worker, path, body, authorization = `Bearer ${token}`) =>
+	worker.dispatchFetch(`http://starter.test${path}`, {
+		method: "POST",
+		headers: { authorization },
+		body,
+	})
+
+const verifyCustomSession = async (start, requests, providerErrors) => {
+	let worker = start(null)
+	try {
+		assert.equal((await post(worker, reportTurn, reportPrompt)).status, 401)
+		await worker.dispose()
+		for (const invalid of [
+			{ HARNESS_ENDPOINT: "http://custom-harness.test/step" },
+			{ HARNESS_TOKEN: "" },
+		]) {
+			worker = start(token, invalid)
+			assert.equal((await post(worker, reportTurn, reportPrompt)).status, 503)
+			await worker.dispose()
+		}
+		worker = start()
+		assert.equal((await post(worker, reportTurn, reportPrompt, "Bearer incorrect")).status, 401)
+		assert.deepEqual(requests, [])
+		const first = await post(worker, reportTurn, reportPrompt)
+		assert.equal(first.status, 200)
+		const paused = await first.json()
+		assert.deepEqual(providerErrors, [])
+		assert.equal(paused.ok, "paused", JSON.stringify(paused))
+		const approval = paused.calls[0].approval_path
+		assert.equal(typeof approval, "string")
+		assert.deepEqual(requests, ["GET", "POST"])
+		await worker.dispose()
+		worker = start()
+		assert.equal(
+			(await post(worker, approval.replace("/turns/1/", "/turns/2/"), "approve")).status,
+			404,
+		)
+		assert.deepEqual(requests, ["GET", "POST"])
+		const accepted = await post(worker, approval, "approve")
+		assert.equal(accepted.status, 200)
+		assert.deepEqual(await accepted.json(), { status: "delivered" })
+		const completed = await (await post(worker, reportTurn, reportPrompt)).json()
+		assert.deepEqual(providerErrors, [])
+		assert.equal(completed.ok, true, JSON.stringify(completed))
+		assert.equal(completed.reply.text, "Approved report read.")
+		const retry = await post(worker, approval, "approve")
+		assert.equal(retry.status, 200)
+		assert.deepEqual(await retry.json(), { status: "delivered" })
+		assert.equal((await post(worker, approval, "deny")).status, 409)
+		assert.deepEqual(await (await post(worker, reportTurn, reportPrompt)).json(), completed)
+		assert.deepEqual(requests, ["GET", "POST", "POST"])
+	} finally {
+		await worker.dispose()
+	}
+}
+
 const firstPrompt = "Remember my city is Vancouver."
 const secondPrompt = "What is my city?"
 
@@ -15,6 +114,7 @@ const starterConfigs = {
 	pi: "wrangler.json",
 	"pi-lifecycle": "wrangler.lifecycle.json",
 	opencode: "wrangler.opencode.json",
+	custom: "wrangler.custom.json",
 }
 
 export const verifySessionWorker = async (starter = "pi") => {
@@ -59,7 +159,8 @@ export const verifySessionWorker = async (starter = "pi") => {
 		}))
 		const prompts = []
 		const providerErrors = []
-		const start = () =>
+		const requests = []
+		const start = (sessionToken = token, bindings = {}) =>
 			new Miniflare(
 				convertV4MiniflareOptions({
 					compatibilityDate: config.compatibility_date,
@@ -68,13 +169,17 @@ export const verifySessionWorker = async (starter = "pi") => {
 					modules,
 					bindings: {
 						...config.vars,
-						ANTHROPIC_API_KEY: "fixture-anthropic-key",
-						SESSION_TOKEN: token,
+						...(starter === "custom"
+							? { HARNESS_ENDPOINT: endpoint, HARNESS_TOKEN: endpointToken }
+							: { ANTHROPIC_API_KEY: "fixture-anthropic-key" }),
+						...(sessionToken === null ? {} : { SESSION_TOKEN: sessionToken }),
+						...bindings,
 					},
 					durableObjects: { SESSIONS: { className: "Session", useSQLite: true } },
 					resourcePersistencePath: persistence,
 					outboundService: async (request) => {
 						try {
+							if (starter === "custom") return await customResponse(request, requests)
 							const url = new URL(request.url)
 							assert.equal(url.origin + url.pathname, "https://api.anthropic.com/v1/messages")
 							assert.equal(request.headers.get("x-api-key"), "fixture-anthropic-key")
@@ -95,12 +200,12 @@ export const verifySessionWorker = async (starter = "pi") => {
 					},
 				}),
 			)
-		const send = (session, turn, body, authorization = `Bearer ${token}`) =>
-			worker.dispatchFetch(`http://starter.test/sessions/${session}/turns/${turn}`, {
-				method: "POST",
-				headers: { authorization },
-				body,
-			})
+		if (starter === "custom") {
+			await verifyCustomSession(start, requests, providerErrors)
+			return
+		}
+		const send = (session, turn, body, authorization) =>
+			post(worker, `/sessions/${session}/turns/${turn}`, body, authorization)
 		const reply = async (session, turn, text) => {
 			const response = await send(session, turn, text)
 			assert.equal(response.status, 200, await response.clone().text())
