@@ -241,7 +241,7 @@ const discoverProtocol = async (
 		await discoverCustomHarnessCapabilities(options, signal),
 		model,
 	)
-	if (selected.version === CUSTOM_HARNESS_VERSION) {
+	if (selected.version !== 2) {
 		return null
 	}
 	try {
