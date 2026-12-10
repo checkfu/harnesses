@@ -1,17 +1,15 @@
 import type { Api, Model, ProviderHeaders, ProviderStreams } from "@earendil-works/pi-ai"
 import { CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL } from "@earendil-works/pi-ai/api/cloudflare-ai-binding"
 import {
-	DEFAULT_CLOUDFLARE_AI_GATEWAY_BINDING_ROOT,
-	DEFAULT_CLOUDFLARE_AI_GATEWAY_HTTPS_ROOT,
-	DEFAULT_CLOUDFLARE_WORKERS_AI_BASE_ROOT,
-} from "./Providers.ts"
-import {
 	PLACEHOLDER_SDK_API_KEY,
 	codecAcceptsHeaderOnlyAuth,
 	getActiveHeader,
 	hasActiveHeader,
 } from "./RuntimeAuth.ts"
 import {
+	cloudflareGatewayBindingRoot,
+	cloudflareGatewayHttpsRoot,
+	cloudflareWorkersAiRoot,
 	providerWireOptions,
 	resolveBaseUrlOverride,
 	resolveProviderBaseUrl,
@@ -102,7 +100,7 @@ const resolveGatewayDispatch = (
 	const accountId =
 		trimmedEnv(options?.env, authSpec.accountIdEnv) ?? trimmedEnv(config.env, authSpec.accountIdEnv)
 	if (isBindingAuth && gatewayId !== undefined && typeof config.aiBinding?.fetch === "function") {
-		const baseUrl = `${DEFAULT_CLOUDFLARE_AI_GATEWAY_BINDING_ROOT}/${encodeURIComponent(gatewayId)}${suffix}`
+		const baseUrl = `${cloudflareGatewayBindingRoot(gatewayId)}${suffix}`
 		const bindingFetch = config.aiBinding.fetch.bind(config.aiBinding)
 		return {
 			model: model.baseUrl === baseUrl ? model : { ...model, baseUrl },
@@ -118,7 +116,7 @@ const resolveGatewayDispatch = (
 		}
 	}
 	if (accountId !== undefined && gatewayId !== undefined) {
-		const baseUrl = `${DEFAULT_CLOUDFLARE_AI_GATEWAY_HTTPS_ROOT}/${encodeURIComponent(accountId)}/${encodeURIComponent(gatewayId)}${suffix}`
+		const baseUrl = `${cloudflareGatewayHttpsRoot(accountId, gatewayId)}${suffix}`
 		return {
 			model: model.baseUrl === baseUrl ? model : { ...model, baseUrl },
 			stripApiKey,
@@ -170,7 +168,7 @@ const wrapCloudflareStreams = (
 			if (accountId === undefined) {
 				return model
 			}
-			const baseUrl = `${DEFAULT_CLOUDFLARE_WORKERS_AI_BASE_ROOT}/${encodeURIComponent(accountId)}/ai/v1`
+			const baseUrl = cloudflareWorkersAiRoot(accountId)
 			return model.baseUrl === baseUrl ? model : { ...model, baseUrl }
 		}
 		return {

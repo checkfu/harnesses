@@ -37,6 +37,23 @@ export const resolveBaseUrlOverride = (
 		: undefined
 }
 
+export const cloudflareGatewayHttpsRoot = (accountId?: string, gatewayId?: string): string => {
+	const account =
+		accountId === undefined ? "{CLOUDFLARE_ACCOUNT_ID}" : encodeURIComponent(accountId)
+	const gateway =
+		gatewayId === undefined ? "{CLOUDFLARE_GATEWAY_ID}" : encodeURIComponent(gatewayId)
+	return `${DEFAULT_CLOUDFLARE_AI_GATEWAY_HTTPS_ROOT}/${account}/${gateway}`
+}
+
+export const cloudflareGatewayBindingRoot = (gatewayId: string): string =>
+	`${DEFAULT_CLOUDFLARE_AI_GATEWAY_BINDING_ROOT}/${encodeURIComponent(gatewayId)}`
+
+export const cloudflareWorkersAiRoot = (accountId?: string): string => {
+	const account =
+		accountId === undefined ? "{CLOUDFLARE_ACCOUNT_ID}" : encodeURIComponent(accountId)
+	return `${DEFAULT_CLOUDFLARE_WORKERS_AI_BASE_ROOT}/${account}/ai/v1`
+}
+
 export interface CloudflareGatewayTransport {
 	readonly mode: "override" | "https" | "binding" | "placeholder"
 	readonly root: string
@@ -53,7 +70,7 @@ export const resolveCloudflareGatewayTransport = (
 	if (spec.auth.kind !== "cloudflare_ai_gateway") {
 		return {
 			mode: "placeholder",
-			root: `${DEFAULT_CLOUDFLARE_AI_GATEWAY_HTTPS_ROOT}/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}`,
+			root: cloudflareGatewayHttpsRoot(),
 		}
 	}
 	const apiKey = trimmedEnv(config.env, spec.auth.apiKeyEnv)
@@ -71,18 +88,18 @@ export const resolveCloudflareGatewayTransport = (
 	if (gatewayAuth.mode === "https" && accountId !== undefined && gatewayId !== undefined) {
 		return {
 			mode: "https",
-			root: `${DEFAULT_CLOUDFLARE_AI_GATEWAY_HTTPS_ROOT}/${encodeURIComponent(accountId)}/${encodeURIComponent(gatewayId)}`,
+			root: cloudflareGatewayHttpsRoot(accountId, gatewayId),
 		}
 	}
 	if (gatewayAuth.mode === "binding" && gatewayId !== undefined) {
 		return {
 			mode: "binding",
-			root: `${DEFAULT_CLOUDFLARE_AI_GATEWAY_BINDING_ROOT}/${encodeURIComponent(gatewayId)}`,
+			root: cloudflareGatewayBindingRoot(gatewayId),
 		}
 	}
 	return {
 		mode: "placeholder",
-		root: `${DEFAULT_CLOUDFLARE_AI_GATEWAY_HTTPS_ROOT}/${accountId === undefined ? "{CLOUDFLARE_ACCOUNT_ID}" : encodeURIComponent(accountId)}/${gatewayId === undefined ? "{CLOUDFLARE_GATEWAY_ID}" : encodeURIComponent(gatewayId)}`,
+		root: cloudflareGatewayHttpsRoot(accountId, gatewayId),
 	}
 }
 
@@ -98,7 +115,7 @@ const resolveCloudflareWorkersAiBaseUrl = (
 		spec.auth.kind === "cloudflare_workers_ai"
 			? trimmedEnv(config.env, spec.auth.accountIdEnv)
 			: undefined
-	return `${DEFAULT_CLOUDFLARE_WORKERS_AI_BASE_ROOT}/${accountId === undefined ? "{CLOUDFLARE_ACCOUNT_ID}" : encodeURIComponent(accountId)}/ai/v1`
+	return cloudflareWorkersAiRoot(accountId)
 }
 
 export const gatewaySuffixForFormat = (

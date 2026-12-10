@@ -3,9 +3,10 @@ import { materializeModelPlan } from "./ModelMaterialization.ts"
 import { resolveProviderDispatchPlan } from "./ModelResolution.ts"
 import { modelPriceEvidence } from "./Pricing.ts"
 import { buildPiProvider } from "./ProviderRegistry.ts"
-import { DEFAULT_CLOUDFLARE_WORKERS_AI_BASE_ROOT, findProvider } from "./Providers.ts"
+import { findProvider } from "./Providers.ts"
 import { EMPTY_AUTH_CONTEXT } from "./RuntimeAuth.ts"
 import {
+	cloudflareWorkersAiRoot,
 	gatewaySuffixForFormat,
 	resolveCloudflareGatewayTransport,
 	resolveProviderBaseUrl,
@@ -113,9 +114,7 @@ export const resolveProviderDispatch = async (
 			return {
 				...route,
 				model: gatewayModel.replace(/^workers-ai\/(?=@cf\/)/u, ""),
-				endpoint: new URL(
-					`${DEFAULT_CLOUDFLARE_WORKERS_AI_BASE_ROOT}/${encodeURIComponent(account)}/ai/v1${path}`,
-				),
+				endpoint: new URL(`${cloudflareWorkersAiRoot(account)}${path}`),
 				headers,
 			}
 		}
