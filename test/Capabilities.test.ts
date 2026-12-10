@@ -40,10 +40,11 @@ describe("harnessCapabilities", () => {
 
 it("reports version 2 features only after opt-in and endpoint negotiation", () => {
 	const legacy = { version: 1, reasoningText: false, images: false }
+	const unavailable = { version: null, reasoningText: false, images: false }
 	const advertised = { versions: [1, 2], image_models: ["weather"] } as const
 	expect(resolveCustomHarnessCapabilities(1, advertised, "weather")).toEqual(legacy)
-	expect(resolveCustomHarnessCapabilities(2, null, "weather")).toEqual(legacy)
-	expect(resolveCustomHarnessCapabilities(2, { versions: [1] }, "weather")).toEqual(legacy)
+	expect(resolveCustomHarnessCapabilities(2, null, "weather")).toEqual(unavailable)
+	expect(resolveCustomHarnessCapabilities(2, { versions: [1] }, "weather")).toEqual(unavailable)
 	expect(resolveCustomHarnessCapabilities(2, advertised, "weather")).toEqual({
 		version: 2,
 		reasoningText: true,

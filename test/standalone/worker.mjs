@@ -125,53 +125,59 @@ const customBuiltinStep = async (input, init) => {
 	return Response.json({ version: 1, type: "reply", text: "Approved report read." })
 }
 
-/** @param {DurableObjectStorage} storage @returns {typeof fetch} */
-const customVersionedStep = (storage) => async (input, init) => {
-	const request = new Request(input, init)
-	if (request.url !== endpoint || request.headers.get("authorization") !== `Bearer ${token}`) {
-		return new Response(null, { status: 401 })
-	}
-	const observation = "custom-protocol-requests"
-	/** @param {{ method: "GET" } | { method: "POST", step: ReturnType<typeof decodeVersionedRequest> }} row */
-	const record = (row) => {
-		const rows = /** @type {Array<typeof row> | undefined} */ (storage.kv.get(observation))
-		storage.kv.put(observation, [...(rows ?? []), row])
-	}
-	if (request.method === "GET") {
-		record({ method: "GET" })
-		return Response.json({ versions: [1, 2], image_models: ["weather"] })
-	}
-	const step = decodeVersionedRequest(await request.json())
-	record({ method: "POST", step })
-	if (step.step === 1) {
+/**
+ * @param {DurableObjectStorage} storage
+ * @param {ReadonlyArray<1 | 2>} [versions]
+ * @returns {typeof fetch}
+ */
+const customVersionedStep =
+	(storage, versions = [1, 2]) =>
+	async (input, init) => {
+		const request = new Request(input, init)
+		if (request.url !== endpoint || request.headers.get("authorization") !== `Bearer ${token}`) {
+			return new Response(null, { status: 401 })
+		}
+		const observation = "custom-protocol-requests"
+		/** @param {{ method: "GET" } | { method: "POST", step: ReturnType<typeof decodeVersionedRequest> }} row */
+		const record = (row) => {
+			const rows = /** @type {Array<typeof row> | undefined} */ (storage.kv.get(observation))
+			storage.kv.put(observation, [...(rows ?? []), row])
+		}
+		if (request.method === "GET") {
+			record({ method: "GET" })
+			return Response.json({ versions, image_models: ["weather"] })
+		}
+		const step = decodeVersionedRequest(await request.json())
+		record({ method: "POST", step })
+		if (step.step === 1) {
+			return Response.json({
+				version: step.version,
+				type: "tool_call",
+				id: "weather",
+				name: "current_weather",
+				arguments: { city: "Vancouver" },
+			})
+		}
+		if (step.model.startsWith("checkfu/")) {
+			return Response.json(
+				step.step === 2
+					? {
+							version: step.version,
+							type: "tool_call",
+							id: "managed-model",
+							name: "checkfu_generate_text",
+							arguments: { prompt: "Generate a long managed result." },
+						}
+					: { version: step.version, type: "reply", text: "Generated the managed result." },
+			)
+		}
 		return Response.json({
 			version: step.version,
-			type: "tool_call",
-			id: "weather",
-			name: "current_weather",
-			arguments: { city: "Vancouver" },
+			type: "reply",
+			text: step.tool_results[0]?.text,
+			...(step.version === 2 ? { thinking: "Read the supplied result." } : {}),
 		})
 	}
-	if (step.model.startsWith("checkfu/")) {
-		return Response.json(
-			step.step === 2
-				? {
-						version: step.version,
-						type: "tool_call",
-						id: "managed-model",
-						name: "checkfu_generate_text",
-						arguments: { prompt: "Generate a long managed result." },
-					}
-				: { version: step.version, type: "reply", text: "Generated the managed result." },
-		)
-	}
-	return Response.json({
-		version: step.version,
-		type: "reply",
-		text: step.tool_results[0]?.text,
-		...(step.version === 2 ? { thinking: "Read the supplied result." } : {}),
-	})
-}
 
 /** @returns {import("@checkfu/harnesses").PiWorkspace} */
 const workspace = () => ({
@@ -322,11 +328,20 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 			}
 		case "custom-v2":
 		case "custom-v2-rollback":
+		case "custom-v2-unavailable":
 			return {
 				...common,
 				harness: "custom",
 				providerConfig,
-				custom: { endpoint, token, protocol: 2, fetch: customVersionedStep(state.storage) },
+				custom: {
+					endpoint,
+					token,
+					protocol: 2,
+					fetch: customVersionedStep(
+						state.storage,
+						name === "custom-v2-unavailable" ? [1] : [1, 2],
+					),
+				},
 			}
 		case "custom-builtins":
 			return {
@@ -615,6 +630,7 @@ const durableHarnesses = new Set([
 	"custom-managed-output",
 	"custom-v2",
 	"custom-v2-rollback",
+	"custom-v2-unavailable",
 	"pi",
 	"deepseek",
 	"deepseek-vision",
