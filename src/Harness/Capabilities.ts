@@ -40,7 +40,11 @@ export interface HarnessCapability {
 	readonly outputCap:
 		| { readonly kind: "model" | "configured"; readonly maximumTokens: number }
 		| { readonly kind: "vendor" }
-		| { readonly kind: "endpoint"; readonly managedModelMaximumTokens: number }
+		| {
+				readonly kind: "endpoint"
+				readonly managedModelMaximumTokens: number
+				readonly managedModelV2MaximumTokens?: number
+		  }
 }
 
 const toolLimit = {
@@ -143,7 +147,11 @@ export const harnessCapabilities = {
 		...stepped,
 		images: { user: false, toolResult: false, mcp: "workspace-file" },
 		effort: "endpoint",
-		outputCap: { kind: "endpoint", managedModelMaximumTokens: 1_024 },
+		outputCap: {
+			kind: "endpoint",
+			managedModelMaximumTokens: 1_024,
+			managedModelV2MaximumTokens: PI_DEFAULT_MAX_OUTPUT_TOKENS,
+		},
 	},
 	codex: {
 		...native,

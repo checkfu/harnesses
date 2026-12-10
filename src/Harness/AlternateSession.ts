@@ -439,6 +439,7 @@ export const makeAlternateSession = (
 								selection,
 								session,
 								receipts: receipts.custom,
+								...(custom.protocol === undefined ? {} : { protocol: custom.protocol }),
 							})
 						}
 						return openCustomHarness({
