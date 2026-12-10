@@ -71,7 +71,7 @@ const action: HarnessParkedCall = {
 	input: lookupCall.arguments,
 }
 
-const fixture = (history: CustomHarnessRequest["history"] = []) => {
+const fixture = (history: ReturnType<Parameters<typeof openCustomHarness>[0]["history"]> = []) => {
 	const state = new Map<string, unknown>()
 	const setAlarm = vi.fn(async () => {})
 	const put = vi.fn((key: string, value: unknown) => {
@@ -89,7 +89,10 @@ const fixture = (history: CustomHarnessRequest["history"] = []) => {
 		values = state,
 		startPreview?: StartRuntimePreview,
 		options?: Partial<
-			Pick<Parameters<typeof openCustomHarness>[0], "endpoint" | "protocol" | "stepToolImages">
+			Pick<
+				Parameters<typeof openCustomHarness>[0],
+				"endpoint" | "protocol" | "stepToolImages" | "historyScope"
+			>
 		>,
 	) =>
 		openCustomHarness({
@@ -932,3 +935,133 @@ it("sends each turn's updated system prompt instead of pinning the first turn's 
 	expect(decodeRequest(send.mock.calls[0]?.[1]?.body).system).toBe("Initial system prompt.")
 	expect(decodeRequest(send.mock.calls[1]?.[1]?.body).system).toBe("Updated system prompt.")
 })
+
+const advertisesToolHistory = () =>
+	Response.json({ versions: [2] }, { headers: { "custom-harness-features": "tool-history" } })
+
+it("drops optional past tool data if a new tool result needs the remaining cursor budget", async () => {
+	const completed = { turn: input.turn, user: input.text, assistant: reply.text }
+	const { open, send, execute, state } = fixture([completed])
+	const resultText = "a".repeat(16_000)
+	execute.mockResolvedValue({
+		kind: "result",
+		result: { content: [{ type: "text", text: resultText }], isError: false },
+	})
+	const scope = { ...v2, historyScope: "fixture-authority" }
+	const signal = new AbortController().signal
+	send
+		.mockResolvedValueOnce(advertisesToolHistory())
+		.mockResolvedValueOnce(Response.json({ ...call, version: 2 }))
+		.mockResolvedValueOnce(Response.json({ ...reply, version: 2 }))
+	expect(await open(state, undefined, scope).settle(input, signal)).toMatchObject({ ok: true })
+	const followup = {
+		...input,
+		operationId: "turn:3",
+		turn: 3,
+		published: [completed],
+		systemContext: "b".repeat(1_475_000),
+	}
+	send
+		.mockResolvedValueOnce(advertisesToolHistory())
+		.mockResolvedValueOnce(Response.json({ ...call, version: 2, id: "next-write" }))
+		.mockResolvedValueOnce(Response.json({ ...reply, version: 2 }))
+	await expect(open(state, undefined, scope).settle(followup, signal)).resolves.toMatchObject({
+		ok: true,
+	})
+	const [first, second] = send.mock.calls.slice(4).map(([, init]) => v2Request(String(init?.body)))
+	expect(first?.history[0]?.tool_results?.[0]?.text).toBe(resultText)
+	expect(second?.history).toEqual([{ user: completed.user, assistant: completed.assistant }])
+	expect(second?.tool_results).toMatchObject([{ id: "next-write", text: resultText }])
+	expect(execute).toHaveBeenCalledTimes(2)
+	expect(send).toHaveBeenCalledTimes(6)
+})
+
+it.each([
+	{ scenario: "same published scope", retained: true },
+	{ scenario: "endpoint has no history feature", oldEndpoint: true, retained: false },
+	{ scenario: "endpoint URL changed", endpoint: "https://other.example/step", retained: false },
+	{ scenario: "history authority changed", historyScope: "another-authority", retained: false },
+	{ scenario: "host no longer confirms publication", unconfirmed: true, retained: false },
+	{ scenario: "host withheld the turn", withheld: true, retained: false },
+	{ scenario: "host disabled tools", repliesOnly: true, retained: false },
+	{ scenario: "old result cannot be decoded", oldResult: true, retained: false },
+])(
+	"reopens and retains tool history only when allowed: $scenario",
+	async ({
+		retained,
+		oldEndpoint,
+		endpoint,
+		historyScope,
+		unconfirmed,
+		withheld,
+		oldResult,
+		repliesOnly,
+	}) => {
+		const completed = { turn: input.turn, user: input.text, assistant: reply.text }
+		const { open, send, execute, state } = fixture([completed])
+		send
+			.mockResolvedValueOnce(advertisesToolHistory())
+			.mockResolvedValueOnce(Response.json({ ...call, version: 2 }))
+			.mockResolvedValueOnce(Response.json({ ...reply, version: 2 }))
+		const scoped = { ...v2, historyScope: "fixture-authority" }
+		const signal = new AbortController().signal
+		await expect(open(state, undefined, scoped).settle(input, signal)).resolves.toMatchObject({
+			ok: true,
+			reply: { text: reply.text },
+		})
+		expect(execute).toHaveBeenCalledOnce()
+
+		const reopened = new Map(structuredClone([...state]))
+		if (oldResult === true) {
+			const key = `custom-attempt:${input.operationId}`
+			const saved = reopened.get(key)
+			reopened.set(key, { ...(saved as object), outcome: { ok: true } })
+		}
+		const followup = {
+			...input,
+			operationId: "turn:3",
+			turn: 3,
+			text: "What did the tool report?",
+			published: unconfirmed === true ? [] : [completed],
+			unpublishedOperationIds: withheld === true ? [input.operationId] : [],
+			...(repliesOnly === true ? { repliesOnly: true as const } : {}),
+		}
+		send
+			.mockResolvedValueOnce(
+				oldEndpoint === true ? Response.json({ versions: [2] }) : advertisesToolHistory(),
+			)
+			.mockResolvedValueOnce(Response.json({ ...reply, version: 2 }))
+		const changed = {
+			...scoped,
+			...(endpoint === undefined ? {} : { endpoint }),
+			...(historyScope === undefined ? {} : { historyScope }),
+		}
+		await expect(
+			open(reopened, undefined, changed).settle(followup, signal),
+		).resolves.toMatchObject({
+			ok: true,
+			reply: { text: reply.text },
+		})
+		expect(execute).toHaveBeenCalledOnce()
+		expect(send).toHaveBeenCalledTimes(5)
+		expect(JSON.parse(String(send.mock.calls[4]?.[1]?.body)).history).toEqual([
+			{
+				user: completed.user,
+				assistant: completed.assistant,
+				...(retained
+					? {
+							tool_results: [
+								{
+									id: call.id,
+									name: call.name,
+									arguments: call.arguments,
+									text: "Wrote report.txt.",
+									is_error: false,
+								},
+							],
+						}
+					: {}),
+			},
+		])
+	},
+)

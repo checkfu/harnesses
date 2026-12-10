@@ -1,11 +1,14 @@
 import * as Schema from "effect/Schema"
 import * as Option from "effect/Option"
+import * as Struct from "effect/Struct"
 import { HarnessImage, HarnessImages } from "./ImageInput.ts"
 import { readBoundedBody } from "./BoundedBody.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_RESULT_TEXT_LENGTH } from "./Limits.ts"
 import { AgentEffort } from "./ModelEffort.ts"
 
 export const CUSTOM_HARNESS_VERSION = 1
+export const CUSTOM_HARNESS_FEATURES_HEADER = "custom-harness-features"
+export const CUSTOM_HARNESS_TOOL_HISTORY = "tool-history"
 const Identity = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
 export const CustomHarnessCapabilities = Schema.Struct({
 	versions: Schema.Array(Schema.Literals([1, 2])).check(
@@ -48,7 +51,7 @@ export const discoverCustomHarnessCapabilities = async (
 		readonly send?: typeof fetch
 	},
 	signal: AbortSignal,
-): Promise<CustomHarnessCapabilities | null> => {
+): Promise<(CustomHarnessCapabilities & { readonly toolHistory?: true }) | null> => {
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)])
 	const send = options.send ?? fetch
 	try {
@@ -63,7 +66,12 @@ export const discoverCustomHarnessCapabilities = async (
 		try {
 			if (!response.ok) return null
 			const value = await readBoundedBody(response, deadline, 16 * 1024)
-			return value === null ? null : Option.getOrNull(decodeCapabilities(value.text))
+			const advertised = value === null ? null : Option.getOrNull(decodeCapabilities(value.text))
+			const features = response.headers.get(CUSTOM_HARNESS_FEATURES_HEADER)
+			return advertised !== null &&
+				features?.split(",").some((feature) => feature.trim() === CUSTOM_HARNESS_TOOL_HISTORY)
+				? { ...advertised, toolHistory: true }
+				: advertised
 		} finally {
 			void body.cancel().catch(() => undefined)
 		}
@@ -112,6 +120,8 @@ const contentPart = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("image"), ...HarnessImage.fields }),
 ])
 
+const historyExchange = Schema.Struct({ user: Message, assistant: Message })
+
 const requestFields = {
 	session_id: Identity,
 	operation_id: Identity,
@@ -124,7 +134,7 @@ const requestFields = {
 	system: Schema.NullOr(Schema.String),
 	system_context: Schema.optionalKey(Schema.String),
 	input: Schema.String,
-	history: Schema.Array(Schema.Struct({ user: Message, assistant: Message })).check(
+	history: Schema.Array(historyExchange).check(
 		Schema.isMaxLength(MAX_CUSTOM_HARNESS_HISTORY_EXCHANGES),
 	),
 	tools: Schema.Array(
@@ -148,9 +158,21 @@ export const CustomHarnessToolResultV2 = Schema.Struct({
 	content: Schema.optionalKey(Schema.Array(contentPart)),
 })
 
+export const HistoricalCustomToolResults = Schema.Array(
+	CustomHarnessToolResultV2.mapFields(Struct.omit(["content"])),
+).check(Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_CALLS))
+
+const historyWithTools = historyExchange.mapFields((fields) => ({
+	...fields,
+	tool_results: Schema.optionalKey(HistoricalCustomToolResults),
+}))
+
 export const CustomHarnessRequestV2 = Schema.Struct({
 	version: Version2,
 	...requestFields,
+	history: Schema.Array(historyWithTools).check(
+		Schema.isMaxLength(MAX_CUSTOM_HARNESS_HISTORY_EXCHANGES),
+	),
 	images: Schema.optionalKey(HarnessImages),
 	tool_results: Schema.Array(CustomHarnessToolResultV2).check(
 		Schema.isMaxLength(MAX_CUSTOM_HARNESS_TOOL_CALLS),

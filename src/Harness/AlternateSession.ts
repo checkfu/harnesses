@@ -82,6 +82,8 @@ export interface AlternateSessionOptions {
 		readonly endpoint: string
 		readonly token: string
 		readonly protocol?: 2
+		/** Keep stable only while the same endpoint authority may receive prior tool results. */
+		readonly historyScope?: string
 		readonly fetch?: typeof fetch
 	}
 	readonly nativeStep?: (step: NativeStepDispatch, signal: AbortSignal) => Promise<NativeStepResult>
@@ -457,6 +459,7 @@ export const makeAlternateSession = (
 							endpoint: custom.endpoint,
 							token: custom.token,
 							...(custom.protocol === undefined ? {} : { protocol: custom.protocol }),
+							...(custom.historyScope === undefined ? {} : { historyScope: custom.historyScope }),
 							stepToolImages: actions.stepToolImages,
 							...(custom.fetch === undefined ? {} : { send: custom.fetch }),
 							history: (request) => alternate.history(request),

@@ -504,6 +504,112 @@ try {
 		{ type: "image", ...toolImage },
 	])
 
+	for (const [name, version, retained] of [
+		["custom-v2-history", 2, true],
+		["custom-v2-history-legacy", 2, false],
+		["custom-v2-history-rollback", 1, false],
+	]) {
+		const path = `/${name}`
+		const waiting = await post(worker, path, turn)
+		assert.equal(waiting.ok, "paused", JSON.stringify(waiting))
+		assert.equal(waiting.calls.length, 1)
+		assert.equal(
+			await post(worker, `${path}/answer`, { id: waiting.calls[0].tool_use_id, answer }),
+			"delivered",
+		)
+		const first = await post(worker, path, turn)
+		assert.equal(first.ok, true, JSON.stringify(first))
+		assert.equal(first.reply.text, answer.text)
+		const observed = await versionedRequests(name)
+		assert.equal(observed.filter(({ method }) => method === "POST").length, 2)
+
+		await worker.dispose()
+		worker = startWorker(version === 1 ? previousScript : script)
+		assert.deepEqual(await post(worker, path, turn), first)
+		assert.deepEqual(await versionedRequests(name), observed)
+		const followup = {
+			...turn,
+			turn: 2,
+			operationId: turnOperationId(2),
+			text: "Recall the previous weather receipt.",
+			published: [{ turn: 1, user: turn.text, assistant: first.reply.text }],
+		}
+		const second = await post(worker, path, followup)
+		assert.equal(second.ok, true, JSON.stringify(second))
+		assert.equal(
+			second.reply.text,
+			retained ? "Previously reported: sunny" : "No retained tool receipt.",
+		)
+		const after = await versionedRequests(name)
+		assert.equal(after.length - observed.length, version === 2 ? 2 : 1)
+		const sent = after.at(-1)?.step
+		assert.equal(sent?.version, version)
+		assert.deepEqual(sent?.tool_results, [])
+		assert.deepEqual(sent?.history, [
+			{
+				user: turn.text,
+				assistant: first.reply.text,
+				...(retained
+					? {
+							tool_results: [
+								{
+									id: "weather",
+									name: "current_weather",
+									arguments: { city: "Vancouver" },
+									text: answer.text,
+									is_error: false,
+								},
+							],
+						}
+					: {}),
+			},
+		])
+		assert.deepEqual(await post(worker, path, followup), second)
+		assert.deepEqual(await versionedRequests(name), after)
+		if (version === 1) {
+			await worker.dispose()
+			worker = startWorker()
+		}
+		console.log(`Installed custom tool history ${name} passed.`)
+	}
+
+	const historyPath = "/custom-v2-history"
+	const historyContinuation = {
+		...turn,
+		turn: 3,
+		operationId: turnOperationId(3),
+		text: "Confirm the prior weather with a fresh tool result.",
+		published: [{ turn: 1, user: turn.text, assistant: answer.text }],
+	}
+	const historyPaused = await post(worker, historyPath, historyContinuation)
+	assert.equal(historyPaused.ok, "paused", JSON.stringify(historyPaused))
+	assert.equal(historyPaused.calls.length, 1)
+	const beforeWithdrawal = await versionedRequests("custom-v2-history")
+	assert.equal(beforeWithdrawal.at(-1)?.step.history[0]?.tool_results[0]?.text, answer.text)
+	assert.deepEqual(await post(worker, `${historyPath}/withdraw-history`, {}), { ok: true })
+	await worker.dispose()
+	worker = startWorker()
+	assert.equal(
+		await post(worker, `${historyPath}/answer`, {
+			id: historyPaused.calls[0].tool_use_id,
+			answer: { ...answer, text: "cloudy" },
+		}),
+		"delivered",
+	)
+	const historyResumed = await post(worker, historyPath, historyContinuation)
+	assert.equal(historyResumed.ok, true, JSON.stringify(historyResumed))
+	assert.equal(historyResumed.reply.text, "cloudy")
+	const afterWithdrawal = await versionedRequests("custom-v2-history")
+	assert.deepEqual(
+		afterWithdrawal.slice(beforeWithdrawal.length).map(({ method }) => method),
+		["GET", "POST"],
+	)
+	assert.deepEqual(afterWithdrawal.at(-1)?.step.history, [
+		{ user: turn.text, assistant: answer.text },
+	])
+	assert.equal(afterWithdrawal.at(-1)?.step.tool_results[0]?.text, "cloudy")
+	console.log("Installed custom tool history safely withdrew while a turn was parked.")
+
 	const rollbackPause = await post(worker, "/custom-v2-rollback", turn)
 	assert.equal(rollbackPause.ok, "paused", JSON.stringify(rollbackPause))
 	await worker.dispose()

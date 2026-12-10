@@ -128,10 +128,11 @@ const customBuiltinStep = async (input, init) => {
 /**
  * @param {DurableObjectStorage} storage
  * @param {ReadonlyArray<1 | 2>} [versions]
+ * @param {boolean} [toolHistory]
  * @returns {typeof fetch}
  */
 const customVersionedStep =
-	(storage, versions = [1, 2]) =>
+	(storage, versions = [1, 2], toolHistory = false) =>
 	async (input, init) => {
 		const request = new Request(input, init)
 		if (request.url !== endpoint || request.headers.get("authorization") !== `Bearer ${token}`) {
@@ -145,10 +146,26 @@ const customVersionedStep =
 		}
 		if (request.method === "GET") {
 			record({ method: "GET" })
-			return Response.json({ versions, image_models: ["weather"] })
+			return Response.json(
+				{ versions, image_models: ["weather"] },
+				toolHistory && storage.kv.get("custom-history-withdrawn") !== true
+					? { headers: { "custom-harness-features": "tool-history" } }
+					: undefined,
+			)
 		}
 		const step = decodeVersionedRequest(await request.json())
 		record({ method: "POST", step })
+		if (step.input === "Recall the previous weather receipt.") {
+			const previous = step.version === 2 ? step.history.at(-1)?.tool_results?.[0] : undefined
+			return Response.json({
+				version: step.version,
+				type: "reply",
+				text:
+					previous === undefined
+						? "No retained tool receipt."
+						: `Previously reported: ${previous.text}`,
+			})
+		}
 		if (step.step === 1) {
 			return Response.json({
 				version: step.version,
@@ -329,6 +346,9 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 		case "custom-v2":
 		case "custom-v2-rollback":
 		case "custom-v2-unavailable":
+		case "custom-v2-history":
+		case "custom-v2-history-legacy":
+		case "custom-v2-history-rollback":
 			return {
 				...common,
 				harness: "custom",
@@ -337,9 +357,13 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 					endpoint,
 					token,
 					protocol: 2,
+					...(name.startsWith("custom-v2-history")
+						? { historyScope: "fixture-weather-authority" }
+						: {}),
 					fetch: customVersionedStep(
 						state.storage,
 						name === "custom-v2-unavailable" ? [1] : [1, 2],
+						name === "custom-v2-history" || name === "custom-v2-history-rollback",
 					),
 				},
 			}
@@ -543,6 +567,10 @@ export class Session extends DurableObject {
 		if (pathname.endsWith("/workspace-count")) {
 			return Response.json(this.ctx.storage.kv.get("workspace-count") ?? 0)
 		}
+		if (pathname === "/custom-v2-history/withdraw-history" && request.method === "POST") {
+			this.ctx.storage.kv.put("custom-history-withdrawn", true)
+			return Response.json({ ok: true })
+		}
 		if (pathname.endsWith("/custom-protocol-requests")) {
 			return Response.json(this.ctx.storage.kv.get("custom-protocol-requests") ?? [])
 		}
@@ -631,6 +659,9 @@ const durableHarnesses = new Set([
 	"custom-v2",
 	"custom-v2-rollback",
 	"custom-v2-unavailable",
+	"custom-v2-history",
+	"custom-v2-history-legacy",
+	"custom-v2-history-rollback",
 	"pi",
 	"deepseek",
 	"deepseek-vision",
