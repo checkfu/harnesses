@@ -118,6 +118,7 @@ const resolveSecretHeaders = async (
 	return Object.fromEntries(byLower.values())
 }
 
+/** Whether the wire format can authenticate with this header alone. */
 export const codecAcceptsHeaderOnlyAuth = (format: WireFormat, headerName: string): boolean => {
 	const lower = headerName.toLowerCase()
 	if (lower === "authorization" || lower === "cf-aig-authorization") {
