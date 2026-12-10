@@ -1,4 +1,6 @@
 import {
+	CUSTOM_HARNESS_FEATURES_HEADER,
+	CUSTOM_HARNESS_TOOL_HISTORY,
 	CustomHarnessResponse,
 	CustomHarnessResponseV2,
 	readCustomHarnessRequest,
@@ -17,59 +19,76 @@ const reply = (version, value) =>
 const encoder = new TextEncoder()
 const tokenLimit = 100_000_000
 const imageUrl = ({ media_type, data }) => `data:${media_type};base64,${data}`
-const responsesPart = (part) =>
-	part.type === "image_url"
-		? { type: "input_image", image_url: part.image_url.url, detail: "auto" }
-		: { type: "input_text", text: part.text }
-
-const responsesRequest = (messages, toolResults, tools) => ({
-	input: [
-		...messages.map(({ role, content }) => ({
-			role,
-			content: typeof content === "string" ? content : content.map(responsesPart),
-		})),
-		...toolResults.flatMap((result) => {
-			const text = toolResultText(result)
-			return [
-				{
-					type: "function_call",
-					call_id: result.id,
-					name: result.name,
-					arguments: JSON.stringify(result.arguments),
-				},
-				{
-					type: "function_call_output",
-					call_id: result.id,
-					output:
-						result.content === undefined
-							? text
-							: [
-									{ type: "input_text", text },
-									...result.content.map((part) =>
-										part.type === "image"
-											? { type: "input_image", image_url: imageUrl(part), detail: "auto" }
-											: { type: "input_text", text: part.text },
-									),
-								],
-				},
-			]
-		}),
-	],
-	store: false,
-	...(tools.length === 0
-		? {}
-		: {
-				tools: tools.map(({ type, function: definition }) => ({
-					type,
-					...definition,
-					strict: false,
-				})),
-				parallel_tool_calls: false,
-			}),
-})
-
 const toolResultText = ({ text, is_error, truncated }) =>
 	JSON.stringify({ text, is_error, truncated: truncated === true })
+
+const chatImage = (image) => ({ type: "image_url", image_url: { url: imageUrl(image) } })
+const responsesImage = (image) => ({
+	type: "input_image",
+	image_url: imageUrl(image),
+	detail: "auto",
+})
+
+const chatTool = (result) => [
+	{
+		role: "assistant",
+		tool_calls: [
+			{
+				id: result.id,
+				type: "function",
+				function: { name: result.name, arguments: JSON.stringify(result.arguments) },
+			},
+		],
+	},
+	{ role: "tool", tool_call_id: result.id, content: toolResultText(result) },
+]
+
+const responsesTool = (result) => {
+	const text = toolResultText(result)
+	return [
+		{
+			type: "function_call",
+			call_id: result.id,
+			name: result.name,
+			arguments: JSON.stringify(result.arguments),
+		},
+		{
+			type: "function_call_output",
+			call_id: result.id,
+			output:
+				result.content === undefined
+					? text
+					: [
+							{ type: "input_text", text },
+							...result.content.map((part) =>
+								part.type === "image"
+									? responsesImage(part)
+									: { type: "input_text", text: part.text },
+							),
+						],
+		},
+	]
+}
+
+const messages = (step, tool, textType, image) => {
+	const system = [step.system, step.system_context].filter(Boolean).join("\n\n")
+	return [
+		...(system === "" ? [] : [{ role: "system", content: system }]),
+		...step.history.flatMap(({ user, assistant, tool_results }) => [
+			{ role: "user", content: user },
+			...(tool_results ?? []).flatMap(tool),
+			{ role: "assistant", content: assistant },
+		]),
+		{
+			role: "user",
+			content:
+				step.version === 2 && step.images?.length > 0
+					? [{ type: textType, text: step.input }, ...step.images.map(image)]
+					: step.input,
+		},
+		...step.tool_results.flatMap(tool),
+	]
+}
 
 const responseChoice = (answer) => {
 	if (!Array.isArray(answer?.output)) return undefined
@@ -171,7 +190,12 @@ export default {
 					versions: [1, 2],
 					...(imageModels.length === 0 ? {} : { image_models: imageModels }),
 				},
-				{ headers: { "cache-control": "no-store" } },
+				{
+					headers: {
+						"cache-control": "no-store",
+						[CUSTOM_HARNESS_FEATURES_HEADER]: CUSTOM_HARNESS_TOOL_HISTORY,
+					},
+				},
 			)
 		}
 		const admitted = await readCustomHarnessRequest(request)
@@ -188,51 +212,28 @@ export default {
 		const result = (value) => reply(step.version, value)
 		const failure = () => result({ type: "error" })
 		try {
-			const system = [step.system, step.system_context].filter(Boolean).join("\n\n")
-			const messages = [
-				...(system === "" ? [] : [{ role: "system", content: system }]),
-				...step.history.flatMap(({ user, assistant }) => [
-					{ role: "user", content: user },
-					{ role: "assistant", content: assistant },
-				]),
-				{
-					role: "user",
-					content:
-						step.version === 2 && step.images?.length > 0
-							? [
-									{ type: "text", text: step.input },
-									...step.images.map((image) => ({
-										type: "image_url",
-										image_url: { url: imageUrl(image) },
-									})),
-								]
-							: step.input,
-				},
-			]
 			const usesResponses = step.version === 2 && imageModels.includes(step.model)
 			const tools = step.tools.map(({ name, description, parameters }) => ({
 				type: "function",
 				function: { name, description, parameters },
 			}))
 			const payload = usesResponses
-				? responsesRequest(messages, step.tool_results, tools)
+				? {
+						input: messages(step, responsesTool, "input_text", responsesImage),
+						store: false,
+						...(tools.length === 0
+							? {}
+							: {
+									tools: tools.map(({ type, function: definition }) => ({
+										type,
+										...definition,
+										strict: false,
+									})),
+									parallel_tool_calls: false,
+								}),
+					}
 				: {
-						messages: [
-							...messages,
-							...step.tool_results.flatMap((result) => [
-								{
-									role: "assistant",
-									tool_calls: [
-										{
-											id: result.id,
-											type: "function",
-											function: { name: result.name, arguments: JSON.stringify(result.arguments) },
-										},
-									],
-								},
-								{ role: "tool", tool_call_id: result.id, content: toolResultText(result) },
-							]),
-						],
+						messages: messages(step, chatTool, "text", chatImage),
 						...(tools.length === 0 ? {} : { tools, parallel_tool_calls: false }),
 					}
 			const response = await fetch(

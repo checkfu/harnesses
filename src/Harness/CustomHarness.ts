@@ -40,6 +40,7 @@ import type {
 	StepRequest,
 	ToolCall,
 } from "./SteppedHarness.ts"
+import { textOnlyStepHistory } from "./CustomStepHistory.ts"
 import type { RuntimeResponsePreview, StartRuntimePreview } from "./TurnPreviews.ts"
 
 export const CUSTOM_HARNESS_STEP_TIMEOUT_MS = 60_000
@@ -47,6 +48,8 @@ interface StepHttpEndpoint {
 	readonly endpoint: string
 	readonly token: string
 	readonly protocol?: 2
+	/** An opaque host-owned identifier for this endpoint's continuing history authority. */
+	readonly historyScope?: string
 	readonly send?: typeof fetch
 	readonly startPreview?: StartRuntimePreview
 	readonly stepToolImages?: ReturnType<typeof makeHarnessToolActions>["stepToolImages"]
@@ -231,31 +234,35 @@ const readResponse = async (
 	}
 }
 
+const historyScopeDigest = (options: StepHttpEndpoint) =>
+	options.historyScope === undefined || options.historyScope === ""
+		? undefined
+		: customEndpointDigest(JSON.stringify([options.endpoint, options.historyScope]))
+
 const discoverProtocol = async (
 	options: StepHttpEndpoint,
 	model: string,
 	signal: AbortSignal,
 ): Promise<CustomStepProtocol | null> => {
-	const selected = resolveCustomHarnessCapabilities(
-		2,
-		await discoverCustomHarnessCapabilities(options, signal),
-		model,
-	)
+	const advertised = await discoverCustomHarnessCapabilities(options, signal)
+	const selected = resolveCustomHarnessCapabilities(2, advertised, model)
 	if (selected.version !== 2) {
 		return null
 	}
 	try {
+		const history = advertised?.toolHistory === true ? await historyScopeDigest(options) : undefined
 		return {
 			version: selected.version,
 			endpointDigest: await customEndpointDigest(options.endpoint),
 			...(selected.images ? { images: true as const } : {}),
+			...(history === undefined ? {} : { historyScopeDigest: history }),
 		}
 	} catch {
 		return null
 	}
 }
 
-const requestBodyV2 = (
+const projectToolResults = (
 	options: StepHttpEndpoint,
 	request: StepRequest,
 	turn: HarnessTurnRequest,
@@ -280,7 +287,12 @@ const requestBodyV2 = (
 				? interleaveToolImages(images.content, retained, result.text.length).map((part) =>
 						part.type === "text"
 							? part
-							: { type: part.type, data: part.data, media_type: part.mimeType },
+							: {
+									type: part.type,
+									data: part.data,
+									// interleaveToolImages emits only images in the validated retained list.
+									media_type: part.mimeType as HarnessImage["media_type"],
+								},
 					)
 				: undefined
 		return {
@@ -289,13 +301,19 @@ const requestBodyV2 = (
 			...(content === undefined ? {} : { content }),
 		}
 	})
-	return stringifyRequestV2({
+	return { ...request, tool_results: toolResults }
+}
+
+const requestBodyV2 = (
+	request: StepRequest,
+	turn: HarnessTurnRequest,
+	protocol: CustomStepProtocol,
+) =>
+	stringifyRequestV2({
 		...request,
 		version: 2,
 		...(protocol.images === true && hasImages(turn.images) ? { images: turn.images } : {}),
-		tool_results: toolResults,
 	})
-}
 
 const postStep = async (
 	options: StepHttpEndpoint,
@@ -316,15 +334,18 @@ const postStep = async (
 				"The custom harness needs protocol version 2 to accept images.",
 			)
 		}
-		const body =
-			protocol === undefined
-				? requestBody(request)
-				: requestBodyV2(options, request, turn, protocol)
+		let body =
+			protocol === undefined ? requestBody(request) : requestBodyV2(request, turn, protocol)
 		const maximum =
 			protocol === undefined
 				? MAX_CUSTOM_HARNESS_REQUEST_BYTES
 				: MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES
-		if (encoder.encode(body).byteLength > maximum) return requestLimit
+		if (encoder.encode(body).byteLength > maximum) {
+			const history = textOnlyStepHistory(request.history)
+			if (protocol === undefined || history === request.history) return requestLimit
+			body = requestBodyV2({ ...request, history }, turn, protocol)
+			if (encoder.encode(body).byteLength > maximum) return requestLimit
+		}
 		const response = await send(options.endpoint, {
 			method: "POST",
 			headers: {
@@ -394,8 +415,23 @@ export const openCustomHarness = (options: SteppedHarnessContext & StepHttpEndpo
 						discoverProtocol(options, options.first.modelId, signal),
 				}
 			: {}),
-		validateProtocol: async ({ endpointDigest: saved }) =>
-			options.protocol === 2 && saved === (await customEndpointDigest(options.endpoint)),
+		refreshProtocol: async (protocol, signal) => {
+			if (
+				options.protocol !== 2 ||
+				protocol.endpointDigest !== (await customEndpointDigest(options.endpoint))
+			) {
+				return null
+			}
+			const { historyScopeDigest: previousScope, ...withoutHistory } = protocol
+			if (previousScope === undefined) return protocol
+			if (previousScope !== (await historyScopeDigest(options))) return null
+
+			const advertised = await discoverCustomHarnessCapabilities(options, signal)
+			if (advertised?.versions.includes(2) !== true) return null
+			return advertised.toolHistory === true ? protocol : withoutHistory
+		},
+		projectToolResults: (request, turn, protocol) =>
+			projectToolResults(options, request, turn, protocol),
 		fits: (request, protocol) =>
 			protocol === undefined
 				? encoder.encode(requestBody(request)).byteLength <= MAX_CUSTOM_HARNESS_REQUEST_BYTES

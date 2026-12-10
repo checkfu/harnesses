@@ -75,6 +75,21 @@ export const verifyStarter = async ({ compatibilityDate, directory }) => {
 							})
 						}
 						assert.equal(latest.role, "user")
+						if (latest.content === "What did the host report?") {
+							assert.deepEqual(
+								body.input.map(({ type, role }) => type ?? role),
+								["user", "function_call", "function_call_output", "assistant", "user"],
+							)
+							assert.equal(body.input[1].call_id, toolCall.id)
+							assert.equal(body.input[2].call_id, toolCall.id)
+							assert.equal(JSON.parse(body.input[2].output).text, toolResult.text)
+							return Response.json({
+								status: "completed",
+								output: [
+									{ type: "message", content: [{ type: "output_text", text: hostNoteReply }] },
+								],
+							})
+						}
 						return Response.json({
 							status: "completed",
 							output: [
@@ -161,6 +176,24 @@ export const verifyStarter = async ({ compatibilityDate, directory }) => {
 		assert.equal(imageReply.status, 200)
 		assert.deepEqual(await imageReply.json(), { version: 2, type: "reply", text: hostNoteReply })
 		assert.equal(dispatched, 4)
+
+		const advertised = await worker.dispatchFetch("https://starter.test", {
+			headers: { authorization: `Bearer ${token}` },
+		})
+		assert.equal(advertised.headers.get("custom-harness-features"), "tool-history")
+		assert.deepEqual(await advertised.json(), { versions: [1, 2], image_models: ["gpt-4o-mini"] })
+		const remembered = await post(
+			{
+				...v2,
+				operation_id: "turn:3",
+				input: "What did the host report?",
+				history: [{ user: v2.input, assistant: hostNoteReply, tool_results: [toolResult] }],
+			},
+			`Bearer ${token}`,
+		)
+		assert.equal(remembered.status, 200)
+		assert.deepEqual(await remembered.json(), { version: 2, type: "reply", text: hostNoteReply })
+		assert.equal(dispatched, 5)
 	} finally {
 		await worker?.dispose()
 		await rm(directory, { recursive: true, force: true })

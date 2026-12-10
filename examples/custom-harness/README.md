@@ -24,6 +24,8 @@ Version 1 is the default. To opt in to version 2, set `custom.protocol: 2` in `m
 
 Set `HARNESS_IMAGE_MODELS` to the comma-separated model IDs that support image tool results and stateless function calling in the OpenAI Responses API. The Worker uses Responses for every v2 step on those models so each image stays attached to its tool result. Other steps use Chat Completions.
 
+For tool history, the host supplies the published turns and sets `custom.historyScope` to an opaque identifier for the endpoint's authority. Change the scope when the endpoint's credentials or permission to receive retained results changes. The Worker advertises `tool-history` in the `custom-harness-features` response header. Version 2 carries text tool results from completed, published turns under the same scope. The host retains at most 16 exchanges and 128 KiB of tool history per Session. Older tool data yields to the current turn when the step reaches its size limit.
+
 Version 2 can return optional visible reasoning in `thinking`. The host carries it into the final reply. Tool-result images share a 128 KiB budget per step. Keep the endpoint and version enabled while approvals are pending.
 
 With a Checkfu-managed model, version 2 requests up to 32,000 output tokens, or the model’s lower limit, and returns up to 16,384 characters per tool result. Version 1 keeps its 1,024-token request setting and 8,192-character result limit. Some provider adapters add reasoning tokens to the version 1 request.

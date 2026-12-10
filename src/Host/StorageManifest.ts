@@ -10,6 +10,7 @@ import { ObservedToolLedgerSnapshot } from "../Harness/Native/ObservedTools.ts"
 import { NativeWaitRecord } from "../Harness/Native/WaitOrchestrator.ts"
 import { HarnessActionRow } from "../Harness/ToolActions.ts"
 import { CustomStepV2Cursor, NativeStepCheckpoint } from "../Harness/SteppedHarness.ts"
+import { CustomStepHistory } from "../Harness/CustomStepHistory.ts"
 import { ToolLimitMarker } from "../Harness/ToolLimit.ts"
 import { HarnessSettledTurn, HarnessTurnRequest } from "../Harness/TurnContract.ts"
 import { PiAdmittedExecution } from "../Pi/Admission.ts"
@@ -29,6 +30,7 @@ export interface HarnessStorageShape {
 
 const harnessRecords = {
 	action: HarnessActionRow,
+	"custom-step-history": CustomStepHistory,
 	"custom-step-v2": CustomStepV2Cursor,
 	"mcp-catalog": McpCatalogEntry,
 	"mcp-errors": McpTurnErrors,
