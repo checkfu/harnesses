@@ -59,6 +59,38 @@ describe("OpenAPI query fields", () => {
 		"scope",
 	)
 
+	it.each([{ const: "1" }, { enum: ["1"] }])(
+		"keeps a fixed string query on the wire at its declared value (%j)",
+		async (constraint) => {
+			const defined = search({ $top: { type: "string", ...constraint }, filter })
+			const bounded = {
+				...defined,
+				parameters: defined.parameters.map((spec) =>
+					spec.name === "$top" ? { ...spec, required: true } : spec,
+				),
+			}
+			const send = (query: Schema.JsonObject) =>
+				Effect.runPromise(buildRequest(bounded, { query }, base))
+			const request = await send({ $top: "1", filter: { region: "west" } })
+			expect(new URL(request.url).searchParams.getAll("$top")).toEqual(["1"])
+			expect(new URL(request.url).searchParams.get("region")).toBe("west")
+			for (const wrong of ["25", 1, ["1"], { $top: "25" }]) {
+				await expect(send({ $top: wrong })).rejects.toMatchObject({
+					reason: "invalid_arguments",
+					parameter: "$top",
+				})
+			}
+			await expect(send({})).rejects.toMatchObject({
+				reason: "missing_argument",
+				parameter: "$top",
+			})
+			await expect(send({ $top: "1", filter: { $top: "25" } })).rejects.toMatchObject({
+				reason: "invalid_arguments",
+				parameter: "filter",
+			})
+		},
+	)
+
 	it.each([
 		{ filter: { page: "next" } },
 		{ filter: { page: "next" }, page: "current" },
