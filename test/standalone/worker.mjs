@@ -152,6 +152,19 @@ const customVersionedStep = (storage) => async (input, init) => {
 			arguments: { city: "Vancouver" },
 		})
 	}
+	if (step.model.startsWith("checkfu/")) {
+		return Response.json(
+			step.step === 2
+				? {
+						version: step.version,
+						type: "tool_call",
+						id: "managed-model",
+						name: "checkfu_generate_text",
+						arguments: { prompt: "Generate a long managed result." },
+					}
+				: { version: step.version, type: "reply", text: "Generated the managed result." },
+		)
+	}
 	return Response.json({
 		version: step.version,
 		type: "reply",
@@ -297,6 +310,16 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 		}
 	}
 	switch (name) {
+		case "custom-managed-output":
+			return {
+				...common,
+				harness: "custom",
+				providerConfig: {
+					...providerConfig,
+					baseUrlOverrides: { anthropic: "http://127.0.0.1:33309" },
+				},
+				custom: { endpoint, token, protocol: 2, fetch: customVersionedStep(state.storage) },
+			}
 		case "custom-v2":
 		case "custom-v2-rollback":
 			return {
@@ -589,6 +612,7 @@ const manualImageRecovery = new Set([
 const durableHarnesses = new Set([
 	...nativeReceiptCases,
 	"custom-builtins",
+	"custom-managed-output",
 	"custom-v2",
 	"custom-v2-rollback",
 	"pi",

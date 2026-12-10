@@ -7,6 +7,7 @@ import { MAX_CUSTOM_HARNESS_TOOL_RESULT_LENGTH } from "../Protocol/CustomHarness
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { capOutputTokens } from "../Pi/PiContextBudget.ts"
 import { recordModelRequests } from "../Pi/PiModelUsage.ts"
 import { toolParameters } from "../Workspace/Tools.ts"
 import type { WorkspaceTool } from "../Workspace/Tools.ts"
@@ -41,17 +42,13 @@ export const withCustomModelTool = (options: {
 	readonly selection: NonNullable<ReturnType<typeof resolveCustomManagedModel>>
 	readonly session: string
 	readonly receipts: ProviderUsageRecorder
-	readonly protocol?: 2
+	readonly usesV2?: (operationId: string) => boolean
 }): HarnessToolHost => {
 	const { tools, actions, config, selection, session, receipts } = options
 	const models = createProviderModels(config)
 	const model = models.getModel(selection.provider, selection.id)
+	const boundedModels = capOutputTokens(models)
 	const cap = harnessCapabilities.custom.outputCap
-	const versionTwo = options.protocol === 2
-	const maxTokens = versionTwo ? cap.managedModelV2MaximumTokens : cap.managedModelMaximumTokens
-	const maxResultText = versionTwo
-		? MAX_TOOL_RESULT_TEXT_LENGTH
-		: MAX_CUSTOM_HARNESS_TOOL_RESULT_LENGTH
 	const generate = async (
 		request: HarnessTurnRequest,
 		arguments_: Schema.JsonObject,
@@ -64,8 +61,9 @@ export const withCustomModelTool = (options: {
 		if (model === undefined || (await models.checkAuth(selection.provider)) === undefined) {
 			return toolError("Configure deployment credentials for the selected model.")
 		}
+		const versionTwo = options.usesV2?.(request.operationId) === true
 		const recorded = recordModelRequests(
-			models,
+			versionTwo ? boundedModels : models,
 			session,
 			() => request.turn,
 			(model) => modelPriceEvidence(config, model),
@@ -78,7 +76,9 @@ export const withCustomModelTool = (options: {
 			{ messages: [{ role: "user", content: input.value.prompt, timestamp: Date.now() }] },
 			{
 				signal: AbortSignal.any([active, AbortSignal.timeout(60_000)]),
-				maxTokens: versionTwo ? Math.min(model.maxTokens, maxTokens) : maxTokens,
+				maxTokens: versionTwo
+					? Math.min(model.maxTokens, cap.managedModelV2MaximumTokens)
+					: cap.managedModelMaximumTokens,
 				...(reasoning === undefined || reasoning === "off" ? {} : { reasoning }),
 			},
 		)
@@ -91,7 +91,10 @@ export const withCustomModelTool = (options: {
 		if (fullText === "") {
 			return toolError("The selected model returned no text.")
 		}
-		const text = truncateText(fullText, maxResultText)
+		const text = truncateText(
+			fullText,
+			versionTwo ? MAX_TOOL_RESULT_TEXT_LENGTH : MAX_CUSTOM_HARNESS_TOOL_RESULT_LENGTH,
+		)
 		return {
 			content: [{ type: "text", text }],
 			isError: false,

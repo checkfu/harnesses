@@ -445,7 +445,10 @@ export const makeAlternateSession = (
 								selection,
 								session,
 								receipts: receipts.custom,
-								...(custom.protocol === undefined ? {} : { protocol: custom.protocol }),
+								usesV2: (operationId) => {
+									const saved = readCustomStepProtocol(storage.kv, operationId)
+									return saved !== undefined && saved.endpointDigest === customDigest
+								},
 							})
 						}
 						return openCustomHarness({

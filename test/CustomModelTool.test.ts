@@ -73,9 +73,16 @@ it.each([
 	{ protocol: undefined, modelId: "claude-sonnet-4-5", maxTokens: 1_024, maxText: 8_192 },
 	{ protocol: 2 as const, modelId: "claude-sonnet-4-5", maxTokens: 16_384, maxText: 16_384 },
 	{ protocol: 2 as const, modelId: "claude-sonnet-5-5", maxTokens: 32_000, maxText: 16_384 },
+	{
+		protocol: 2 as const,
+		modelId: "claude-opus-4-5",
+		effort: "high" as const,
+		maxTokens: 32_000,
+		maxText: 16_384,
+	},
 ])(
 	"sends $maxTokens tokens and returns $maxText characters for $modelId using protocol $protocol",
-	async ({ protocol, modelId, maxTokens, maxText }) => {
+	async ({ protocol, modelId, effort, maxTokens, maxText }) => {
 		const text = "abc".repeat(6_000)
 		const provider = await startScriptedMessagesServer(() => ({ text }))
 		const request: HarnessTurnRequest = {
@@ -84,6 +91,7 @@ it.each([
 			turn: 1,
 			provider: "custom",
 			modelId: `checkfu/anthropic/${modelId}`,
+			...(effort === undefined ? {} : { effort }),
 			system: null,
 			text: "Prepare the text.",
 			unpublishedOperationIds: [],
@@ -118,7 +126,7 @@ it.each([
 				selection: { provider: "anthropic", id: modelId },
 				session: "sess_00000000000000000000000000000000",
 				receipts: { begin, settle },
-				...(protocol === undefined ? {} : { protocol }),
+				usesV2: (operationId) => operationId === request.operationId && protocol === 2,
 			})
 			const result = await tools.call(
 				request,
