@@ -11,7 +11,8 @@ const token = "fixture-session-token"
 const firstPrompt = "Remember my city is Vancouver."
 const secondPrompt = "What is my city?"
 
-export const verifySessionWorker = async () => {
+export const verifySessionWorker = async ({ lifecycle = false } = {}) => {
+	const configFile = lifecycle ? "wrangler.lifecycle.json" : "wrangler.json"
 	const directory = await mkdtemp(join(process.cwd(), ".session-worker-"))
 	const persistence = await mkdtemp(join(tmpdir(), "harness-session-storage-"))
 	let worker
@@ -25,7 +26,7 @@ export const verifySessionWorker = async () => {
 		const build = join(directory, "build")
 		execFileSync(
 			process.execPath,
-			[wrangler, "deploy", "--dry-run", "--minify", "--outdir", build],
+			[wrangler, "deploy", "--config", configFile, "--dry-run", "--minify", "--outdir", build],
 			{
 				cwd: directory,
 				stdio: "inherit",
@@ -33,7 +34,7 @@ export const verifySessionWorker = async () => {
 		)
 		const bundles = (await readdir(build)).filter((name) => /\.m?js$/u.test(name))
 		assert.equal(bundles.length, 1)
-		const config = JSON.parse(await readFile(join(directory, "wrangler.json"), "utf8"))
+		const config = JSON.parse(await readFile(join(directory, configFile), "utf8"))
 		const prompts = []
 		const providerErrors = []
 		const start = () =>
@@ -83,6 +84,10 @@ export const verifySessionWorker = async () => {
 			assert.equal(response.status, 200, await response.clone().text())
 			const outcome = await response.json()
 			assert.deepEqual(providerErrors, [])
+			if (lifecycle) {
+				assert.equal(outcome.status, "done", JSON.stringify(outcome))
+				return outcome.text
+			}
 			assert.equal(outcome.ok, true, JSON.stringify(outcome))
 			return outcome.reply.text
 		}
@@ -103,6 +108,10 @@ export const verifySessionWorker = async () => {
 		assert.equal(await reply("example", 1, firstPrompt), "I will remember.")
 		await worker.dispose()
 		worker = start()
+		if (lifecycle) {
+			assert.equal(await reply("example", 1, firstPrompt), "I will remember.")
+			assert.equal(prompts.length, 1)
+		}
 		assert.equal(await reply("example", 2, secondPrompt), "Vancouver.")
 		assert.equal(await reply("separate", 1, secondPrompt), "I don't know.")
 		assert.equal(prompts.length, 3)
