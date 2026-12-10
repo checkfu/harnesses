@@ -1,4 +1,4 @@
-export const makeSessionEndpoint = (approve) => ({
+export const makeSessionEndpoint = (approve, isConfigured) => ({
 	async fetch(request, env) {
 		if (
 			!env.SESSION_TOKEN ||
@@ -15,6 +15,9 @@ export const makeSessionEndpoint = (approve) => ({
 		}
 		if (request.method !== "POST") {
 			return new Response("Method not allowed.", { status: 405, headers: { allow: "POST" } })
+		}
+		if (isConfigured?.(env) === false) {
+			return new Response("The custom harness is not configured.", { status: 503 })
 		}
 
 		let text = ""

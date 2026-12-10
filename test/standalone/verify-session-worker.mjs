@@ -63,6 +63,14 @@ const verifyCustomSession = async (start, requests, providerErrors) => {
 	try {
 		assert.equal((await post(worker, reportTurn, reportPrompt)).status, 401)
 		await worker.dispose()
+		for (const invalid of [
+			{ HARNESS_ENDPOINT: "http://custom-harness.test/step" },
+			{ HARNESS_TOKEN: "" },
+		]) {
+			worker = start(token, invalid)
+			assert.equal((await post(worker, reportTurn, reportPrompt)).status, 503)
+			await worker.dispose()
+		}
 		worker = start()
 		assert.equal((await post(worker, reportTurn, reportPrompt, "Bearer incorrect")).status, 401)
 		assert.deepEqual(requests, [])
@@ -152,7 +160,7 @@ export const verifySessionWorker = async (starter = "pi") => {
 		const prompts = []
 		const providerErrors = []
 		const requests = []
-		const start = (sessionToken = token) =>
+		const start = (sessionToken = token, bindings = {}) =>
 			new Miniflare(
 				convertV4MiniflareOptions({
 					compatibilityDate: config.compatibility_date,
@@ -165,6 +173,7 @@ export const verifySessionWorker = async (starter = "pi") => {
 							? { HARNESS_ENDPOINT: endpoint, HARNESS_TOKEN: endpointToken }
 							: { ANTHROPIC_API_KEY: "fixture-anthropic-key" }),
 						...(sessionToken === null ? {} : { SESSION_TOKEN: sessionToken }),
+						...bindings,
 					},
 					durableObjects: { SESSIONS: { className: "Session", useSQLite: true } },
 					resourcePersistencePath: persistence,
