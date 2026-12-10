@@ -1,3 +1,4 @@
+import { utf8ByteLength } from "@earendil-works/chord/output"
 import { createProviderModels, modelPriceEvidence } from "../Providers/Runtime.ts"
 import { DEFAULT_REFUSAL_TEXT } from "../Providers/Refusals.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
@@ -259,6 +260,7 @@ export const meteredModelStream = (
 		cancelUpstream()
 	}
 	const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+	const lineBreak = /[\r\n]/g
 	const eventFrom = makeEventReader()
 	let buffered = ""
 	let scanned = 0
@@ -288,29 +290,25 @@ export const meteredModelStream = (
 				buffered = buffered.slice(1)
 				skipLineFeed = false
 			}
-			for (; scanned < buffered.length; scanned += 1) {
-				const newline = buffered[scanned]
+			while (scanned < buffered.length) {
 				if (skipLineFeed) {
 					skipLineFeed = false
-					if (newline === "\n") {
-						lineStart = scanned + 1
+					if (buffered[scanned] === "\n") {
+						scanned += 1
+						lineStart = scanned
 						continue
 					}
 				}
-				if (newline !== "\n" && newline !== "\r") {
-					const unit = buffered.charCodeAt(scanned)
-					if (unit >= 0xd8_00 && unit <= 0xdb_ff) {
-						// The streaming decoder only emits complete Unicode scalars.
-						frameBytes += 4
-						scanned += 1
-					} else {
-						frameBytes += unit < 0x80 ? 1 : unit < 0x8_00 ? 2 : 3
-					}
-					if (frameBytes > MAX_NATIVE_REQUEST_BYTES) {
-						throw new Error("The provider sent an oversized stream frame.")
-					}
-					continue
+				lineBreak.lastIndex = scanned
+				const match = lineBreak.exec(buffered)
+				const lineEnd = match?.index ?? buffered.length
+				frameBytes += utf8ByteLength(buffered.slice(scanned, lineEnd))
+				if (frameBytes > MAX_NATIVE_REQUEST_BYTES) {
+					throw new Error("The provider sent an oversized stream frame.")
 				}
+				scanned = lineEnd
+				if (match === null) break
+				const newline = match[0]
 				const blank = scanned === lineStart
 				if (newline === "\r") {
 					if (buffered[scanned + 1] === "\n") {
@@ -324,7 +322,8 @@ export const meteredModelStream = (
 				if (frameBytes > MAX_NATIVE_REQUEST_BYTES) {
 					throw new Error("The provider sent an oversized stream frame.")
 				}
-				lineStart = scanned + 1
+				scanned += 1
+				lineStart = scanned
 				if (blank) {
 					const frame = buffered.slice(0, lineStart).replaceAll(/\r(?!\n)/gu, "\r\n")
 					const bytes = encode.encode(frame)
