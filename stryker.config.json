@@ -33,5 +33,10 @@
 	"dryRunTimeoutMinutes": 10,
 	"jsonReporter": {
 		"fileName": "reports/mutation/mutation.json"
+	},
+	"thresholds": {
+		"high": 90,
+		"low": 75,
+		"break": 67
 	}
 }
