@@ -16,6 +16,22 @@ export const CustomHarnessCapabilities = Schema.Struct({
 })
 export type CustomHarnessCapabilities = typeof CustomHarnessCapabilities.Type
 
+/** Resolve the host's selected protocol and the features available for this model. */
+export const resolveCustomHarnessCapabilities = (
+	configuredVersion: 1 | 2,
+	advertised: CustomHarnessCapabilities | null,
+	model: string,
+) => {
+	if (configuredVersion === 2 && advertised?.versions.includes(2) === true) {
+		return {
+			version: 2,
+			reasoningText: true,
+			images: advertised.image_models?.includes(model) === true,
+		} as const
+	}
+	return { version: CUSTOM_HARNESS_VERSION, reasoningText: false, images: false } as const
+}
+
 const decodeCapabilities = Schema.decodeUnknownOption(
 	Schema.fromJsonString(CustomHarnessCapabilities),
 	{ onExcessProperty: "error" },

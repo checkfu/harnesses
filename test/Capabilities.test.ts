@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { chatGatewayEffortFormat, harnessCapabilities } from "../src/Harness/Capabilities.ts"
+import { resolveCustomHarnessCapabilities } from "../src/Protocol/CustomHarness.ts"
 import { HARNESS_IDS } from "../src/Protocol/HarnessIds.ts"
 import { MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
 
@@ -34,5 +35,23 @@ describe("harnessCapabilities", () => {
 			"reasoning_effort",
 		)
 		expect(chatGatewayEffortFormat("openai", "https://api.openai.com")).toBeUndefined()
+	})
+})
+
+it("reports version 2 features only after opt-in and endpoint negotiation", () => {
+	const legacy = { version: 1, reasoningText: false, images: false }
+	const advertised = { versions: [1, 2], image_models: ["weather"] } as const
+	expect(resolveCustomHarnessCapabilities(1, advertised, "weather")).toEqual(legacy)
+	expect(resolveCustomHarnessCapabilities(2, null, "weather")).toEqual(legacy)
+	expect(resolveCustomHarnessCapabilities(2, { versions: [1] }, "weather")).toEqual(legacy)
+	expect(resolveCustomHarnessCapabilities(2, advertised, "weather")).toEqual({
+		version: 2,
+		reasoningText: true,
+		images: true,
+	})
+	expect(resolveCustomHarnessCapabilities(2, advertised, "Weather")).toEqual({
+		version: 2,
+		reasoningText: true,
+		images: false,
 	})
 })

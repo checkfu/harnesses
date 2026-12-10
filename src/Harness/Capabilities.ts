@@ -89,7 +89,10 @@ const alternate = {
 	stepReattach: "not-applicable",
 } as const
 
-/** Capabilities of the current runtime paths. Successful runs still depend on the model and route. */
+/**
+ * Baseline capabilities. Custom endpoints default to protocol 1. Use
+ * `resolveCustomHarnessCapabilities` after discovery for optional protocol 2 features.
+ */
 export const harnessCapabilities = {
 	pi: {
 		...toolLimit,
