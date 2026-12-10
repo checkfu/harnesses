@@ -1,9 +1,10 @@
 import type { Api, Model } from "@earendil-works/pi-ai"
 import type { Models } from "@earendil-works/pi-ai/models"
+import { MAX_MODEL_OUTPUT_TOKENS } from "../Protocol/Limits.ts"
 
 export const PI_DEFAULT_COMPACTION_MIN_CONTEXT_WINDOW = 65_536
 
-export const PI_DEFAULT_MAX_OUTPUT_TOKENS = 32_000
+export const PI_DEFAULT_MAX_OUTPUT_TOKENS = MAX_MODEL_OUTPUT_TOKENS
 
 export const PI_HARNESS_SETTINGS = {
 	compaction: {

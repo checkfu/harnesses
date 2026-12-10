@@ -100,6 +100,7 @@ export const openNativeHarness = (options: {
 	readonly harness: NativeStepRequest["harness"]
 	readonly binding: NativeModelBinding | NativeChatBinding
 	readonly pricing: ModelPricingSnapshot
+	readonly outputTokenLimit?: number
 	readonly send: (step: NativeStepDispatch, signal: AbortSignal) => Promise<NativeStepResult>
 	readonly ctx: RawObject
 	readonly first: HarnessTurnRequest
@@ -410,6 +411,7 @@ export const openNativeHarness = (options: {
 					storedSession: "nativeSession" in engine ? engine.nativeSession : undefined,
 					binding: options.binding,
 					pricing,
+					outputTokenLimit: options.outputTokenLimit,
 					toolContent: leaseToolContent,
 					...(images === undefined ? {} : { inputImageCount: images.length }),
 					signal,

@@ -1,6 +1,9 @@
+import * as Schema from "effect/Schema"
 import { expect, it, vi } from "vitest"
 import { withCustomModelTool } from "../src/Harness/CustomModelTool.ts"
 import type { HarnessToolHost } from "../src/Harness/HarnessTools.ts"
+import type { ManagedTool } from "../src/Harness/ToolActions.ts"
+import { startScriptedMessagesServer } from "./fixtures/ScriptedMessagesServer.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 
 it("keeps a stored Agent tool in control of its name on recovered managed turns", async () => {
@@ -65,3 +68,94 @@ it("keeps a stored Agent tool in control of its name on recovered managed turns"
 	expect(host.call).toHaveBeenCalledExactlyOnceWith(recovered, call, signal)
 	expect(actions.invoke).not.toHaveBeenCalled()
 })
+
+it.each([
+	{ protocol: undefined, modelId: "claude-sonnet-4-5", maxTokens: 1_024, maxText: 8_192 },
+	{ protocol: 2 as const, modelId: "claude-sonnet-4-5", maxTokens: 16_384, maxText: 16_384 },
+	{ protocol: 2 as const, modelId: "claude-sonnet-5-5", maxTokens: 32_000, maxText: 16_384 },
+	{
+		protocol: 2 as const,
+		modelId: "claude-opus-4-5",
+		effort: "high" as const,
+		maxTokens: 32_000,
+		maxText: 16_384,
+	},
+])(
+	"sends $maxTokens tokens and returns $maxText characters for $modelId using protocol $protocol",
+	async ({ protocol, modelId, effort, maxTokens, maxText }) => {
+		const text = "abc".repeat(6_000)
+		const provider = await startScriptedMessagesServer(() => ({ text }))
+		const request: HarnessTurnRequest = {
+			harness: "custom",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "custom",
+			modelId: `checkfu/anthropic/${modelId}`,
+			...(effort === undefined ? {} : { effort }),
+			system: null,
+			text: "Prepare the text.",
+			unpublishedOperationIds: [],
+		}
+		const receiveResult = async (
+			_request: HarnessTurnRequest,
+			call: { arguments: unknown },
+			target: ManagedTool,
+			signal: AbortSignal,
+		) => {
+			if (target.execute === undefined) throw new Error("Expected a managed tool executor")
+			const input = Schema.decodeUnknownSync(Schema.JsonObject)(call.arguments)
+			const executed = await target.execute(input, signal, 1)
+			const { truncated, ...result } = typeof executed === "function" ? executed() : executed
+			return { kind: "result" as const, result, ...(truncated === true ? { truncated } : {}) }
+		}
+		const begin = vi.fn(async () => {})
+		const settle = vi.fn(async () => {})
+		try {
+			const tools = withCustomModelTool({
+				tools: {
+					list: async () => [],
+					call: async () => {
+						throw new Error("Unexpected fallback tool call")
+					},
+				},
+				actions: { invoke: receiveResult },
+				config: {
+					env: { ANTHROPIC_API_KEY: "fixture" },
+					baseUrlOverrides: { anthropic: provider.baseUrl },
+				},
+				selection: { provider: "anthropic", id: modelId },
+				session: "sess_00000000000000000000000000000000",
+				receipts: { begin, settle },
+				usesV2: (operationId) => operationId === request.operationId && protocol === 2,
+			})
+			const result = await tools.call(
+				request,
+				{
+					id: "prepare",
+					name: "checkfu_generate_text",
+					arguments: { prompt: "Prepare the text." },
+				},
+				new AbortController().signal,
+			)
+			expect(provider.calls).toHaveLength(1)
+			expect(provider.calls.map(({ body }) => JSON.parse(body))).toMatchObject([
+				{ max_tokens: maxTokens },
+			])
+			expect(result).toEqual({
+				kind: "result",
+				result: { isError: false, content: [{ type: "text", text: text.slice(0, maxText) }] },
+				truncated: true,
+			})
+			expect(begin).toHaveBeenCalledOnce()
+			expect(settle).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					usage_known: true,
+					input_tokens: 19,
+					output_tokens: 7,
+				}),
+			)
+		} finally {
+			await provider.close()
+		}
+	},
+)

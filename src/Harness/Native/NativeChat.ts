@@ -21,15 +21,16 @@ export interface NativeChatBinding extends ProviderTransport {
 
 const isObject = Schema.is(Schema.JsonObject)
 const isArray = Schema.is(Schema.Array(Schema.Json))
+const outputTokens = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 131_072 }))
+const isOutputTokenLimit = Schema.is(outputTokens)
 const decode = Schema.decodeUnknownSync(
 	Schema.fromJsonString(
 		Schema.Struct({
 			model: Schema.String,
 			messages: Schema.Array(Schema.JsonObject),
 			tools: Schema.optionalKey(Schema.Array(Schema.JsonObject)),
-			max_completion_tokens: Schema.optionalKey(
-				Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 131_072 })),
-			),
+			max_completion_tokens: Schema.optionalKey(outputTokens),
+			max_tokens: Schema.optionalKey(Schema.Unknown),
 			stream: Schema.Literal(true),
 		}),
 	),
@@ -199,7 +200,7 @@ export const makeNativeChat = (
 			return new Response(null, { status: 413 })
 		}
 		if (scope.inputImages?.rejected() === true) return new Response(null, { status: 422 })
-		const { model, messages, tools, max_completion_tokens } = decode(raw)
+		const { model, messages, tools, max_completion_tokens, max_tokens } = decode(raw)
 		if (model !== scope.model) {
 			return new Response(null, { status: 403 })
 		}
@@ -237,13 +238,22 @@ export const makeNativeChat = (
 			return true
 		})
 		const allowParallel = scope.allowNativeTools === true
+		const requestedLimit =
+			max_completion_tokens ?? (isOutputTokenLimit(max_tokens) ? max_tokens : undefined)
+		const tokenLimit =
+			requestedLimit === undefined
+				? {}
+				: {
+						[max_completion_tokens === undefined ? "max_tokens" : "max_completion_tokens"]:
+							Math.min(requestedLimit, scope.outputTokenLimit ?? requestedLimit),
+					}
 		const payload = {
 			model,
 			messages: withToolContent(messages, scope.toolContent),
 			stream: true,
 			stream_options: { include_usage: true },
 			...chatReasoning(binding, effort),
-			...(max_completion_tokens === undefined ? {} : { max_completion_tokens }),
+			...tokenLimit,
 			...(allowedTools === undefined || allowedTools.length === 0
 				? {}
 				: allowParallel

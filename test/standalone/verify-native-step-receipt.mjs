@@ -31,6 +31,7 @@ export async function verifyNativeStepReceipts({ dispatch, send, restart }) {
 		assert.deepEqual(await send(path + "/native-fixture", {}), {
 			calls: 1,
 			dispatches: 1,
+			...(mode === "native-receipt" ? { outputTokenLimit: 16_384 } : {}),
 			callbacks: mode === "native-receipt" || toolMode ? [404, 404, 204, 204] : [],
 		})
 		const { admission, settlement } = await send(path + "/receipt", {})

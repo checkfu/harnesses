@@ -72,6 +72,7 @@ interface Lease {
 	readonly signal: AbortSignal
 	readonly observed: NativeModelScope["observed"]
 	readonly pricing: NativeModelScope["pricing"]
+	readonly outputTokenLimit?: number | undefined
 	readonly toolContent?: NativeModelScope["toolContent"]
 	readonly inputImageCount?: number
 	readonly startPreview?: () => RuntimeResponsePreview | undefined
@@ -322,6 +323,7 @@ export const makeNativeRelay = (options: {
 				turn: lease.step.turn,
 				model: lease.step.model,
 				pricing: lease.pricing,
+				outputTokenLimit: lease.outputTokenLimit,
 				history: lease.step.history,
 				toolContent: lease.toolContent,
 				latestToolResultId: () => latestToolResultId,

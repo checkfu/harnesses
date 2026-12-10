@@ -107,6 +107,7 @@ export const openOpenCode = async (options: {
 	readonly startPreview?: StartRuntimePreview
 	readonly apiKey: string | null
 	readonly baseUrl: string | null
+	readonly modelMaxTokens?: number
 	readonly dispatch?: ProviderTransport & { readonly pricing: ModelPricingSnapshot }
 	readonly native?: HarnessWorkspaceNative
 	readonly egressFetch?: typeof fetch
@@ -342,7 +343,10 @@ export const openOpenCode = async (options: {
 											package: PROVIDER_PACKAGE,
 											limit: {
 												context: 128_000,
-												output: harnessCapabilities.opencode.outputCap.maximumTokens,
+												output: Math.min(
+													harnessCapabilities.opencode.outputCap.maximumTokens,
+													options.modelMaxTokens ?? 8_192,
+												),
 											},
 										},
 									],

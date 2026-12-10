@@ -12,6 +12,7 @@ import type { ProviderCredentials } from "../Providers/Credentials.ts"
 import { createProviderModels, resolveProviderDispatch } from "../Providers/Runtime.ts"
 import type { AgentTool } from "../Protocol/Connectors.ts"
 import { isAgentHarness } from "../Protocol/HarnessIds.ts"
+import { MAX_MODEL_OUTPUT_TOKENS } from "../Protocol/Limits.ts"
 import type { NativeStepDispatch, NativeStepResult } from "../Protocol/Native.ts"
 import { customEndpointDigest } from "../Protocol/CustomEndpoint.ts"
 import type { PublishedTurn } from "../Protocol/PublishedTurn.ts"
@@ -320,6 +321,7 @@ export const makeAlternateSession = (
 								format: format === "openai-completions" ? "chat-completions" : format,
 							},
 							pricing: snapshotRequestPricing(pricing.model, pricing.evidence),
+							outputTokenLimit: Math.min(MAX_MODEL_OUTPUT_TOKENS, pricing.model.maxTokens),
 							...(hasInlineToolImages(first) ? { stepToolImages: actions.stepToolImages } : {}),
 							relay,
 							send,
@@ -334,6 +336,7 @@ export const makeAlternateSession = (
 					}
 					case "deepseek": {
 						const { openDeepSeek } = await import("./DeepSeek/DeepSeek.ts")
+						const model = models.getModel(first.provider, first.modelId)
 						const images = deepSeekImages(first)
 						const openRouter = first.provider === "openrouter"
 						const direct = first.provider === "deepseek"
@@ -357,6 +360,7 @@ export const makeAlternateSession = (
 								: undefined
 						return openDeepSeek({
 							...host,
+							...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
 							...(workspace.native === undefined ? {} : { native: workspace.native }),
 							recoverTool,
 							...(images === undefined
@@ -379,6 +383,7 @@ export const makeAlternateSession = (
 					}
 					case "opencode": {
 						const { openOpenCode } = await import("./OpenCode.ts")
+						const model = models.getModel(first.provider, first.modelId)
 						const resolved = await resolveProviderDispatch(
 							harnessProviderConfig,
 							{
@@ -400,6 +405,7 @@ export const makeAlternateSession = (
 									}
 						return openOpenCode({
 							...host,
+							...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
 							...(workspace.native === undefined ? {} : { native: workspace.native }),
 							recoverTool,
 							toolLimitReached: toolLimit.reached,
@@ -439,6 +445,10 @@ export const makeAlternateSession = (
 								selection,
 								session,
 								receipts: receipts.custom,
+								usesV2: (operationId) => {
+									const saved = readCustomStepProtocol(storage.kv, operationId)
+									return saved !== undefined && saved.endpointDigest === customDigest
+								},
 							})
 						}
 						return openCustomHarness({

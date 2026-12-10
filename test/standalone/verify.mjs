@@ -127,9 +127,13 @@ const credentialPrompt = "Exercise the provider credential refusal."
 const privateProviderError = "Private provider fixture diagnostic."
 let deepSeekRequests = 0
 const deepSeekEfforts = []
+const deepSeekOutputCaps = []
 const deepSeekImageRequests = []
 let custodiedDeepSeekRequests = 0
 const openCodeEfforts = []
+const openCodeOutputCaps = []
+const managedOutputCaps = []
+const managedOutput = "abc".repeat(6_000)
 const openCodeReasoningPrompt = "Compare the two reasoning fixture choices."
 const openCodeThinking = "The first choice preserves the original document."
 const openCodeMessages = []
@@ -206,6 +210,7 @@ const startWorker = (path = script, bindImages = true) =>
 					const body = JSON.stringify(payload)
 					assert.ok(body.includes(hostWorkspacePrompt))
 					deepSeekEfforts.push(payload.output_config?.effort)
+					deepSeekOutputCaps.push(payload.max_tokens)
 					deepSeekRequests++
 					if (body.includes(deepSeekImagePrompt)) {
 						const owner = payload.messages.find(
@@ -258,10 +263,16 @@ const startWorker = (path = script, bindImages = true) =>
 							: undefined,
 					)
 				}
+				if (origin === "http://127.0.0.1:33309") {
+					const payload = await request.clone().json()
+					managedOutputCaps.push(payload.max_tokens)
+					return modelResponse(request, managedOutput)
+				}
 				if (origin === "https://api.anthropic.com") {
 					const payload = await request.clone().json()
 					assert.ok(JSON.stringify(payload).includes(hostWorkspacePrompt))
 					openCodeEfforts.push(payload.output_config?.effort)
+					openCodeOutputCaps.push(payload.max_tokens)
 					openCodeMessages.push(payload.messages)
 					openCodeSystems.push(payload.system)
 					const last = payload.messages?.at(-1)?.content
@@ -384,6 +395,46 @@ try {
 			["POST", 1],
 			["POST", 1],
 		],
+	)
+
+	// The .30 host writes v1 progress even when the deployment opts into v2.
+	const managedPath = "/custom-managed-output"
+	const managedTurn = {
+		...turn,
+		modelId: "checkfu/anthropic/claude-opus-4-5",
+		effort: undefined,
+	}
+	await worker.dispose()
+	worker = startWorker(previousScript)
+	const managedV1Pause = await post(worker, managedPath, managedTurn)
+	assert.equal(managedV1Pause.ok, "paused", JSON.stringify(managedV1Pause))
+	await worker.dispose()
+	worker = startWorker()
+	const finishManagedTurn = async (pause, input) => {
+		assert.equal(
+			await post(worker, `${managedPath}/answer`, { id: pause.calls[0].tool_use_id, answer }),
+			"delivered",
+		)
+		const finished = await post(worker, managedPath, input)
+		assert.equal(finished.reply?.text, "Generated the managed result.", JSON.stringify(finished))
+		return (await versionedRequests("custom-managed-output")).at(-1)?.step
+	}
+	const managedV1Last = await finishManagedTurn(managedV1Pause, managedTurn)
+	assert.equal(managedV1Last?.version, 1)
+	assert.equal(managedV1Last?.tool_results.at(-1)?.text, managedOutput.slice(0, 8_192))
+	assert.deepEqual(managedOutputCaps, [1_024])
+	const managedV2Turn = { ...managedTurn, operationId: turnOperationId(2), turn: 2, effort: "high" }
+	const managedV2Pause = await post(worker, managedPath, managedV2Turn)
+	assert.equal(managedV2Pause.ok, "paused", JSON.stringify(managedV2Pause))
+	const managedV2Last = await finishManagedTurn(managedV2Pause, managedV2Turn)
+	assert.equal(managedV2Last?.version, 2)
+	assert.equal(managedV2Last?.tool_results.at(-1)?.text, managedOutput.slice(0, 16_384))
+	assert.deepEqual(managedOutputCaps, [1_024, 32_000])
+	assert.equal(
+		await (
+			await worker.dispatchFetch(`http://standalone.test${managedPath}/model-admissions`)
+		).json(),
+		2,
 	)
 
 	const userImage = { media_type: "image/png", data: "iVBORw==" }
@@ -691,6 +742,7 @@ try {
 		modelId: "deepseek/deepseek-v4.1-flash",
 	})
 	assert.equal(routedVision.reply?.text, "Installed DeepSeek reply.", JSON.stringify(routedVision))
+	assert.deepEqual(deepSeekOutputCaps.slice(-2), [8_192, 32_000])
 	const textOnly = await post(worker, "/deepseek-vision-text-only", {
 		...deepSeekVision,
 		modelId: "deepseek-v4-pro",
@@ -1020,6 +1072,7 @@ try {
 	const nextOpenCode = await post(worker, "/opencode", openCodeTurn)
 	assert.equal(nextOpenCode.reply?.text, "Installed OpenCode reply.", JSON.stringify(nextOpenCode))
 	assert.deepEqual(openCodeEfforts, ["low", "high"])
+	assert.deepEqual(openCodeOutputCaps, [32_000, 32_000])
 	expectOpenCodeImage(openCodeMessages.at(-1))
 
 	await worker.dispose()
