@@ -38,7 +38,47 @@ it.each([
 		requested: 64_000,
 		expected: 16_384,
 	},
+	{
+		format: "chat-completions",
+		field: "max_completion_tokens",
+		requested: 7_000,
+		legacyLimit: 3_000,
+		expected: 7_000,
+	},
 	{ format: "chat-completions", field: "max_tokens", requested: 64_000, expected: 16_384 },
+	{ format: "chat-completions", field: "max_tokens", requested: 256_000, expected: 16_384 },
+	{
+		format: "chat-completions",
+		provider: "openrouter",
+		origin: "https://openrouter.ai",
+		field: "max_completion_tokens",
+		requested: undefined,
+		expected: 16_384,
+	},
+	{
+		format: "chat-completions",
+		provider: "cloudflare-ai-gateway",
+		origin: "https://gateway.ai.cloudflare.com",
+		field: "max_tokens",
+		requested: undefined,
+		expected: 16_384,
+	},
+	{
+		format: "chat-completions",
+		provider: "cloudflare-workers-ai",
+		origin: "https://api.cloudflare.com",
+		field: "max_tokens",
+		requested: undefined,
+		expected: 16_384,
+	},
+	{
+		format: "chat-completions",
+		provider: "vercel-preview",
+		origin: "https://ai-gateway.vercel.sh",
+		field: "max_tokens",
+		requested: undefined,
+		expected: 16_384,
+	},
 	{
 		format: "chat-completions",
 		field: "max_completion_tokens",
@@ -46,59 +86,62 @@ it.each([
 		expected: undefined,
 	},
 	{ format: "chat-completions", field: "max_tokens", requested: "invalid", expected: undefined },
-] as const)(
-	"bounds $format $field at $expected for a cataloged model",
-	async ({ format, field, requested, expected }) => {
-		const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }))
-		const scope = {
-			session,
-			turn: 1,
-			model,
-			pricing,
-			history: [],
-			names: new Set<string>(),
-			outputTokenLimit: 16_384,
-			active: () => true,
-			signal: AbortSignal.timeout(5_000),
-			record: { begin: async () => {}, settle: async () => {} },
-			checkpoint: async () => {},
-			observed: () => {},
-		}
-		const binding = {
-			endpoint: new URL("https://provider.test/v1"),
-			headers: {},
-			model,
-			provider: format === "anthropic-messages" ? "anthropic" : "openai",
-			fetch: upstream,
-		}
-		const relay =
-			format === "chat-completions"
-				? makeNativeChat({ ...binding, format }, scope, false)
-				: makeNativeModel({ ...binding, format }, scope)
-		await relay(
-			new Request("http://engine", {
-				method: "POST",
-				body: JSON.stringify({
-					model,
-					stream: true,
-					...(format === "openai-responses"
-						? { input: "Reply." }
-						: { messages: [{ role: "user", content: "Reply." }] }),
-					[field]: requested,
-					...(format === "anthropic-messages" && requested === 64_000
-						? { thinking: { type: "enabled", budget_tokens: 32_000 } }
-						: {}),
-				}),
+] as const)("bounds $format $field at $expected for a cataloged model", async (test) => {
+	const { format, field, requested, expected } = test
+	const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }))
+	const scope = {
+		session,
+		turn: 1,
+		model,
+		pricing,
+		history: [],
+		names: new Set<string>(),
+		outputTokenLimit: 16_384,
+		active: () => true,
+		signal: AbortSignal.timeout(5_000),
+		record: { begin: async () => {}, settle: async () => {} },
+		checkpoint: async () => {},
+		observed: () => {},
+	}
+	const binding = {
+		endpoint: new URL("/v1", "origin" in test ? test.origin : "https://provider.test"),
+		headers: {},
+		model,
+		provider:
+			"provider" in test ? test.provider : format === "anthropic-messages" ? "anthropic" : "openai",
+		fetch: upstream,
+	}
+	const relay =
+		format === "chat-completions"
+			? makeNativeChat({ ...binding, format }, scope, false)
+			: makeNativeModel({ ...binding, format }, scope)
+	await relay(
+		new Request("http://engine", {
+			method: "POST",
+			body: JSON.stringify({
+				model,
+				stream: true,
+				...(format === "openai-responses"
+					? { input: "Reply." }
+					: { messages: [{ role: "user", content: "Reply." }] }),
+				[field]: requested,
+				...("legacyLimit" in test ? { max_tokens: test.legacyLimit } : {}),
+				...(format === "anthropic-messages" && requested === 64_000
+					? { thinking: { type: "enabled", budget_tokens: 32_000 } }
+					: {}),
 			}),
-		)
-		expect(upstream).toHaveBeenCalledOnce()
-		const payload = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))
-		expect(payload[field]).toBe(expected)
-		if (format === "anthropic-messages" && requested === 64_000) {
-			expect(payload.thinking).toEqual({ type: "enabled", budget_tokens: 16_383 })
-		}
-	},
-)
+		}),
+	)
+	expect(upstream).toHaveBeenCalledOnce()
+	const payload = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))
+	expect(payload[field]).toBe(expected)
+	if (format === "chat-completions") {
+		expect(payload[field === "max_tokens" ? "max_completion_tokens" : "max_tokens"]).toBeUndefined()
+	}
+	if (format === "anthropic-messages" && requested === 64_000) {
+		expect(payload.thinking).toEqual({ type: "enabled", budget_tokens: 16_383 })
+	}
+})
 
 it("restores failed Messages tool images to the retained and current paired results only", async () => {
 	const current = { type: "tool_result", tool_use_id: "current", content: "Tool failed." }
