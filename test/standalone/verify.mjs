@@ -1184,7 +1184,8 @@ await verifyStarter({
 })
 
 await verifySessionWorker()
-await verifySessionWorker({ lifecycle: true })
+await verifySessionWorker("pi-lifecycle")
+await verifySessionWorker("opencode")
 
 process.stdout.write(
 	"Installed tarball passed the starters, BYOH restart and replay, and metered Pi, DeepSeek, and OpenCode turns.\n",
