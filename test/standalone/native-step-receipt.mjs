@@ -1,4 +1,3 @@
-import assert from "node:assert/strict"
 import {
 	NATIVE_RELAY_ORIGIN,
 	NATIVE_STEP_PROTOCOL,
@@ -38,7 +37,7 @@ const frame = (/** @type {object} */ value) => `data: ${JSON.stringify(value)}\n
 export function nativeReceiptFixture(ctx, mode, relay) {
 	const { storage } = ctx
 	const toolMode = mode === "native-tool" || mode === "native-tool-rollback"
-	/** @typedef {{ calls: number, dispatches: number, callbacks: number[] }} Fixture */
+	/** @typedef {{ calls: number, dispatches: number, callbacks: number[], outputTokenLimit?: number | null }} Fixture */
 	const fixture = () =>
 		/** @type {Fixture | undefined} */ (storage.kv.get("native-fixture")) ?? {
 			calls: 0,
@@ -51,12 +50,17 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 			env: {},
 			managedProviderFetch: (provider) =>
 				provider === "openrouter"
-					? async (_input, init) => {
-							if (mode === "native-receipt") {
-								assert.equal(JSON.parse(String(init?.body)).max_completion_tokens, 32_000)
-							}
+					? async (input, init) => {
+							const outputTokenLimit =
+								mode === "native-receipt"
+									? ((await new Request(input, init).json()).max_completion_tokens ?? null)
+									: undefined
 							const current = fixture()
-							storage.kv.put("native-fixture", { ...current, dispatches: current.dispatches + 1 })
+							storage.kv.put("native-fixture", {
+								...current,
+								dispatches: current.dispatches + 1,
+								...(outputTokenLimit === undefined ? {} : { outputTokenLimit }),
+							})
 							const delta = toolMode
 								? {
 										content: afterTool,
