@@ -64,3 +64,9 @@ curl -H "Authorization: Bearer $SESSION_TOKEN" --data "$prompt" "$turn"
 ```
 
 You can restart Wrangler between the pause and approval. Keep `SESSION_REPORT_TOOL=true` and use the same local storage directory.
+
+## Use your own harness endpoint
+
+Point `HARNESS_ENDPOINT` in `.dev.vars` to your HTTPS [custom harness Worker](../custom-harness/README.md). Set `HARNESS_TOKEN` to the token that Worker expects and `SESSION_TOKEN` to a separate token for this Session Worker. Set `MODEL_ID` in the config to a model the endpoint serves. Run `npx wrangler dev --config wrangler.custom.json` and follow the report approval commands above.
+
+The Session Worker keeps the report and its approval in the Durable Object. It sends the result to the endpoint after approval. This Worker needs no provider key. The endpoint owns model access and billing.
