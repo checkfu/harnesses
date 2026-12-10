@@ -202,16 +202,26 @@ export const harnessCapabilities = {
 	},
 } as const satisfies Readonly<Record<AgentHarness, HarnessCapability>>
 
+const cloudflareChatParameters = { effort: "reasoning_effort", outputLimit: "max_tokens" } as const
+
+const chatGatewayParameters = (provider: string, origin: string) => {
+	if (provider === "openrouter") {
+		return { effort: "reasoning", outputLimit: "max_completion_tokens" } as const
+	}
+	if (origin === "https://ai-gateway.vercel.sh") {
+		return { effort: "reasoning", outputLimit: "max_tokens" } as const
+	}
+	if (provider === "cloudflare-ai-gateway" || provider === "cloudflare-workers-ai") {
+		return cloudflareChatParameters
+	}
+	return undefined
+}
+
 /** Effort field used on the Antigravity and Grok Build Chat Completions routes. */
 export const chatGatewayEffortFormat = (
 	provider: string,
 	origin: string,
-): "reasoning" | "reasoning_effort" | undefined => {
-	if (provider === "openrouter" || origin === "https://ai-gateway.vercel.sh") {
-		return "reasoning"
-	}
-	if (provider === "cloudflare-ai-gateway" || provider === "cloudflare-workers-ai") {
-		return "reasoning_effort"
-	}
-	return undefined
-}
+): "reasoning" | "reasoning_effort" | undefined => chatGatewayParameters(provider, origin)?.effort
+
+export const chatGatewayOutputLimitField = (provider: string, origin: string) =>
+	chatGatewayParameters(provider, origin)?.outputLimit

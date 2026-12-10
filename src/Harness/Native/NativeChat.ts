@@ -7,7 +7,7 @@ import {
 } from "../../Protocol/NativeToolAllowlists.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import * as Schema from "effect/Schema"
-import { chatGatewayEffortFormat } from "../Capabilities.ts"
+import { chatGatewayEffortFormat, chatGatewayOutputLimitField } from "../Capabilities.ts"
 import { meteredModelStream } from "../ProviderModelUsage.ts"
 import { readNativeBody } from "./NativeBody.ts"
 import { rejectMissingNativeImages } from "./NativeImages.ts"
@@ -21,7 +21,7 @@ export interface NativeChatBinding extends ProviderTransport {
 
 const isObject = Schema.is(Schema.JsonObject)
 const isArray = Schema.is(Schema.Array(Schema.Json))
-const outputTokens = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 131_072 }))
+const outputTokens = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const isOutputTokenLimit = Schema.is(outputTokens)
 const decode = Schema.decodeUnknownSync(
 	Schema.fromJsonString(
@@ -238,22 +238,23 @@ export const makeNativeChat = (
 			return true
 		})
 		const allowParallel = scope.allowNativeTools === true
-		const requestedLimit =
-			max_completion_tokens ?? (isOutputTokenLimit(max_tokens) ? max_tokens : undefined)
-		const tokenLimit =
-			requestedLimit === undefined
-				? {}
-				: {
-						[max_completion_tokens === undefined ? "max_tokens" : "max_completion_tokens"]:
-							Math.min(requestedLimit, scope.outputTokenLimit ?? requestedLimit),
-					}
+		const legacyLimit = isOutputTokenLimit(max_tokens) ? max_tokens : undefined
+		const outputField =
+			max_completion_tokens !== undefined
+				? "max_completion_tokens"
+				: legacyLimit !== undefined
+					? "max_tokens"
+					: chatGatewayOutputLimitField(binding.provider, binding.endpoint.origin)
+		const tokenLimit = max_completion_tokens ?? legacyLimit ?? scope.outputTokenLimit
 		const payload = {
 			model,
 			messages: withToolContent(messages, scope.toolContent),
 			stream: true,
 			stream_options: { include_usage: true },
 			...chatReasoning(binding, effort),
-			...tokenLimit,
+			...(outputField === undefined || tokenLimit === undefined
+				? {}
+				: { [outputField]: Math.min(tokenLimit, scope.outputTokenLimit ?? 131_072) }),
 			...(allowedTools === undefined || allowedTools.length === 0
 				? {}
 				: allowParallel

@@ -23,6 +23,10 @@ Your `has(id, provider, signal)` method checks whether the reference is availabl
 - `cloudflare-ai-gateway` (`CLOUDFLARE_GATEWAY_ID` + `CLOUDFLARE_AI_API_KEY`/`CLOUDFLARE_ACCOUNT_ID` over HTTPS, or zero-token native Cloudflare Worker `AI` binding passthrough)
 - `cloudflare-workers-ai` (`CLOUDFLARE_AI_API_KEY` + `CLOUDFLARE_ACCOUNT_ID`, OpenAI-compatible Workers AI endpoint)
 
+## Chat output limits
+
+Antigravity and Grok Build send an output limit on OpenRouter, Cloudflare AI Gateway, Workers AI, and Vercel AI Gateway even when the engine leaves it unset. The host uses 32,000 tokens or the model’s lower limit. Other custom endpoints use their own default when the engine omits a limit.
+
 ## Custom format-compatible providers
 
 Any endpoint speaking `openai-responses`, `openai-completions`, or `anthropic-messages` can be declared via `parseCustomProvidersManifest` (from `CHECKFU_PROVIDERS`) with explicit auth (`bearer`, `api_key_header`, or `none`), optional static `headers`, and env-referenced `secret_headers`. Inline secrets are rejected fail-closed, and all referenced secret env vars must live under the dedicated `CHECKFU_PROVIDER_SECRET_*` namespace so unrelated deployment, Worker binding, or built-in credentials can never be referenced.

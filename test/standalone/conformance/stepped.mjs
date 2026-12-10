@@ -393,6 +393,14 @@ export const makeSteppedConformance = () => {
 			const reply = await post(path, steppedTurn(harness, 1, initialPrompt))
 			assert.equal(reply.ok, true, `${harness}: ${JSON.stringify(reply)}`)
 			assert.equal(reply.reply?.text, completed, harness)
+			if (harness === "antigravity" || harness === "grok-build") {
+				const requests = toolsRequests.get(harness)
+				assert.ok(requests?.length > 0, harness)
+				for (const body of requests) {
+					assert.equal(body.max_completion_tokens, 32_000, harness)
+					assert.equal(body.max_tokens, undefined, harness)
+				}
+			}
 			const measuredThinking = reply.reply?.thinking === fixtureThinking
 			assert.equal(
 				measuredThinking,
