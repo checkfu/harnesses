@@ -255,6 +255,26 @@ describe("Bounding what a tool result keeps", () => {
 		expect(boundResultDetails({ blob: "x".repeat(10_000) }, 1000)).toEqual({ truncated: true })
 	})
 
+	it.each([
+		{ missingByte: 0, expected: "image" },
+		{ missingByte: 1, expected: "text" },
+	])(
+		"keeps an image only when the omitted-details marker also fits ($missingByte)",
+		({ missingByte, expected }) => {
+			const marker = { truncated: true }
+			const frame = serializedBytes(image(0)) + 1
+			const data = "A".repeat(RESULT_BUDGET_BYTES - frame - serializedBytes(marker) + missingByte)
+			const bounded = boundResult<Bounded>({
+				output: [{ ...image(0), data }],
+				details: { blob: "x".repeat(1000) },
+			})
+			expect(bounded.output?.[0]?.type).toBe(expected)
+			expect(bounded.details).toEqual(marker)
+			expect(storedRowBytes(bounded)).toBeLessThanOrEqual(STORAGE_ROW_BYTES)
+			expect(boundResult(bounded)).toBe(bounded)
+		},
+	)
+
 	it("cuts a thrown error's message to its beginning, with nothing else in the result", () => {
 		const message = `connect ECONNREFUSED ${"\u0001".repeat(3 * MIB)}`
 		const thrown: Bounded = {

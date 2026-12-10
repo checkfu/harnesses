@@ -95,7 +95,7 @@ const imageNote = (item: Extract<Item, { type: "image" }>, bytes: number): Item 
 	text: `[${item.mimeType} image of ${bytes} bytes left out: a tool result keeps at most ${RESULT_BUDGET_BYTES} bytes of images and details. Ask for a smaller one.]`,
 })
 
-export const boundResultImages = (output: Output, room: number): Output => {
+const planResultImages = (output: Output, room: number) => {
 	let left = room
 	let changed = false
 	const bounded = output.map((item) => {
@@ -110,8 +110,11 @@ export const boundResultImages = (output: Output, room: number): Output => {
 		changed = true
 		return imageNote(item, bytes)
 	})
-	return changed ? bounded : output
+	return { output: changed ? bounded : output, bytes: room - left }
 }
+
+export const boundResultImages = (output: Output, room: number): Output =>
+	planResultImages(output, room).output
 
 const headWithin = (text: string, room: number): string => {
 	let low = 0
@@ -528,12 +531,18 @@ export const boundResult = <R extends Stored>(
 			call,
 		) + IMAGES_CUT_RESERVE_BYTES
 	const room = Math.max(0, Math.min(RESULT_BUDGET_BYTES, STORAGE_ROW_BYTES - base))
-	const images = original === undefined ? 0 : imageBytes(boundResultImages(original, room))
-	const details = boundResultDetails(result.details, Math.max(0, room - images))
+	const images = original === undefined ? undefined : planResultImages(original, room)
+	const remaining = room - (images?.bytes ?? 0)
+	const details = boundResultDetails(result.details, remaining)
+	const detailsBytes = serializedBytes(details)
+	// An omitted-details marker may cost more than the unused space. In that case, replan
+	// against the reduced image budget. Otherwise the first plan still fits with the details.
 	const output =
 		original === undefined
 			? undefined
-			: boundResultImages(original, room - serializedBytes(details))
+			: detailsBytes > remaining
+				? boundResultImages(original, room - detailsBytes)
+				: images?.output
 	const left = (output ?? []).filter(
 		(item, index) => item.type === "text" && original?.[index]?.type === "image",
 	).length
