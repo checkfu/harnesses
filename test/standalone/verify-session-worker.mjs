@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { cp, mkdtemp, readFile, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { convertV4MiniflareOptions, Miniflare } from "miniflare"
 import { modelResponse } from "./messages.mjs"
@@ -48,8 +48,15 @@ export const verifySessionWorker = async (starter = "pi") => {
 				stdio: "inherit",
 			},
 		)
-		const bundles = (await readdir(build)).filter((name) => /\.m?js$/u.test(name))
-		assert.equal(bundles.length, 1)
+		const bundles = (await readdir(build, { recursive: true })).filter((name) =>
+			/\.m?js$/u.test(name),
+		)
+		const entries = bundles.filter((name) => dirname(name) === ".")
+		assert.equal(entries.length, 1)
+		const modules = [entries[0], ...bundles.filter((name) => name !== entries[0])].map((name) => ({
+			type: "ESModule",
+			path: join(build, name),
+		}))
 		const prompts = []
 		const providerErrors = []
 		const start = () =>
@@ -57,8 +64,8 @@ export const verifySessionWorker = async (starter = "pi") => {
 				convertV4MiniflareOptions({
 					compatibilityDate: config.compatibility_date,
 					compatibilityFlags: config.compatibility_flags,
-					modulesRoot: directory,
-					modules: [{ type: "ESModule", path: join(build, bundles[0]) }],
+					modulesRoot: build,
+					modules,
 					bindings: {
 						...config.vars,
 						ANTHROPIC_API_KEY: "fixture-anthropic-key",

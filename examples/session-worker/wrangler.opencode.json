@@ -2,12 +2,34 @@
 	"name": "harness-opencode-session",
 	"main": "build/opencode.mjs",
 	"no_bundle": true,
-	"build": { "command": "node src/build-opencode.mjs" },
+	"build": {
+		"command": "node src/build-opencode.mjs"
+	},
 	"compatibility_date": "2026-11-17",
 	"compatibility_flags": ["nodejs_compat"],
 	"durable_objects": {
-		"bindings": [{ "name": "SESSIONS", "class_name": "Session" }]
+		"bindings": [
+			{
+				"name": "SESSIONS",
+				"class_name": "Session"
+			}
+		]
 	},
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Session"] }],
-	"vars": { "MODEL_ID": "claude-sonnet-4-6" }
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["Session"]
+		}
+	],
+	"vars": {
+		"MODEL_ID": "claude-sonnet-4-6"
+	},
+	"find_additional_modules": true,
+	"rules": [
+		{
+			"type": "ESModule",
+			"globs": ["**/*.mjs"],
+			"fallthrough": true
+		}
+	]
 }
