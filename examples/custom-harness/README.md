@@ -24,6 +24,6 @@ Version 1 is the default. To opt in to version 2, set `custom.protocol: 2` in `m
 
 Tool-result images share a 128 KiB budget per step. Keep the endpoint and version enabled while approvals are pending.
 
-With a Checkfu-managed model, version 2 requests up to 32,000 output tokens, or the model’s lower limit, and returns up to 16,384 characters per tool result. Version 1 keeps its 1,024-token and 8,192-character limits.
+With a Checkfu-managed model, version 2 requests up to 32,000 output tokens, or the model’s lower limit, and returns up to 16,384 characters per tool result. Version 1 keeps its 1,024-token request setting and 8,192-character result limit. Some provider adapters add reasoning tokens to the version 1 request.
 
 An endpoint can report `usage` in its final reply. The host keeps them with the reply. Billing and spend limits use Checkfu’s provider request receipts, so calls your endpoint sends directly are outside those controls.
