@@ -1,18 +1,12 @@
-import { modelEventId } from "../Protocol/PreviewId.ts"
+import {
+	makePreviewEvents,
+	type PreviewPacket,
+	type PreviewRequest,
+} from "../Protocol/PreviewEvents.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
-import type { SessionEventPreview, SessionPreviewType } from "@checkfu/sdk/Api"
 
-export interface PreviewRequest {
-	readonly turn: number
-	readonly segment: number
-}
-
-export interface PreviewPacket {
-	readonly event: SessionEventPreview
-	readonly offset: number
-	readonly request: PreviewRequest
-}
+export type { PreviewPacket, PreviewRequest } from "../Protocol/PreviewEvents.ts"
 
 export interface RuntimeResponsePreview {
 	readonly startedAt: number
@@ -37,56 +31,24 @@ export const makeTurnPreviews = (session: string, publish: (packet: PreviewPacke
 		const startedAt = timestamp ?? Math.max(Date.now(), lastStamp + 1)
 		lastStamp = Math.max(lastStamp, startedAt)
 		const active = () => owners.get(operation) === request
-		const ids = new Map<SessionPreviewType, string>()
-		const parts = new Map<number, { readonly index: number; text: string }>()
-		let size = 0
-		let offset = 0
-		let clipped = false
-		const start = (type: SessionPreviewType) => {
-			const existing = ids.get(type)
-			if (existing !== undefined) {
-				return existing
-			}
-			const id = modelEventId(session, request.turn, startedAt, type)
-			ids.set(type, id)
-			publish({ request, offset: 0, event: { type: "event_start", event: { id, type } } })
-			return id
-		}
+		const parts = new Map<number, string>()
+		const events = makePreviewEvents(session, request, publish, (index, text) => {
+			parts.set(index, (parts.get(index) ?? "") + text)
+		})
 		return {
 			startedAt,
 			matches: (text) =>
-				size > 0 &&
-				[...parts.values()].map((part) => part.text).join("") ===
-					truncateText(text, MAX_MESSAGE_TEXT_LENGTH),
+				events.hasText() &&
+				[...parts.values()].join("") === truncateText(text, MAX_MESSAGE_TEXT_LENGTH),
 			thinking: () => {
 				if (active()) {
-					start("agent.thinking")
+					events.start("agent.thinking", startedAt)
 				}
 			},
 			text: (part, delta) => {
-				if (!active() || delta.length === 0) {
-					return
+				if (active()) {
+					events.text(part, delta, startedAt)
 				}
-				const text = truncateText(delta, MAX_MESSAGE_TEXT_LENGTH - size)
-				clipped ||= text.length < delta.length
-				size = clipped ? MAX_MESSAGE_TEXT_LENGTH : size + text.length
-				if (text.length === 0) {
-					return
-				}
-				const id = start("agent.message")
-				const block = parts.get(part) ?? { index: parts.size, text: "" }
-				block.text += text
-				parts.set(part, block)
-				offset += 1
-				publish({
-					request,
-					offset,
-					event: {
-						type: "event_delta",
-						event_id: id,
-						delta: { type: "content_delta", index: block.index, content: { type: "text", text } },
-					},
-				})
 			},
 		}
 	}

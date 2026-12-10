@@ -1,11 +1,10 @@
-import { modelEventId } from "../Protocol/PreviewId.ts"
-import { truncateText } from "../Protocol/TextBounds.ts"
-import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
-import type { SessionPreviewType } from "@checkfu/sdk/Api"
+import {
+	makePreviewEvents,
+	type PreviewPacket,
+	type PreviewRequest,
+} from "../Protocol/PreviewEvents.ts"
 import type { AssistantMessageEventStream } from "@earendil-works/pi-ai"
 import type { MutableModels } from "@earendil-works/pi-ai/models"
-
-import type { PreviewPacket, PreviewRequest } from "../Harness/TurnPreviews.ts"
 
 export const observeSessionPreviews = (
 	source: AssistantMessageEventStream,
@@ -15,43 +14,19 @@ export const observeSessionPreviews = (
 ): AssistantMessageEventStream => {
 	const original = source[Symbol.asyncIterator].bind(source)
 	source[Symbol.asyncIterator] = async function* () {
-		const started = new Set<SessionPreviewType>()
-		const textBlocks = new Map<number, number>()
-		let offset = 0
-		let textSize = 0
+		const events = makePreviewEvents(sessionId, request, publish)
 		for await (const event of { [Symbol.asyncIterator]: original }) {
-			if (
-				event.type === "thinking_start" ||
-				event.type === "text_start" ||
-				event.type === "text_delta"
-			) {
-				const type = event.type === "thinking_start" ? "agent.thinking" : "agent.message"
-				const id = modelEventId(sessionId, request.turn, event.partial.timestamp, type)
-				if (!started.has(type)) {
-					started.add(type)
-					publish({ request, event: { type: "event_start", event: { type, id } }, offset: 0 })
-				}
-				if (event.type === "text_delta" && textSize < MAX_MESSAGE_TEXT_LENGTH) {
-					const text = truncateText(event.delta, MAX_MESSAGE_TEXT_LENGTH - textSize)
-					if (text.length > 0) {
-						const index = textBlocks.get(event.contentIndex) ?? textBlocks.size
-						textBlocks.set(event.contentIndex, index)
-						textSize += text.length
-						offset += 1
-						publish({
-							request,
-							event: {
-								type: "event_delta",
-								event_id: id,
-								delta: { type: "content_delta", index, content: { type: "text", text } },
-							},
-							offset,
-						})
-					}
-					if (text.length < event.delta.length) {
-						textSize = MAX_MESSAGE_TEXT_LENGTH
-					}
-				}
+			switch (event.type) {
+				case "thinking_start":
+					events.start("agent.thinking", event.partial.timestamp)
+					break
+				case "text_start":
+					events.start("agent.message", event.partial.timestamp)
+					break
+				case "text_delta":
+					events.start("agent.message", event.partial.timestamp)
+					events.text(event.contentIndex, event.delta, event.partial.timestamp)
+					break
 			}
 			yield event
 		}
