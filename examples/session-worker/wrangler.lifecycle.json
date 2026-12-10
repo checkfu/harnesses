@@ -1,0 +1,11 @@
+{
+	"name": "harness-pi-lifecycle",
+	"main": "src/lifecycle.mjs",
+	"compatibility_date": "2026-11-17",
+	"compatibility_flags": ["nodejs_compat"],
+	"durable_objects": {
+		"bindings": [{ "name": "SESSIONS", "class_name": "Session" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Session"] }],
+	"vars": { "MODEL_ID": "claude-sonnet-4-6" }
+}

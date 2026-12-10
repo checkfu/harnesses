@@ -20,6 +20,17 @@ curl -H "Authorization: Bearer $SESSION_TOKEN" --data 'What is my city?' "$sessi
 
 The starter uses one token for all sessions and sends reply-only turns. Your application supplies tenant access, tools, and usage storage.
 
+## Pi with Cloudflare Agents Lifecycle
+
+Install the Agents and Pi packages used by this starter.
+
+```sh
+npm install agents@0.35.0 @earendil-works/pi-durable@1.8.0
+npx wrangler dev --config wrangler.lifecycle.json
+```
+
+Use the same environment variables and requests. Turn numbers are operation IDs. Resending a completed turn retrieves its saved result after a restart.
+
 ## Codex in a Container
 
 Start Docker, set `OPENAI_API_KEY` and `SESSION_TOKEN` in `.dev.vars`, then run `npx wrangler dev --config wrangler.native.json`. Use the same requests above.
