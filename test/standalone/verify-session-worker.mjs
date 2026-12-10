@@ -11,8 +11,14 @@ const token = "fixture-session-token"
 const firstPrompt = "Remember my city is Vancouver."
 const secondPrompt = "What is my city?"
 
-export const verifySessionWorker = async ({ lifecycle = false } = {}) => {
-	const configFile = lifecycle ? "wrangler.lifecycle.json" : "wrangler.json"
+const starterConfigs = {
+	pi: "wrangler.json",
+	"pi-lifecycle": "wrangler.lifecycle.json",
+	opencode: "wrangler.opencode.json",
+}
+
+export const verifySessionWorker = async (starter = "pi") => {
+	const configFile = starterConfigs[starter]
 	const directory = await mkdtemp(join(process.cwd(), ".session-worker-"))
 	const persistence = await mkdtemp(join(tmpdir(), "harness-session-storage-"))
 	let worker
@@ -23,10 +29,20 @@ export const verifySessionWorker = async ({ lifecycle = false } = {}) => {
 		const wrangler = fileURLToPath(
 			new URL("./bin/wrangler.js", import.meta.resolve("wrangler/package.json")),
 		)
-		const build = join(directory, "build")
+		const build = join(directory, "dry-run")
+		const config = JSON.parse(await readFile(join(directory, configFile), "utf8"))
 		execFileSync(
 			process.execPath,
-			[wrangler, "deploy", "--config", configFile, "--dry-run", "--minify", "--outdir", build],
+			[
+				wrangler,
+				"deploy",
+				"--config",
+				configFile,
+				"--dry-run",
+				"--outdir",
+				build,
+				...(config.no_bundle ? [] : ["--minify"]),
+			],
 			{
 				cwd: directory,
 				stdio: "inherit",
@@ -34,7 +50,6 @@ export const verifySessionWorker = async ({ lifecycle = false } = {}) => {
 		)
 		const bundles = (await readdir(build)).filter((name) => /\.m?js$/u.test(name))
 		assert.equal(bundles.length, 1)
-		const config = JSON.parse(await readFile(join(directory, configFile), "utf8"))
 		const prompts = []
 		const providerErrors = []
 		const start = () =>
@@ -84,7 +99,7 @@ export const verifySessionWorker = async ({ lifecycle = false } = {}) => {
 			assert.equal(response.status, 200, await response.clone().text())
 			const outcome = await response.json()
 			assert.deepEqual(providerErrors, [])
-			if (lifecycle) {
+			if (starter === "pi-lifecycle") {
 				assert.equal(outcome.status, "done", JSON.stringify(outcome))
 				return outcome.text
 			}
@@ -108,7 +123,7 @@ export const verifySessionWorker = async ({ lifecycle = false } = {}) => {
 		assert.equal(await reply("example", 1, firstPrompt), "I will remember.")
 		await worker.dispose()
 		worker = start()
-		if (lifecycle) {
+		if (starter !== "pi") {
 			assert.equal(await reply("example", 1, firstPrompt), "I will remember.")
 			assert.equal(prompts.length, 1)
 		}

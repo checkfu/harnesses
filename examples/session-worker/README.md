@@ -31,6 +31,15 @@ npx wrangler dev --config wrangler.lifecycle.json
 
 Use the same environment variables and requests. Turn numbers are operation IDs. Resending a completed turn retrieves its saved result after a restart.
 
+## OpenCode in a Durable Object
+
+Use the same environment variables and requests. OpenCode stores its conversation in SQLite. The starter uses the Harnesses build plugin so OpenCode and Harnesses share one Effect instance.
+
+```sh
+npm install -D @alchemy.run/cloudflare-runtime@2.0.0-beta.87 rolldown@1.2.16
+npx wrangler dev --config wrangler.opencode.json
+```
+
 ## Codex in a Container
 
 Start Docker, set `OPENAI_API_KEY` and `SESSION_TOKEN` in `.dev.vars`, then run `npx wrangler dev --config wrangler.native.json`. Use the same requests above.
