@@ -16,7 +16,13 @@ const bundle = await rolldown({
 	],
 })
 try {
-	await bundle.write({ file: config.main, format: "esm", codeSplitting: false, minify: true })
+	await bundle.write({
+		dir: "build",
+		entryFileNames: "opencode.mjs",
+		chunkFileNames: "chunks/[name]-[hash].mjs",
+		format: "esm",
+		minify: true,
+	})
 } finally {
 	await bundle.close()
 }
