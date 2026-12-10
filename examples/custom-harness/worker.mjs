@@ -16,10 +16,100 @@ const reply = (version, value) =>
 	})
 const encoder = new TextEncoder()
 const tokenLimit = 100_000_000
-const imagePart = ({ media_type, data }) => ({
-	type: "image_url",
-	image_url: { url: `data:${media_type};base64,${data}` },
+const imageUrl = ({ media_type, data }) => `data:${media_type};base64,${data}`
+const responsesPart = (part) =>
+	part.type === "image_url"
+		? { type: "input_image", image_url: part.image_url.url, detail: "auto" }
+		: { type: "input_text", text: part.text }
+
+const responsesRequest = (messages, toolResults, tools) => ({
+	input: [
+		...messages.map(({ role, content }) => ({
+			role,
+			content: typeof content === "string" ? content : content.map(responsesPart),
+		})),
+		...toolResults.flatMap((result) => {
+			const text = toolResultText(result)
+			return [
+				{
+					type: "function_call",
+					call_id: result.id,
+					name: result.name,
+					arguments: JSON.stringify(result.arguments),
+				},
+				{
+					type: "function_call_output",
+					call_id: result.id,
+					output:
+						result.content === undefined
+							? text
+							: [
+									{ type: "input_text", text },
+									...result.content.map((part) =>
+										part.type === "image"
+											? { type: "input_image", image_url: imageUrl(part), detail: "auto" }
+											: { type: "input_text", text: part.text },
+									),
+								],
+				},
+			]
+		}),
+	],
+	store: false,
+	...(tools.length === 0
+		? {}
+		: {
+				tools: tools.map(({ type, function: definition }) => ({
+					type,
+					...definition,
+					strict: false,
+				})),
+				parallel_tool_calls: false,
+			}),
 })
+
+const toolResultText = ({ text, is_error, truncated }) =>
+	JSON.stringify({ text, is_error, truncated: truncated === true })
+
+const responseChoice = (answer) => {
+	if (!Array.isArray(answer?.output)) return undefined
+	const reason = answer.incomplete_details?.reason
+	if (
+		answer.status !== "completed" &&
+		!(
+			answer.status === "incomplete" &&
+			(reason === "max_output_tokens" || reason === "content_filter")
+		)
+	) {
+		return undefined
+	}
+	const calls = answer.output.filter(({ type }) => type === "function_call")
+	if (calls.length !== 0) {
+		if (
+			answer.status !== "completed" ||
+			calls.some(({ status }) => status !== undefined && status !== "completed")
+		)
+			return undefined
+		return {
+			finish_reason: "tool_calls",
+			message: {
+				tool_calls: calls.map(({ call_id, name, arguments: args }) => ({
+					type: "function",
+					id: call_id,
+					function: { name, arguments: args },
+				})),
+			},
+		}
+	}
+	const parts = answer.output.flatMap(({ type, content }) => (type === "message" ? content : []))
+	const text = parts.filter(({ type }) => type === "output_text").map(({ text }) => text)
+	const refusal = parts.filter(({ type }) => type === "refusal").map(({ refusal }) => refusal)
+	return {
+		finish_reason:
+			reason === "max_output_tokens" ? "length" : reason === "content_filter" ? reason : "stop",
+		message: { content: text.length === 0 ? undefined : text.join(""), refusal: refusal.join("") },
+	}
+}
 
 const boundReply = (text) => {
 	const prefix = text.slice(0, MAX_MESSAGE_TEXT_LENGTH)
@@ -109,66 +199,64 @@ export default {
 					role: "user",
 					content:
 						step.version === 2 && step.images?.length > 0
-							? [{ type: "text", text: step.input }, ...step.images.map(imagePart)]
+							? [
+									{ type: "text", text: step.input },
+									...step.images.map((image) => ({
+										type: "image_url",
+										image_url: { url: imageUrl(image) },
+									})),
+								]
 							: step.input,
 				},
 			]
-			for (const result of step.tool_results) {
-				messages.push(
-					{
-						role: "assistant",
-						tool_calls: [
-							{
-								id: result.id,
-								type: "function",
-								function: { name: result.name, arguments: JSON.stringify(result.arguments) },
-							},
-						],
-					},
-					{
-						role: "tool",
-						tool_call_id: result.id,
-						content: JSON.stringify({
-							text: result.text,
-							is_error: result.is_error,
-							truncated: result.truncated === true,
-						}),
-					},
-				)
-				if (step.version === 2 && result.content?.some(({ type }) => type === "image")) {
-					messages.push({
-						role: "user",
-						content: [
-							{ type: "text", text: "Attachments from the preceding tool result." },
-							...result.content.map((part) => (part.type === "image" ? imagePart(part) : part)),
-						],
-					})
-				}
-			}
+			const usesResponses = step.version === 2 && imageModels.includes(step.model)
 			const tools = step.tools.map(({ name, description, parameters }) => ({
 				type: "function",
 				function: { name, description, parameters },
 			}))
-			const response = await fetch(providerUrl, {
-				method: "POST",
-				headers: {
-					authorization: `Bearer ${env.OPENAI_API_KEY}`,
-					"content-type": "application/json",
+			const payload = usesResponses
+				? responsesRequest(messages, step.tool_results, tools)
+				: {
+						messages: [
+							...messages,
+							...step.tool_results.flatMap((result) => [
+								{
+									role: "assistant",
+									tool_calls: [
+										{
+											id: result.id,
+											type: "function",
+											function: { name: result.name, arguments: JSON.stringify(result.arguments) },
+										},
+									],
+								},
+								{ role: "tool", tool_call_id: result.id, content: toolResultText(result) },
+							]),
+						],
+						...(tools.length === 0 ? {} : { tools, parallel_tool_calls: false }),
+					}
+			const response = await fetch(
+				usesResponses ? "https://api.openai.com/v1/responses" : providerUrl,
+				{
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${env.OPENAI_API_KEY}`,
+						"content-type": "application/json",
+					},
+					redirect: "manual",
+					signal: request.signal,
+					body: JSON.stringify({
+						model: step.model,
+						...payload,
+					}),
 				},
-				redirect: "manual",
-				signal: request.signal,
-				body: JSON.stringify({
-					model: step.model,
-					messages,
-					...(tools.length === 0 ? {} : { tools, parallel_tool_calls: false }),
-				}),
-			})
+			)
 			if (!response.ok) {
 				void response.body?.cancel().catch(() => undefined)
 				return failure()
 			}
 			const answer = await response.json()
-			const choice = answer?.choices?.[0]
+			const choice = usesResponses ? responseChoice(answer) : answer?.choices?.[0]
 			const message = choice?.message
 			const calls = message?.tool_calls
 			if (choice?.finish_reason === "tool_calls") {
@@ -209,7 +297,15 @@ export default {
 				return failure()
 			}
 			const bounded = boundReply(content)
-			const usage = terminalUsage(answer?.usage)
+			const usage = terminalUsage(
+				usesResponses
+					? {
+							prompt_tokens: answer.usage?.input_tokens,
+							completion_tokens: answer.usage?.output_tokens,
+							prompt_tokens_details: answer.usage?.input_tokens_details,
+						}
+					: answer?.usage,
+			)
 			return result({
 				type: "reply",
 				text: bounded,
