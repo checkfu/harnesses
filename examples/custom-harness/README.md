@@ -22,7 +22,7 @@ Use the deployed HTTPS URL and the same bearer token in your host's harness conf
 
 Version 1 is the default. To opt in to version 2, set `custom.protocol: 2` in `makeHarnessSession`. Set `HARNESS_IMAGE_MODELS` to the comma-separated model IDs that accept images. The host checks versions and model IDs with an authenticated GET on the same URL. The endpoint answers each POST with the version it received.
 
-Tool-result images share a 128 KiB budget per step. Keep the endpoint and version enabled while approvals are pending.
+Version 2 can return optional visible reasoning in `thinking`. The host carries it into the final reply. Tool-result images share a 128 KiB budget per step. Keep the endpoint and version enabled while approvals are pending.
 
 With a Checkfu-managed model, version 2 requests up to 32,000 output tokens, or the model’s lower limit, and returns up to 16,384 characters per tool result. Version 1 keeps its 1,024-token request setting and 8,192-character result limit. Some provider adapters add reasoning tokens to the version 1 request.
 

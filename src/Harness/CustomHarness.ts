@@ -9,6 +9,7 @@ import {
 	CustomHarnessStreamFrame,
 	CustomHarnessStreamFrameV2,
 	discoverCustomHarnessCapabilities,
+	resolveCustomHarnessCapabilities,
 	MAX_CUSTOM_HARNESS_REQUEST_BYTES,
 	MAX_CUSTOM_HARNESS_RESPONSE_BYTES,
 	MAX_CUSTOM_HARNESS_TOOL_CALLS,
@@ -235,15 +236,19 @@ const discoverProtocol = async (
 	model: string,
 	signal: AbortSignal,
 ): Promise<CustomStepProtocol | null> => {
-	const advertised = await discoverCustomHarnessCapabilities(options, signal)
-	if (advertised === null || !advertised.versions.includes(2)) {
+	const selected = resolveCustomHarnessCapabilities(
+		2,
+		await discoverCustomHarnessCapabilities(options, signal),
+		model,
+	)
+	if (selected.version === CUSTOM_HARNESS_VERSION) {
 		return null
 	}
 	try {
 		return {
-			version: 2,
+			version: selected.version,
 			endpointDigest: await customEndpointDigest(options.endpoint),
-			...(advertised.image_models?.includes(model) === true ? { images: true as const } : {}),
+			...(selected.images ? { images: true as const } : {}),
 		}
 	} catch {
 		return null

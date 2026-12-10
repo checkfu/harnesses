@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { crc32, deflateSync } from "node:zlib"
 import cloudflare from "@alchemy.run/cloudflare-runtime/rolldown"
 import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/harnesses"
+import { resolveCustomHarnessCapabilities } from "@checkfu/harnesses/custom-harness"
 import { makeCloudflareNativeContainer } from "@checkfu/harnesses/cloudflare-container"
 import { harnessContainerImage, sandboxContainerImage } from "@checkfu/harnesses/container-image"
 import { makeNativeContainer } from "@checkfu/harnesses/native-container"
@@ -388,7 +389,11 @@ try {
 		}),
 		"delivered",
 	)
-	assert.equal((await post(worker, "/custom-v2", turn)).reply.text, "sunny")
+	const legacyDone = await post(worker, "/custom-v2", turn)
+	assert.equal(legacyDone.reply.text, "sunny")
+	const advertised = { versions: [1, 2], image_models: [turn.modelId] }
+	const legacyFeatures = resolveCustomHarnessCapabilities(1, advertised, turn.modelId)
+	assert.equal(legacyDone.reply.thinking !== null, legacyFeatures.reasoningText)
 	assert.deepEqual(
 		(await versionedRequests()).map(({ method, step }) => [method, step?.version]),
 		[
@@ -463,6 +468,8 @@ try {
 		"delivered",
 	)
 	const imageDone = await post(worker, "/custom-v2", imageTurn)
+	const versionedFeatures = resolveCustomHarnessCapabilities(2, advertised, imageTurn.modelId)
+	assert.equal(imageDone.reply.thinking !== null, versionedFeatures.reasoningText)
 	assert.equal(imageDone.reply.thinking, "Read the supplied result.", JSON.stringify(imageDone))
 	assert.deepEqual(await post(worker, "/custom-v2", imageTurn), imageDone)
 	const observations = await versionedRequests()
@@ -475,6 +482,10 @@ try {
 			["POST", 2],
 			["POST", 2],
 		],
+	)
+	assert.equal(
+		observations.slice(3).every(({ step }) => step.images?.length > 0),
+		versionedFeatures.images,
 	)
 	assert.deepEqual(
 		observations.slice(3).map(({ step }) => step.images),
