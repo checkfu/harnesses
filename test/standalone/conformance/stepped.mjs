@@ -397,7 +397,8 @@ export const makeSteppedConformance = () => {
 				const requests = toolsRequests.get(harness)
 				assert.ok(requests?.length > 0, harness)
 				for (const body of requests) {
-					assert.equal(body.max_completion_tokens, 32_000, harness)
+					// This fixture uses a synthesized model with the 16,384-token limit.
+					assert.equal(body.max_completion_tokens, 16_384, harness)
 					assert.equal(body.max_tokens, undefined, harness)
 				}
 			}
