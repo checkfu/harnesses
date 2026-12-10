@@ -12,6 +12,7 @@ import type { ProviderCredentials } from "../Providers/Credentials.ts"
 import { createProviderModels, resolveProviderDispatch } from "../Providers/Runtime.ts"
 import type { AgentTool } from "../Protocol/Connectors.ts"
 import { isAgentHarness } from "../Protocol/HarnessIds.ts"
+import { MAX_MODEL_OUTPUT_TOKENS } from "../Protocol/Limits.ts"
 import type { NativeStepDispatch, NativeStepResult } from "../Protocol/Native.ts"
 import { customEndpointDigest } from "../Protocol/CustomEndpoint.ts"
 import type { PublishedTurn } from "../Protocol/PublishedTurn.ts"
@@ -320,6 +321,7 @@ export const makeAlternateSession = (
 								format: format === "openai-completions" ? "chat-completions" : format,
 							},
 							pricing: snapshotRequestPricing(pricing.model, pricing.evidence),
+							outputTokenLimit: Math.min(MAX_MODEL_OUTPUT_TOKENS, pricing.model.maxTokens),
 							...(hasInlineToolImages(first) ? { stepToolImages: actions.stepToolImages } : {}),
 							relay,
 							send,

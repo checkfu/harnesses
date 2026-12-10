@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import {
 	NATIVE_RELAY_ORIGIN,
 	NATIVE_STEP_PROTOCOL,
@@ -50,7 +51,10 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 			env: {},
 			managedProviderFetch: (provider) =>
 				provider === "openrouter"
-					? async () => {
+					? async (_input, init) => {
+							if (mode === "native-receipt") {
+								assert.equal(JSON.parse(String(init?.body)).max_completion_tokens, 32_000)
+							}
 							const current = fixture()
 							storage.kv.put("native-fixture", { ...current, dispatches: current.dispatches + 1 })
 							const delta = toolMode
@@ -88,6 +92,7 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 					body: JSON.stringify({
 						model: step.model,
 						messages: [{ role: "user", content: step.input }],
+						...(mode === "native-receipt" ? { max_completion_tokens: 64_000 } : {}),
 						stream: true,
 					}),
 					signal,

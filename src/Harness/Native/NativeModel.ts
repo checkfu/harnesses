@@ -44,6 +44,7 @@ export interface NativeModelScope {
 	readonly turn: number
 	readonly model: string
 	readonly pricing: ModelPricingSnapshot
+	readonly outputTokenLimit?: number | undefined
 	readonly history: NativeStepRequest["history"]
 	readonly toolContent?: ReadonlyMap<string, WorkspaceToolResult> | undefined
 	readonly latestToolResultId?: string | (() => string | undefined) | undefined
@@ -342,6 +343,16 @@ const providerBody = (
 	}
 	const fields = provider === "openai" ? openAIFields : anthropicFields
 	const payload = Object.fromEntries(Object.entries(body).filter(([name]) => fields.includes(name)))
+	const limit = scope.outputTokenLimit
+	if (limit !== undefined) {
+		const field = provider === "openai" ? "max_output_tokens" : "max_tokens"
+		const requested = payload[field]
+		if (typeof requested === "number" && Number.isInteger(requested) && requested > limit) {
+			payload[field] = limit
+		} else if (provider === "openai" && requested === undefined) {
+			payload[field] = limit
+		}
+	}
 	const tools = Schema.is(Schema.Array(Schema.Json))(body["tools"])
 		? body["tools"].filter((tool) => {
 				if (scope.allowWebSearch === true && isAllowedWebSearchTool(tool, provider)) {
@@ -392,6 +403,20 @@ const providerBody = (
 			...(scope.allowNativeTools === true ? {} : { parallel_tool_calls: false }),
 			store: false,
 		}
+	}
+	const maxTokens = payload["max_tokens"]
+	const budget: unknown = payload["thinking"]
+	if (
+		isObject(budget) &&
+		budget["type"] === "enabled" &&
+		typeof budget["budget_tokens"] === "number" &&
+		typeof maxTokens === "number" &&
+		maxTokens !== body["max_tokens"] &&
+		budget["budget_tokens"] >= maxTokens
+	) {
+		// An explicit thinking budget must be at least 1,024 and stay below max_tokens.
+		payload["thinking"] =
+			maxTokens > 1_024 ? { ...budget, budget_tokens: maxTokens - 1 } : { type: "disabled" }
 	}
 	const thinking: unknown = payload["thinking"]
 	if (isObject(thinking) && thinking["display"] === "updates") {

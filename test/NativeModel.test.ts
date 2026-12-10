@@ -22,6 +22,84 @@ const model = "gpt-5.4"
 const session = "sess_00000000000000000000000000000000"
 const pricing = providerModelPrice("openai", model)
 
+it.each([
+	{
+		format: "openai-responses",
+		field: "max_output_tokens",
+		requested: undefined,
+		expected: 16_384,
+	},
+	{ format: "openai-responses", field: "max_output_tokens", requested: 8_192, expected: 8_192 },
+	{ format: "anthropic-messages", field: "max_tokens", requested: 64_000, expected: 16_384 },
+	{ format: "anthropic-messages", field: "max_tokens", requested: 8_192, expected: 8_192 },
+	{
+		format: "chat-completions",
+		field: "max_completion_tokens",
+		requested: 64_000,
+		expected: 16_384,
+	},
+	{ format: "chat-completions", field: "max_tokens", requested: 64_000, expected: 16_384 },
+	{
+		format: "chat-completions",
+		field: "max_completion_tokens",
+		requested: undefined,
+		expected: undefined,
+	},
+	{ format: "chat-completions", field: "max_tokens", requested: "invalid", expected: undefined },
+] as const)(
+	"bounds $format $field at $expected for a cataloged model",
+	async ({ format, field, requested, expected }) => {
+		const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }))
+		const scope = {
+			session,
+			turn: 1,
+			model,
+			pricing,
+			history: [],
+			names: new Set<string>(),
+			outputTokenLimit: 16_384,
+			active: () => true,
+			signal: AbortSignal.timeout(5_000),
+			record: { begin: async () => {}, settle: async () => {} },
+			checkpoint: async () => {},
+			observed: () => {},
+		}
+		const binding = {
+			endpoint: new URL("https://provider.test/v1"),
+			headers: {},
+			model,
+			provider: format === "anthropic-messages" ? "anthropic" : "openai",
+			fetch: upstream,
+		}
+		const relay =
+			format === "chat-completions"
+				? makeNativeChat({ ...binding, format }, scope, false)
+				: makeNativeModel({ ...binding, format }, scope)
+		await relay(
+			new Request("http://engine", {
+				method: "POST",
+				body: JSON.stringify({
+					model,
+					stream: true,
+					...(format === "openai-responses"
+						? { input: "Reply." }
+						: { messages: [{ role: "user", content: "Reply." }] }),
+					[field]: requested,
+					...(format === "anthropic-messages" && requested === 64_000
+						? { thinking: { type: "enabled", budget_tokens: 32_000 } }
+						: {}),
+				}),
+			}),
+		)
+		expect(upstream).toHaveBeenCalledOnce()
+		const payload = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))
+		expect(payload[field]).toBe(expected)
+		if (format === "anthropic-messages" && requested === 64_000) {
+			expect(payload.thinking).toEqual({ type: "enabled", budget_tokens: 16_383 })
+		}
+	},
+)
+
 it("restores failed Messages tool images to the retained and current paired results only", async () => {
 	const current = { type: "tool_result", tool_use_id: "current", content: "Tool failed." }
 	const retained = { ...current, tool_use_id: "retained" }
