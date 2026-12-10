@@ -1,17 +1,21 @@
 # Provider routing
 
-Edge-hardened, extensible provider registry and wire-format runtime for `@earendil-works/pi-ai` and `@earendil-works/pi-durable`.
+Choose a provider, resolve a model, or connect your own credential store.
 
-## Entrypoints
+## Package imports
 
-- **`src/Providers/Catalog.ts`**: Zero vendor SDKs, zero Pi runtime. Declarative provider specs, model specifier parsing (`<provider>/<model-id>` + bare aliases), credential checks, and base URL validation. Safe in public API Workers, CLIs, and browsers.
-- **`src/Providers/Runtime.ts`**: Statically imported (non-lazy, Durable-Object-safe) wire codecs for `anthropic-messages`, `openai-responses`, and `openai-completions`, wrapped with origin-pinned no-redirect fetch, wire-level refusal guards, and dynamic Day-1 unlisted-model resolution.
-- **`src/Providers/Refusals.ts`**: Wire-format refusal predicates and normalization helpers.
-- **`src/Providers/Fetch.ts`**: Origin-pinned no-redirect `fetch` wrapper and strict base URL validators.
+- `@checkfu/harnesses/providers` lists providers, resolves model IDs, and validates custom provider configuration.
+- `@checkfu/harnesses/provider-runtime` provides model transports and the `ProviderCredentials` interface for use inside a Worker or Durable Object.
+
+## Host-owned credentials
+
+Pass a `ProviderCredentials` implementation as `modelCredentials` to `makeHarnessSession`. Set `modelCredentialId` on the turn to an opaque reference from your own store. The public `CredentialReference` schema accepts strings from 1 to 256 characters.
+
+Your `has(id, provider, signal)` method checks whether the reference is available for the requested provider. Your `fetch(id, provider, active)` method returns a fetch function that checks the current grant and `active()` before sending, adds the credential at the provider boundary, and honors the request's abort signal. Look up the credential in your host and keep it out of the turn and the container.
 
 ## Built-in providers
 
-[Checkfu Integrations](https://github.com/checkfu/integrations) supplies the OpenAI, Anthropic, and OpenRouter base URLs and authentication schemes. This package supplies the model defaults and maps the schemes to Checkfu deployment configuration.
+[Checkfu Integrations](https://github.com/checkfu/integrations) supplies the OpenAI, Anthropic, and OpenRouter base URLs and authentication schemes. Harnesses supplies the model defaults and reads the provider configuration from your Worker environment.
 
 - `openai` (`OPENAI_API_KEY`, OpenAI Responses API)
 - `anthropic` (`ANTHROPIC_API_KEY`, Anthropic Messages API)
