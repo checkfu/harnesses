@@ -360,6 +360,90 @@ it.each([
 
 it.each([
 	{
+		dialect: "chat" as const,
+		text: "text",
+		image: { type: "image_url", image_url: { url: "data:image/png;base64,aW1hZ2U=" } },
+	},
+	{
+		dialect: "anthropic" as const,
+		text: "text",
+		image: {
+			type: "image",
+			source: { type: "base64", media_type: "image/png", data: "aW1hZ2U=" },
+		},
+	},
+	{
+		dialect: "openai" as const,
+		text: "input_text",
+		image: { type: "input_image", image_url: "data:image/png;base64,aW1hZ2U=" },
+	},
+])(
+	"accepts a resumed $dialect turn carrying earlier user images and rejects dropped current-turn images",
+	({ dialect, text, image }) => {
+		const reject = vi.fn()
+		const guard = {
+			count: 1,
+			prompt: "Turn 2 prompt.",
+			reject,
+			rejected: () => false,
+		}
+		const accepted = rejectMissingNativeImages(
+			guard,
+			[
+				{ role: "user", content: [{ type: text, text: "Turn 1 prompt." }, image] },
+				{ role: "assistant", content: "Turn 1 reply." },
+				{ role: "user", content: [{ type: text, text: "Turn 2 prompt." }, image] },
+			],
+			dialect,
+			() => true,
+			new AbortController().signal,
+		)
+		expect(accepted).toBeUndefined()
+		expect(reject).not.toHaveBeenCalled()
+
+		const dropped = rejectMissingNativeImages(
+			guard,
+			[
+				{ role: "user", content: [{ type: text, text: "Turn 1 prompt." }, image] },
+				{ role: "assistant", content: "Turn 1 reply." },
+				{ role: "user", content: [{ type: text, text: "Turn 2 prompt." }] },
+			],
+			dialect,
+			() => true,
+			new AbortController().signal,
+		)
+		expect(dropped?.status).toBe(422)
+		expect(reject).toHaveBeenCalledOnce()
+
+		const repeatedPromptDropped = rejectMissingNativeImages(
+			{ count: 1, prompt: "Same prompt.", reject: vi.fn(), rejected: () => false },
+			[
+				{ role: "user", content: [{ type: text, text: "Same prompt." }, image] },
+				{ role: "assistant", content: "Turn 1 reply." },
+				{ role: "user", content: "Same prompt." },
+			],
+			dialect,
+			() => true,
+			new AbortController().signal,
+		)
+		expect(repeatedPromptDropped?.status).toBe(422)
+
+		const trailingUnrelatedImage = rejectMissingNativeImages(
+			{ count: 1, prompt: "Turn 2 prompt.", reject: vi.fn(), rejected: () => false },
+			[
+				{ role: "user", content: [{ type: text, text: "Turn 2 prompt." }, image] },
+				{ role: "user", content: [{ type: text, text: "Unrelated prompt." }, image] },
+			],
+			dialect,
+			() => true,
+			new AbortController().signal,
+		)
+		expect(trailingUnrelatedImage?.status).toBe(422)
+	},
+)
+
+it.each([
+	{
 		format: "anthropic-messages",
 		field: "messages",
 		text: "text",
