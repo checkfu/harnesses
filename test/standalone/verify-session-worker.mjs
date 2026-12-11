@@ -115,6 +115,7 @@ const secondPrompt = "What is my city?"
 const starterConfigs = {
 	pi: "wrangler.json",
 	"pi-lifecycle": "wrangler.lifecycle.json",
+	deepseek: "wrangler.deepseek.json",
 	opencode: "wrangler.opencode.json",
 	custom: "wrangler.custom.json",
 }
@@ -173,7 +174,12 @@ export const verifySessionWorker = async (starter = "pi") => {
 						...config.vars,
 						...(starter === "custom"
 							? { HARNESS_ENDPOINT: endpoint, HARNESS_TOKEN: endpointToken }
-							: { ANTHROPIC_API_KEY: "fixture-anthropic-key" }),
+							: starter === "deepseek"
+								? {
+										DEEPSEEK_API_KEY: "fixture-deepseek-key",
+										DEEPSEEK_BASE_URL: "https://provider.deepseek.test",
+									}
+								: { ANTHROPIC_API_KEY: "fixture-anthropic-key" }),
 						...(sessionToken === null ? {} : { SESSION_TOKEN: sessionToken }),
 						...bindings,
 					},
@@ -185,8 +191,16 @@ export const verifySessionWorker = async (starter = "pi") => {
 								return await customResponse(request, requests)
 							}
 							const url = new URL(request.url)
-							assert.equal(url.origin + url.pathname, "https://api.anthropic.com/v1/messages")
-							assert.equal(request.headers.get("x-api-key"), "fixture-anthropic-key")
+							if (starter === "deepseek") {
+								assert.equal(
+									url.origin + url.pathname,
+									"https://provider.deepseek.test/v1/messages",
+								)
+								assert.equal(request.headers.get("x-api-key"), "fixture-deepseek-key")
+							} else {
+								assert.equal(url.origin + url.pathname, "https://api.anthropic.com/v1/messages")
+								assert.equal(request.headers.get("x-api-key"), "fixture-anthropic-key")
+							}
 							return await modelResponse(request, (body) => {
 								assert.equal(body.model, config.vars.MODEL_ID)
 								assert.deepEqual(body.tools ?? [], [])

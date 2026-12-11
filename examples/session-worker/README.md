@@ -70,3 +70,31 @@ You can restart Wrangler between the pause and approval. Keep `SESSION_REPORT_TO
 Point `HARNESS_ENDPOINT` in `.dev.vars` to your HTTPS [custom harness Worker](../custom-harness/README.md). Set `HARNESS_TOKEN` to the endpoint’s bearer token of 16–256 URL-safe characters. Use a separate `SESSION_TOKEN` for this Session Worker. Set `MODEL_ID` in the config to a model the endpoint serves. Run `npx wrangler dev --config wrangler.custom.json` and follow the report approval commands above.
 
 The Session Worker keeps the report and its approval in the Durable Object. It sends the result to the endpoint after approval. This Worker needs no provider key. The endpoint owns model access and billing.
+
+## DeepSeek in a Durable Object (Lifecycle API)
+
+Set `DEEPSEEK_API_KEY` (or `OPENROUTER_API_KEY` with `PROVIDER_ID=openrouter`) and `SESSION_TOKEN` in `.dev.vars`, then run:
+
+```sh
+npx wrangler dev --config wrangler.deepseek.json
+```
+
+Set `SESSION_REPORT_TOOL=true` to test durable host-owned approvals across Wrangler restarts.
+
+## Claude Code, Antigravity, and Grok Build in a Container (Lifecycle API)
+
+Start Docker, set `SESSION_TOKEN` plus the provider key (`ANTHROPIC_API_KEY` for Claude Code, `OPENROUTER_API_KEY` for Antigravity or Grok Build) in `.dev.vars`, and run the matching plain Wrangler config:
+
+```sh
+npx wrangler dev --config wrangler.claude-code.json
+npx wrangler dev --config wrangler.antigravity.json
+npx wrangler dev --config wrangler.grok-build.json
+```
+
+Each starter uses `@checkfu/harnesses/lifecycle` (`createHarnessLifecycle` with `Lifecycle.install(this).use(...)`), `@checkfu/harnesses/host-policy` (`createStandaloneHostPolicy`), host-owned credentials, exact container egress (`origin !== relayOrigin -> 403`), and durable host approvals with no Checkfu server configuration.
+
+## Versioning and vendor constraints
+
+- Package releases follow patch-only versioning during `0.0.x` (`0.0.N`). Pin exact numeric versions when deploying.
+- Container starters (`codex`, `claude-code`, `antigravity`, `grok-build`) require Cloudflare Containers / Docker locally and depend on each vendor binary's supported runtime interface and terms.
+- `deepseek` uses `@checkfu/deepseek-durable-objects` for SQLite-backed Durable Object sessions; inline image normalization requires a Cloudflare Images binding.

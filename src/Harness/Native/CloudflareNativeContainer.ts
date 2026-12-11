@@ -7,7 +7,8 @@ import type {
 } from "@cloudflare/workers-types"
 import * as Effect from "effect/Effect"
 import * as Schedule from "effect/Schedule"
-import { NATIVE_CONTROL_TOKEN_ENV, NATIVE_HARNESS_PORT } from "../../Protocol/NativeControl.ts"
+import { resolveHostConventions } from "../../Host/Conventions.ts"
+import type { HostConventionsOverrides } from "../../Host/Conventions.ts"
 import {
 	NativeContainerUnavailable,
 	makeNativeTransport,
@@ -39,8 +40,11 @@ export const makeCloudflareNativeContainer = (options: {
 	/** Select an image from container.images for durable_object scheduling. Omit for default. */
 	readonly image?: string
 	readonly instance?: ContainerStartupOptions["instance"]
+	/** Optional host-owned naming overrides (defaults to Checkfu legacy conventions). */
+	readonly conventions?: HostConventionsOverrides
 }): CloudflareNativeContainer => {
 	const { storage, container, egress, image, instance } = options
+	const conventions = resolveHostConventions(options.conventions)
 	const transport = Effect.runPromise(
 		makeNativeTransport({
 			storage,
@@ -57,7 +61,7 @@ export const makeCloudflareNativeContainer = (options: {
 					try: async () => {
 						container.start({
 							enableInternet: false,
-							env: { [NATIVE_CONTROL_TOKEN_ENV]: token },
+							env: { [conventions.controlTokenEnv]: token },
 							...(image === undefined ? {} : { image }),
 							...(instance === undefined ? {} : { instance }),
 						})
@@ -69,11 +73,13 @@ export const makeCloudflareNativeContainer = (options: {
 				Effect.tryPromise({
 					try: async (signal) =>
 						fromWorkersResponse(
-							await container.getTcpPort(NATIVE_HARNESS_PORT).fetch("http://engine/capabilities", {
-								headers: { authorization: `Bearer ${token}` },
-								redirect: "manual",
-								signal: toWorkersSignal(AbortSignal.any([signal, AbortSignal.timeout(1000)])),
-							}),
+							await container
+								.getTcpPort(conventions.harnessPort)
+								.fetch("http://engine/capabilities", {
+									headers: { authorization: `Bearer ${token}` },
+									redirect: "manual",
+									signal: toWorkersSignal(AbortSignal.any([signal, AbortSignal.timeout(1000)])),
+								}),
 						),
 					catch: protocolUnavailable,
 				}).pipe(

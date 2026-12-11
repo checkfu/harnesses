@@ -5,9 +5,11 @@
 			"entry": [
 				"src/Alchemy.ts",
 				"src/ContainerImage.ts",
+				"src/Host/Lifecycle.ts",
 				"src/Host/Mcp.ts",
 				"src/Host/OpenApi.ts",
 				"src/Host/Pi.ts",
+				"src/Host/Policy.ts",
 				"src/Host/ProviderRuntime.ts",
 				"src/Host/Providers.ts",
 				"src/Host/SessionProtocol.ts",
