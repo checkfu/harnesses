@@ -135,6 +135,14 @@
 		"./mcp-client": {
 			"types": "./dist/Pi/PiMcpCaller.d.ts",
 			"import": "./dist/Pi/PiMcpCaller.js"
+		},
+		"./lifecycle": {
+			"types": "./dist/Host/Lifecycle.d.ts",
+			"import": "./dist/Host/Lifecycle.js"
+		},
+		"./host-policy": {
+			"types": "./dist/Host/Policy.d.ts",
+			"import": "./dist/Host/Policy.js"
 		}
 	},
 	"publishConfig": {

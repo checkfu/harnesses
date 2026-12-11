@@ -1,0 +1,36 @@
+{
+	"name": "claude-code-harness-session",
+	"main": "src/claude-code.mjs",
+	"compatibility_date": "2026-12-09",
+	"compatibility_flags": ["nodejs_compat"],
+	"containers": [
+		{
+			"class_name": "Session",
+			"scheduling_policy": "durable_object",
+			"images": {
+				"harness": {
+					"dockerfile": "../node_modules/@checkfu/harnesses/container/Dockerfile",
+					"build_context": "../node_modules/@checkfu/harnesses"
+				}
+			}
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "SESSIONS",
+				"class_name": "Session"
+			}
+		]
+	},
+	"vars": {
+		"MODEL_ID": "claude-sonnet-4-6"
+	},
+	"minify": true,
+	"exports": {
+		"Session": {
+			"type": "durable-object",
+			"storage": "sqlite"
+		}
+	}
+}

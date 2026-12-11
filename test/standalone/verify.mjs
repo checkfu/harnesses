@@ -9,6 +9,12 @@ import { HARNESS_IDS, HarnessTurnRequest, turnOperationId } from "@checkfu/harne
 import { resolveCustomHarnessCapabilities } from "@checkfu/harnesses/custom-harness"
 import { makeCloudflareNativeContainer } from "@checkfu/harnesses/cloudflare-container"
 import { harnessContainerImage, sandboxContainerImage } from "@checkfu/harnesses/container-image"
+import {
+	CHECKFU_HOST_CONVENTIONS,
+	createStandaloneHostPolicy,
+	resolveHostConventions,
+} from "@checkfu/harnesses/host-policy"
+import { HarnessLifecycle, createHarnessLifecycle } from "@checkfu/harnesses/lifecycle"
 import { makeNativeContainer } from "@checkfu/harnesses/native-container"
 import * as nativeControl from "@checkfu/harnesses/native-control"
 import { NATIVE_HARNESS_PORT, NATIVE_RELAY_ORIGIN } from "@checkfu/harnesses/native-protocol"
@@ -48,6 +54,11 @@ const byText = (left, right) => left.localeCompare(right)
 
 assert.equal(typeof makeCloudflareNativeContainer, "function")
 assert.equal(typeof makeNativeContainer, "function")
+assert.equal(typeof HarnessLifecycle, "function")
+assert.equal(typeof createHarnessLifecycle, "function")
+assert.equal(CHECKFU_HOST_CONVENTIONS.mcpServerName, "checkfu")
+assert.equal(resolveHostConventions({ mcpServerName: "acme" }).mcpToolPrefix, "mcp__acme__")
+assert.equal(createStandaloneHostPolicy().conventions.relayOrigin, NATIVE_RELAY_ORIGIN)
 assert.equal(nativeControl.NATIVE_CONTROL_TOKEN_ENV, "CHECKFU_NATIVE_CONTROL_TOKEN")
 assert.equal(nativeControl.NATIVE_HARNESS_PORT, 8080)
 assert.equal(nativeControl.NATIVE_RELAY_ORIGIN, "http://checkfu-native.internal")
@@ -1328,6 +1339,7 @@ await verifyStarter({
 
 await verifySessionWorker()
 await verifySessionWorker("pi-lifecycle")
+await verifySessionWorker("deepseek")
 await verifySessionWorker("opencode")
 await verifySessionWorker("custom")
 
