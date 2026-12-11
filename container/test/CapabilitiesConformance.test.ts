@@ -12,6 +12,7 @@ import {
 	NATIVE_GROK_G2,
 	NATIVE_MANAGED_USER_IMAGES,
 	NATIVE_STEP_PROTOCOL,
+	NATIVE_STEP_REATTACH,
 	NATIVE_STEP_RECEIPTS,
 } from "../../src/Protocol/Native.ts"
 import { createNativeStepServer } from "../src/StepServer.ts"
@@ -47,6 +48,7 @@ it("advertises all container engine capabilities expected by harnessCapabilities
 				NATIVE_CODEX_USER_IMAGES,
 				NATIVE_GROK_G2,
 				NATIVE_MANAGED_USER_IMAGES,
+				NATIVE_STEP_REATTACH,
 				NATIVE_STEP_RECEIPTS,
 			].sort(),
 		)

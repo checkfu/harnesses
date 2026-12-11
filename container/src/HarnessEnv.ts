@@ -1,5 +1,6 @@
 import { access, symlink } from "node:fs/promises"
 import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
+import { isTransientCallbackStatus, retryTransientCallback } from "./RelayRetry.ts"
 
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u
 
@@ -129,18 +130,32 @@ export const reportObservedTool = async (
 	signal?: AbortSignal,
 ): Promise<void> => {
 	try {
-		const timeout = AbortSignal.timeout(OBSERVED_TOOL_TIMEOUT_MS)
-		const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-		await fetch(new URL("/observed-tool", relayOrigin), {
-			method: "POST",
-			headers: {
-				authorization: `Bearer ${relayToken}`,
-				"content-type": "application/json",
+		const url = new URL("/observed-tool", relayOrigin)
+		const body = JSON.stringify(tool)
+		const response = await retryTransientCallback(
+			() => {
+				const timeout = AbortSignal.timeout(OBSERVED_TOOL_TIMEOUT_MS)
+				const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+				return fetch(url, {
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${relayToken}`,
+						"content-type": "application/json",
+					},
+					body,
+					redirect: "error",
+					signal: combined,
+				})
 			},
-			body: JSON.stringify(tool),
-			redirect: "error",
-			signal: combined,
-		})
+			{
+				...(signal === undefined ? {} : { signal }),
+				isTransientResult: (res) => isTransientCallbackStatus(res.status),
+				onRetryResult: async (res) => {
+					await res.body?.cancel().catch(() => undefined)
+				},
+			},
+		)
+		await response.body?.cancel().catch(() => undefined)
 	} catch {
 		// Best-effort reporting; the final step response also carries observedTools.
 	}

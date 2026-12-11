@@ -3,6 +3,14 @@ import { request as httpRequest } from "node:http"
 import type { IncomingHttpHeaders } from "node:http"
 import { NativeInlineToolResponse } from "../../src/Protocol/Native.ts"
 import type { NativeInlineToolRequest } from "../../src/Protocol/Native.ts"
+import { isTransientCallbackStatus, retryTransientCallback } from "./RelayRetry.ts"
+
+class UnexpectedInlineRedirectError extends Error {
+	constructor(status: number) {
+		super(`Checkfu inline tool request received unexpected redirect ${status}.`)
+		this.name = "UnexpectedInlineRedirectError"
+	}
+}
 
 const decodeInlineResponse = Schema.decodeUnknownSync(
 	Schema.fromJsonString(NativeInlineToolResponse),
@@ -112,11 +120,7 @@ const postInlineHttp = (
 				const resHeaders: IncomingHttpHeaders = res.headers
 				if (status >= 300 && status < 400 && resHeaders.location !== undefined) {
 					res.resume()
-					finish(() =>
-						reject(
-							new Error(`Checkfu inline tool request received unexpected redirect ${status}.`),
-						),
-					)
+					finish(() => reject(new UnexpectedInlineRedirectError(status)))
 					return
 				}
 				const chunks: Array<Buffer> = []
@@ -150,12 +154,17 @@ export const executeInlineCheckfuTool = async (
 	env: NodeJS.ProcessEnv = process.env,
 ): Promise<typeof NativeInlineToolResponse.Type> => {
 	const target = new URL("/checkfu-tool", relay.origin)
-	const { status, body } = await postInlineHttp(
-		target,
-		relay.token,
-		JSON.stringify(call),
-		signal,
-		env,
+	const payload = JSON.stringify(call)
+	const { status, body } = await retryTransientCallback(
+		() => postInlineHttp(target, relay.token, payload, signal, env),
+		{
+			signal,
+			isTransientResult: (response) => isTransientCallbackStatus(response.status),
+			isRetryableError: (error) =>
+				!signal.aborted &&
+				!(error instanceof UnexpectedInlineRedirectError) &&
+				!(error instanceof Error && error.name === "AbortError"),
+		},
 	)
 	if (status === 404) {
 		return { kind: "paused" }

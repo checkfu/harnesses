@@ -318,8 +318,8 @@ export const makeNativeChat = (
 								}
 							}
 						},
-						complete: (ending) => {
-							response?.complete(ending)
+						complete: async (ending) => {
+							await response?.complete(ending)
 							if (ending.type !== "refusal") {
 								preview?.complete()
 							}

@@ -18,6 +18,9 @@ import {
 	NATIVE_ANTIGRAVITY_LAZY_HEADER,
 	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 	NATIVE_HARNESS_PORT,
+	NATIVE_REATTACH_HEADER,
+	NATIVE_STEP_ID_HEADER,
+	NATIVE_STEP_REATTACH,
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_RECEIPTS,
 	NATIVE_CODEX_G2,
@@ -28,6 +31,7 @@ import {
 	NATIVE_CLAUDE_USER_IMAGES,
 	NativeStepRequest,
 	NativeStepResult,
+	nativeStepId,
 	nativeStepReceiptToken,
 } from "../src/Protocol/Native.ts"
 
@@ -119,9 +123,10 @@ const makeWorker = async (origin: string, tcpFetch: typeof fetch = fetch) => {
 	const probe = vi.fn((request: HttpClientRequest.HttpClientRequest) =>
 		Effect.promise(() => fetchCapability(request)),
 	)
-	const submit = vi.fn<typeof fetch>((input, init) =>
-		tcpFetch(new URL(new URL(String(input)).pathname, origin), init),
-	)
+	const submit = vi.fn<typeof fetch>((input, init) => {
+		const target = new URL(String(input))
+		return tcpFetch(new URL(`${target.pathname}${target.search}`, origin), init)
+	})
 	const state = {
 		raw: {
 			id: { name: "fixture" },
@@ -243,6 +248,7 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 			NATIVE_CODEX_G2,
 			NATIVE_GROK_G2,
 			NATIVE_ANTIGRAVITY_G2,
+			NATIVE_STEP_REATTACH,
 			NATIVE_STEP_RECEIPTS,
 		],
 	})
@@ -645,4 +651,120 @@ it("aborts an in-flight step on POST /abort and preempts stale turns when a newe
 	expect(await turn3Res.json()).toEqual({ type: "reply", text: "turn 3 completed", protocol: 1 })
 	expect((await turn2Promise).status).toBe(500)
 	expect(abortedTurns).toEqual([1, 2])
+})
+
+it("sends x-checkfu-native-step-id when negotiated, reattaches via GET /step/:stepId, and aborts with stepId before destroying", async () => {
+	const stepId = crypto.randomUUID()
+	const started = Promise.withResolvers<void>()
+	const release = Promise.withResolvers<NativeStepResult>()
+	const engine = vi.fn(async () => {
+		started.resolve()
+		return await release.promise
+	})
+	const origin = await listen(createNativeStepServer(controlToken, engine))
+
+	// Simulate Worker eviction dropping the original POST /step connection after the container starts running.
+	const dropFirstPost: typeof fetch = async (input, init) => {
+		if (init?.method === "POST" && new URL(String(input)).pathname === "/step") {
+			const responsePromise = fetch(input, init)
+			await started.promise
+			void responsePromise.catch(() => undefined)
+			throw new Error("Simulated DO crash mid-step")
+		}
+		return fetch(input, init)
+	}
+	const worker1 = await makeWorker(origin, dropFirstPost)
+	expect(
+		await run(Effect.flip(worker1.native.step({ ...request, [nativeStepId]: stepId }))),
+	).toMatchObject({ reason: "step_refused" })
+	expect(new Headers(worker1.submit.mock.calls[0]?.[1]?.headers).get(NATIVE_STEP_ID_HEADER)).toBe(
+		stepId,
+	)
+	expect(engine).toHaveBeenCalledTimes(1)
+
+	// Fresh cold Worker instance reattaches over GET /step/:stepId?wait_ms=60000 and receives the single run's result.
+	let pollCount = 0
+	const pollFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input))
+		if (init?.method === "GET" && url.pathname === `/step/${stepId}`) {
+			pollCount += 1
+			if (pollCount === 1) {
+				// Force a short 202 cycle first to exercise the 202 -> 200 long-poll loop.
+				url.searchParams.set("wait_ms", "30")
+				return fetch(url, init)
+			}
+			release.resolve(reply)
+		}
+		return fetch(url, init)
+	}
+	const worker2 = await makeWorker(origin, pollFetch)
+	expect(await run(worker2.native.reattach(stepId, request))).toEqual(reply)
+	expect(pollCount).toBe(2)
+	expect(engine).toHaveBeenCalledTimes(1)
+
+	// Unknown stepId returns "missing" on 404 (with x-checkfu-native-reattach: missing).
+	expect(await run(worker2.native.reattach(crypto.randomUUID(), request))).toBe("missing")
+})
+
+it("returns missing on reattach without starting a container when stopped, missing token, or legacy, and posts /abort?stepId before destroy", async () => {
+	const storage = new Map<string, string>()
+	let running = false
+	const start = vi.fn()
+	const destroy = vi.fn(async () => {
+		running = false
+	})
+	const events: Array<string> = []
+	const tcpFetch = vi.fn(async (url: string, init?: RequestInit) => {
+		events.push(`${init?.method ?? "GET"} ${url}`)
+		if (url.endsWith("/capabilities")) {
+			return Response.json({ protocol: [1, 1], features: [NATIVE_STEP_REATTACH] })
+		}
+		if (url.includes("/abort")) {
+			return new Response(null, { status: 204 })
+		}
+		return new Response(null, { status: 404, headers: { [NATIVE_REATTACH_HEADER]: "missing" } })
+	})
+	const container = {
+		get running() {
+			return running
+		},
+		start,
+		interceptAllOutboundHttp: async () => {},
+		setInactivityTimeout: async () => {},
+		destroy: async () => {
+			events.push("destroy")
+			await destroy()
+		},
+		getTcpPort: () => ({ fetch: tcpFetch }),
+	}
+	const adapter = makeCloudflareNativeContainer({
+		storage: {
+			kv: {
+				get: (key: string) => storage.get(key),
+				put: (key: string, value: string) => storage.set(key, value),
+				delete: (key: string) => storage.delete(key),
+			},
+		},
+		container,
+		egress: {},
+	} as unknown as Parameters<typeof makeCloudflareNativeContainer>[0])
+
+	// Not running -> returns "missing" immediately without starting or probing.
+	expect(await adapter.reattach(crypto.randomUUID(), request)).toBe("missing")
+	expect(start).not.toHaveBeenCalled()
+	expect(tcpFetch).not.toHaveBeenCalled()
+
+	// Running without retained token -> still returns "missing" without starting or destroying.
+	running = true
+	expect(await adapter.reattach(crypto.randomUUID(), request)).toBe("missing")
+	expect(start).not.toHaveBeenCalled()
+	expect(destroy).not.toHaveBeenCalled()
+	expect(tcpFetch).not.toHaveBeenCalled()
+
+	// Running with retained token -> explicit abort posts /abort?stepId=... BEFORE destroy.
+	storage.set("native-machine-token", controlToken)
+	const stepId = crypto.randomUUID()
+	await adapter.abort(stepId)
+	expect(events).toEqual([`POST http://engine/abort?stepId=${stepId}`, "destroy"])
+	expect(storage.has("native-machine-token")).toBe(false)
 })

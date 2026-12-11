@@ -6,6 +6,8 @@
 	"harness-record:mcp-errors": "5ea37707d27ad0507ddf307edd4ed9bd8af5f8fb1ff612bb4220b4606eea74c2",
 	"harness-record:mcp-turn": "85451b64ed7723a9ea130ceeb1e8c6efae7854819b0fdea25402e2ccd8496d82",
 	"harness-record:model-binding": "13efba918241b33db573de6211747bdfcaa55a9c029e203930ba1b98922dfaba",
+	"harness-record:native-active-lease": "a7224f68c0a9496610956d1a0d99b7ae0df24e36bc3e9c725cd9361c29cad881",
+	"harness-record:native-active-lease-current": "3b41f2427ee48e75df932685fec24ac94e9d2edeb0bcd6b5833cd27eb5a4ba72",
 	"harness-record:native-antigravity-session": "3b41f2427ee48e75df932685fec24ac94e9d2edeb0bcd6b5833cd27eb5a4ba72",
 	"harness-record:native-claude-session": "3b41f2427ee48e75df932685fec24ac94e9d2edeb0bcd6b5833cd27eb5a4ba72",
 	"harness-record:native-codex-thread": "3b41f2427ee48e75df932685fec24ac94e9d2edeb0bcd6b5833cd27eb5a4ba72",

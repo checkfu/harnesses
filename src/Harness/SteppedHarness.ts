@@ -5,6 +5,7 @@ import type { CustomHarnessToolResult } from "../Protocol/CustomHarness.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import { NativeToolCall } from "../Protocol/Native.ts"
+import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
 import * as Struct from "effect/Struct"
 import {
@@ -76,7 +77,7 @@ type InlineStepToolOutcome =
 	| { readonly kind: "paused" }
 	| { readonly kind: "tool_limit" }
 
-type InlineStepToolExecutor = (
+export type InlineStepToolExecutor = (
 	call: ToolCall,
 	signal: AbortSignal,
 ) => Promise<InlineStepToolOutcome>
@@ -104,7 +105,18 @@ interface StepTransport {
 		protocol?: CustomStepProtocol,
 		inlineTool?: InlineStepToolExecutor,
 		onInlineContinuationDispatch?: (toolResultId: string) => void,
+		stepId?: string,
 	) => Promise<StepOutcome>
+	readonly reattach?: (
+		stepId: string,
+		request: StepRequest,
+		turn: HarnessTurnRequest,
+		signal: AbortSignal,
+		segment: number,
+		receipt?: (outcome: NativeStepReceipt) => Promise<void>,
+		inlineTool?: InlineStepToolExecutor,
+		onInlineContinuationDispatch?: (toolResultId: string) => void,
+	) => Promise<StepOutcome | "missing">
 	readonly toolResult: (
 		call: ToolCall,
 		result: WorkspaceToolResult,
@@ -420,27 +432,7 @@ export const openSteppedHarness = (
 							const previousThinking: string | undefined = cursor.thinking
 							let response: StepOutcome
 							let outbound: StepRequest | undefined
-							if (cursor.status === "sending") {
-								if (cursor.nativeReceipt?.result === undefined) {
-									return finish(interruptedTurn)
-								}
-								response = cursor.nativeReceipt.result
-								console.info("Recovered a recorded native step completion.")
-							} else {
-								await alarm()
-								assertActive()
-								const stepId = transport.kind === "native" ? crypto.randomUUID() : undefined
-								write({
-									status: "sending",
-									progress: liveProgress,
-									...carriedThinking(previousThinking),
-									...(stepId === undefined ? {} : { nativeReceipt: { id: stepId } }),
-								})
-								await storage.sync()
-								assertActive()
-								const step = await projectStep(liveProgress, request, signal)
-								outbound = step
-								assertActive()
+							const createStepExecution = (stepId: string | undefined) => {
 								const record =
 									stepId === undefined
 										? undefined
@@ -475,6 +467,30 @@ export const openSteppedHarness = (
 												const runInline = async (): Promise<InlineStepToolOutcome> => {
 													assertActive()
 													callSignal.throwIfAborted()
+													const existing = liveProgress.results.find(
+														({ wire }) => wire.id === call.id,
+													)
+													if (existing !== undefined) {
+														if (
+															existing.wire.name === call.name &&
+															Equal.equals(existing.wire.arguments, call.arguments)
+														) {
+															return {
+																kind: "result",
+																wire: existing.wire,
+																result: {
+																	content: [{ type: "text", text: existing.wire.text }],
+																	isError: existing.wire.is_error,
+																},
+																...(existing.wire.truncated === undefined
+																	? {}
+																	: { truncated: existing.wire.truncated }),
+															}
+														}
+														throw new Error(
+															"The harness requested an unavailable or repeated tool call.",
+														)
+													}
 													if (
 														toolLimitReached() ||
 														liveProgress.results.length >= transport.maximumCalls
@@ -482,10 +498,7 @@ export const openSteppedHarness = (
 														inlineStatus.state = "tool_limit"
 														return { kind: "tool_limit" }
 													}
-													if (
-														!liveProgress.prompt.tools.some(({ name }) => name === call.name) ||
-														liveProgress.results.some(({ wire }) => wire.id === call.id)
-													) {
+													if (!liveProgress.prompt.tools.some(({ name }) => name === call.name)) {
 														throw new Error(
 															"The harness requested an unavailable or repeated tool call.",
 														)
@@ -575,56 +588,161 @@ export const openSteppedHarness = (
 												)
 												return next
 											}
+								return {
+									record,
+									inlineTool,
+									onDispatch: (id: string) => {
+										dispatchedToolResults.add(id)
+									},
+									drain: async () => {
+										await inlineChain
+										assertActive()
+									},
+									resolveUnavailable: (
+										candidate: StepOutcome,
+									): HarnessTurnOutcome | Cursor | undefined => {
+										if (
+											"ok" in candidate &&
+											!candidate.ok &&
+											candidate.error._tag === "TurnFailed" &&
+											candidate.error.error_type === "native_harness_unavailable"
+										) {
+											if (inlineStatus.state === "tool_limit" || toolLimitReached()) {
+												return finish(toolLimitFailure())
+											}
+											if (inlineStatus.state === "paused" && inlineStatus.call !== undefined) {
+												return write({
+													status: "tool",
+													progress: liveProgress,
+													...carriedThinking(previousThinking),
+													call: inlineStatus.call,
+												})
+											}
+											if (liveProgress.results.length > initialResultCount) {
+												const latestResult = liveProgress.results.at(-1)
+												if (
+													latestResult !== undefined &&
+													dispatchedToolResults.has(latestResult.wire.id)
+												) {
+													return finish(interruptedTurn)
+												}
+												return ready(liveProgress, previousThinking)
+											}
+										}
+										return undefined
+									},
+									inlineStatus,
+								}
+							}
+							if (cursor.status === "sending") {
+								if (cursor.nativeReceipt?.result !== undefined) {
+									response = cursor.nativeReceipt.result
+									console.info("Recovered a recorded native step completion.")
+								} else if (
+									transport.reattach !== undefined &&
+									cursor.nativeReceipt?.id !== undefined
+								) {
+									const stepId = cursor.nativeReceipt.id
+									await alarm()
+									assertActive()
+									const step = await projectStep(liveProgress, request, signal)
+									outbound = step
+									assertActive()
+									const execution = createStepExecution(stepId)
+									const reattached = await transport.reattach(
+										stepId,
+										step,
+										request,
+										signal,
+										segment,
+										execution.record,
+										execution.inlineTool,
+										execution.onDispatch,
+									)
+									await execution.drain()
+									const afterInline = read()
+									if (afterInline?.status === "tool") {
+										cursor = afterInline
+										break
+									}
+									if (reattached === "missing") {
+										if (
+											afterInline?.status === "sending" &&
+											afterInline.nativeReceipt?.result !== undefined
+										) {
+											response = afterInline.nativeReceipt.result
+											console.info("Recovered a recorded native step completion.")
+										} else if (
+											execution.inlineStatus.state === "tool_limit" ||
+											toolLimitReached()
+										) {
+											return finish(toolLimitFailure())
+										} else if (
+											execution.inlineStatus.state === "paused" &&
+											execution.inlineStatus.call !== undefined
+										) {
+											cursor = write({
+												status: "tool",
+												progress: liveProgress,
+												...carriedThinking(previousThinking),
+												call: execution.inlineStatus.call,
+											})
+											break
+										} else {
+											return finish(interruptedTurn)
+										}
+									} else {
+										const handled = execution.resolveUnavailable(reattached)
+										if (handled !== undefined) {
+											if ("ok" in handled) return handled
+											cursor = handled
+											break
+										}
+										response = reattached
+									}
+								} else {
+									return finish(interruptedTurn)
+								}
+							} else {
+								await alarm()
+								assertActive()
+								const stepId = transport.kind === "native" ? crypto.randomUUID() : undefined
+								write({
+									status: "sending",
+									progress: liveProgress,
+									...carriedThinking(previousThinking),
+									...(stepId === undefined ? {} : { nativeReceipt: { id: stepId } }),
+								})
+								await storage.sync()
+								assertActive()
+								const step = await projectStep(liveProgress, request, signal)
+								outbound = step
+								assertActive()
+								const execution = createStepExecution(stepId)
 								response = await transport.exchange(
 									step,
 									request,
 									signal,
 									segment,
-									record,
+									execution.record,
 									liveProgress.protocol,
-									inlineTool,
-									(id) => {
-										dispatchedToolResults.add(id)
-									},
+									execution.inlineTool,
+									execution.onDispatch,
+									stepId,
 								)
 								// The closed native relay admits no new inline calls. Drain work already
 								// queued, including calls that have yet to write their tool cursor.
-								await inlineChain
-								assertActive()
+								await execution.drain()
 								const afterInline = read()
 								if (afterInline?.status === "tool") {
 									cursor = afterInline
 									break
 								}
-								if (
-									"ok" in response &&
-									!response.ok &&
-									response.error._tag === "TurnFailed" &&
-									response.error.error_type === "native_harness_unavailable"
-								) {
-									if (inlineStatus.state === "tool_limit" || toolLimitReached()) {
-										return finish(toolLimitFailure())
-									}
-									if (inlineStatus.state === "paused" && inlineStatus.call !== undefined) {
-										cursor = write({
-											status: "tool",
-											progress: liveProgress,
-											...carriedThinking(previousThinking),
-											call: inlineStatus.call,
-										})
-										break
-									}
-									if (liveProgress.results.length > initialResultCount) {
-										const latestResult = liveProgress.results.at(-1)
-										if (
-											latestResult !== undefined &&
-											dispatchedToolResults.has(latestResult.wire.id)
-										) {
-											return finish(interruptedTurn)
-										}
-										cursor = ready(liveProgress, previousThinking)
-										break
-									}
+								const handled = execution.resolveUnavailable(response)
+								if (handled !== undefined) {
+									if ("ok" in handled) return handled
+									cursor = handled
+									break
 								}
 							}
 							assertActive()

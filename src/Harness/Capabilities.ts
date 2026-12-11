@@ -75,6 +75,7 @@ const native = {
 	...stepped,
 	host: "sandbox" as const,
 	crossTurnToolHistory: true,
+	stepReattach: true,
 	images: { ...stepped.images, user: true, toolResult: true },
 	reasoningText: true,
 	outputCap: { kind: "model", maximumTokens: MAX_MODEL_OUTPUT_TOKENS },

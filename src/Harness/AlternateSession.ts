@@ -42,7 +42,7 @@ import { failedHarnessTurn, failedDriver } from "./HarnessTurn.ts"
 import { makeHarnessUsageReceipts } from "./HarnessUsageReceipts.ts"
 import { makeManagedToolHost } from "./ManagedToolHost.ts"
 import type { ManagedConnectorSession } from "./ManagedToolHost.ts"
-import { makeNativeRelay } from "./Native/NativeRelay.ts"
+import { makeNativeRelay, readCurrentNativeActiveLease } from "./Native/NativeRelay.ts"
 import { cancelOpenCodeOperation } from "./OpenCodeToolPauses.ts"
 import { canonicalSessionOf } from "./RuntimeConversation.ts"
 import type { WorkspaceToolCall } from "../Workspace/Tools.ts"
@@ -91,6 +91,11 @@ export interface AlternateSessionOptions {
 		readonly fetch?: typeof fetch
 	}
 	readonly nativeStep?: (step: NativeStepDispatch, signal: AbortSignal) => Promise<NativeStepResult>
+	readonly reattachNativeStep?: (
+		stepId: string,
+		step: NativeStepDispatch,
+		signal: AbortSignal,
+	) => Promise<NativeStepResult | "missing">
 	readonly nativeWorkspaceDir?: string
 	readonly g2Native?: {
 		readonly enabled?: boolean
@@ -185,12 +190,31 @@ export const makeAlternateSession = (
 			PubSub.publishUnsafe(previewPackets, packet),
 		)
 		const modelUsage = options.usage
-		const relay = makeNativeRelay({ session, storage, record: modelUsage })
-		const receipts = makeHarnessUsageReceipts(storage, modelUsage)
 		const sql = {
 			exec: (query: string, ...args: ReadonlyArray<unknown>) => storage.sql.exec(query, ...args),
 		}
 		const fence = new SqliteTurnFence(sql)
+		const relay = makeNativeRelay({
+			session,
+			storage,
+			record: modelUsage,
+			...(options.reattachNativeStep === undefined
+				? {}
+				: {
+						onMissingLease: async () => {
+							const persisted = readCurrentNativeActiveLease(storage.kv)
+							if (persisted === undefined) return
+							if (fence.isCancelled(persisted.operationId)) {
+								relay.deleteLease(persisted.operationId, persisted.stepId)
+								return
+							}
+							raw.waitUntil(
+								alternate.recover(persisted.operationId, persisted.segment).catch(() => undefined),
+							)
+						},
+					}),
+		})
+		const receipts = makeHarnessUsageReceipts(storage, modelUsage)
 		const toolLimit = toolLimitLog(storage.kv)
 		const actions = makeHarnessToolActions(
 			storage,
@@ -234,11 +258,10 @@ export const makeAlternateSession = (
 					createMcp: (turn, tools) => options.createMcp?.(session, turn, tools) ?? emptyConnectors,
 				})
 				managedHost = managedTools
-				const { withHarnessCodeMode } = await import("./HarnessCodeMode.ts")
 				codeModeHost =
 					options.codeModeLoader === undefined
 						? undefined
-						: withHarnessCodeMode({
+						: (await import("./HarnessCodeMode.ts")).withHarnessCodeMode({
 								host: managedTools,
 								actions,
 								readRequest: (id) => alternate.request(id),
@@ -331,6 +354,9 @@ export const makeAlternateSession = (
 							...(hasInlineToolImages(first) ? { stepToolImages: actions.stepToolImages } : {}),
 							relay,
 							send,
+							...(options.reattachNativeStep === undefined
+								? {}
+								: { reattach: options.reattachNativeStep }),
 							...(options.nativeWorkspaceDir === undefined
 								? {}
 								: { nativeWorkspaceDir: options.nativeWorkspaceDir }),
