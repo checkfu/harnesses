@@ -15,6 +15,7 @@ export const NATIVE_STEP_RECEIPT_HEADER = "x-checkfu-native-step-receipt"
 export const NATIVE_STEP_RECEIPTS = "step-receipts"
 export const NATIVE_STEP_REATTACH = "step-reattach"
 export const NATIVE_PARALLEL_TOOL_PAUSES = "parallel-tool-pauses"
+export const NATIVE_TOOL_HISTORY = "tool-history"
 export const NATIVE_STEP_ID_HEADER = "x-checkfu-native-step-id"
 export const NATIVE_REATTACH_HEADER = "x-checkfu-native-reattach"
 export const NATIVE_ANTIGRAVITY_LAZY_TOOLS = "antigravity-lazy-tools"
@@ -118,6 +119,12 @@ export const NativeToolResult = Schema.Struct({
 	isError: Schema.Boolean,
 })
 
+export const NativeHistoricalToolTurn = Schema.Struct({
+	historyIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+	results: Schema.Array(NativeToolResult),
+})
+export type NativeHistoricalToolTurn = typeof NativeHistoricalToolTurn.Type
+
 export const NativeObservedTool = Schema.Struct({
 	id: NonEmpty,
 	name: NonEmpty,
@@ -173,6 +180,7 @@ const NativeStepFields = {
 	history: Schema.Array(
 		Schema.Struct({ role: Schema.Literals(["user", "assistant"]), text: Schema.String }),
 	),
+	toolHistory: Schema.optionalKey(Schema.Array(NativeHistoricalToolTurn)),
 	tools: Schema.Array(NativeTool),
 	results: Schema.Array(NativeToolResult),
 	disabledBuiltins: Schema.optionalKey(Schema.Array(NonEmpty)),
@@ -219,9 +227,25 @@ export type NativeStepDispatch = NativeStepRequest & {
 	readonly [nativeStepId]?: string
 }
 
-export const managedStepPrompt = (step: Pick<VendorStepRequest, "history" | "input" | "results">) =>
+export const managedStepPrompt = (
+	step: Pick<VendorStepRequest, "history" | "input" | "results" | "toolHistory">,
+) =>
 	JSON.stringify({
 		history: step.history,
+		...(step.toolHistory === undefined || step.toolHistory.length === 0
+			? {}
+			: {
+					historical_tool_calls: step.toolHistory.map(({ historyIndex, results }) => ({
+						exchange_index: historyIndex,
+						tool_calls: results.map(({ id, name, arguments: args, text, isError }) => ({
+							id,
+							name,
+							arguments: args,
+							result: text,
+							is_error: isError,
+						})),
+					})),
+				}),
 		task: step.input,
 		completed_tool_calls: step.results.map(({ id, name, arguments: args, text, isError }) => ({
 			id,

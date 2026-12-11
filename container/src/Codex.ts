@@ -7,7 +7,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { nativeToolAliases } from "../../src/Protocol/Native.ts"
-import type { NativeObservedTool, NativeToolCallItem } from "../../src/Protocol/Native.ts"
+import type {
+	NativeHistoricalToolTurn,
+	NativeObservedTool,
+	NativeToolCallItem,
+} from "../../src/Protocol/Native.ts"
 import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
 import { forwardedHarnessEnv, linkHarnessSkills, runtimeCaEnv } from "./HarnessEnv.ts"
@@ -65,6 +69,7 @@ export interface CodexStepRequest {
 	readonly input: string
 	readonly images?: ReadonlyArray<HarnessImage>
 	readonly history: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }>
+	readonly toolHistory?: ReadonlyArray<NativeHistoricalToolTurn>
 	readonly tools: ReadonlyArray<{
 		readonly name: string
 		readonly description: string
@@ -179,10 +184,41 @@ const resultItems = (results: CodexStepRequest["results"], aliases: ReadonlyMap<
 	})
 
 const historyItems = (
-	{ history, input, images, results }: CodexStepRequest,
+	{ history, toolHistory, input, images, results }: CodexStepRequest,
 	aliases: ReadonlyMap<string, string>,
 ) => {
-	const earlier = history.map(({ role, text }) => modelMessage(role, text))
+	const toolsByExchange = new Map(
+		(toolHistory ?? []).map((entry) => [entry.historyIndex, entry.results] as const),
+	)
+	const earlier: Array<Schema.JsonObject> = []
+	for (let index = 0; index < history.length; index += 1) {
+		const entry = history[index]
+		if (entry === undefined) {
+			continue
+		}
+		earlier.push(modelMessage(entry.role, entry.text))
+		if (entry.role === "user" && index % 2 === 0) {
+			const exchangeResults = toolsByExchange.get(index / 2)
+			if (exchangeResults !== undefined) {
+				for (const item of exchangeResults) {
+					const toolName = aliases.get(item.name) ?? item.name
+					earlier.push(
+						{
+							type: "function_call",
+							call_id: item.id,
+							name: toolName,
+							arguments: JSON.stringify(item.arguments),
+						},
+						{
+							type: "function_call_output",
+							call_id: item.id,
+							output: item.isError ? `Tool error: ${item.text}` : item.text,
+						},
+					)
+				}
+			}
+		}
+	}
 	if (results.length === 0) {
 		return earlier
 	}

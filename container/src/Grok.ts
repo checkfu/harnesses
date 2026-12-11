@@ -69,6 +69,7 @@ interface GrokSessionOptions {
 	readonly toolNames: ReadonlySet<string>
 	readonly instructions?: string
 	readonly prompt: ReadonlyArray<ContentBlock>
+	readonly fallbackPrompt?: ReadonlyArray<ContentBlock>
 	readonly env?: Readonly<Record<string, string>>
 	readonly signal: AbortSignal
 	readonly nativeMode?: {
@@ -166,6 +167,7 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 			...(options.instructions === undefined ? {} : { systemPrompt: options.instructions }),
 			...(nativeMode?.sessionId === undefined ? {} : { resumeSessionId: nativeMode.sessionId }),
 			prompt: options.prompt,
+			...(options.fallbackPrompt === undefined ? {} : { fallbackPrompt: options.fallbackPrompt }),
 			observeNativeTools: isG2Native,
 			...(isG2Native
 				? {
@@ -238,6 +240,10 @@ export const runGrokStep = async (
 				step.instructions !== "" && sessionId === undefined
 					? `${step.instructions}\n\n${inputPrompt}`
 					: inputPrompt
+			const managedFallbackText =
+				sessionId !== undefined && (step.history.length > 0 || (step.toolHistory?.length ?? 0) > 0)
+					? [step.instructions, managedStepPrompt(step)].filter(Boolean).join("\n\n")
+					: undefined
 			const result = await runGrokSession({
 				executable: step.executable,
 				cwd: workspaceDir,
@@ -250,6 +256,9 @@ export const runGrokStep = async (
 				},
 				toolNames: new Set(),
 				prompt: [{ type: "text", text: promptText }, ...imageBlocks],
+				...(managedFallbackText === undefined
+					? {}
+					: { fallbackPrompt: [{ type: "text", text: managedFallbackText }, ...imageBlocks] }),
 				...(step.env === undefined ? {} : { env: step.env }),
 				signal,
 				nativeMode: {
@@ -300,6 +309,11 @@ export const runGrokStep = async (
 						.filter(Boolean)
 						.join("\n\n"),
 					prompt: [{ type: "text", text: prompt }, ...imageBlocks],
+					...(canResume &&
+					directPrompt !== undefined &&
+					(step.history.length > 0 || (step.toolHistory?.length ?? 0) > 0)
+						? { fallbackPrompt: [{ type: "text", text: managedStepPrompt(step) }, ...imageBlocks] }
+						: {}),
 					...(step.env === undefined ? {} : { env: step.env }),
 					signal,
 					nativeMode: {

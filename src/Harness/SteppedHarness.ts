@@ -33,6 +33,10 @@ import { logInfo } from "../Log.ts"
 const RECOVERY_ALARM_DELAY_MS = 5000
 // Leave room in the SQLite value for the cursor envelope and a bounded completion receipt.
 const MAX_CURSOR_BYTES = 1_500_000
+export const INLINE_CURSOR_SPILL_THRESHOLD_BYTES = 512 * 1024
+const MAX_CURSOR_SEGMENT_BYTES = 512 * 1024
+export const stepResultSegmentKey = (operationId: string, segmentIndex: number) =>
+	`custom-attempt-segment:${operationId}:${segmentIndex}`
 
 export interface ToolCall {
 	readonly type: "tool_call"
@@ -138,6 +142,11 @@ interface StepTransport {
 		truncated?: true,
 		protocol?: CustomStepProtocol,
 	) => StepToolResult
+	readonly onTurnCompleted?: (
+		turn: HarnessTurnRequest,
+		step: StepRequest,
+		replyText: string,
+	) => void
 }
 
 type RawObject = WorkerObjectState
@@ -153,6 +162,7 @@ interface StepProgress {
 		readonly wire: StepToolResult
 		readonly taskId?: number
 	}>
+	readonly resultSegments?: number
 }
 
 type Settled = { readonly status: "settled"; readonly outcome: HarnessTurnOutcome }
@@ -181,6 +191,14 @@ type ActiveCursor = (
 	  }
 ) & { readonly thinking?: string }
 type Cursor = ActiveCursor | { readonly status: "started" } | Settled
+export const StepResultSegment = Schema.Array(
+	Schema.Struct({
+		wire: CustomHarnessToolResultV2.mapFields(Struct.omit(["content"])),
+		taskId: Schema.optionalKey(Schema.Int),
+	}),
+)
+type StepResultSegmentEntry = (typeof StepResultSegment.Type)[number]
+
 const customV2Progress = Schema.Struct({
 	prompt: CustomHarnessRequestV2.mapFields(
 		Struct.omit(["version", "step", "images", "tool_results"]),
@@ -191,6 +209,7 @@ const customV2Progress = Schema.Struct({
 			wire: CustomHarnessToolResultV2.mapFields(Struct.omit(["content"])),
 		}),
 	),
+	resultSegments: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 })
 export const CustomStepV2Cursor = Schema.Struct({
 	status: Schema.Literal("started"),
@@ -274,9 +293,14 @@ export const openSteppedHarness = (
 	const atomic = <A>(fn: () => A): A =>
 		storage.transactionSync === undefined ? fn() : storage.transactionSync(fn)
 	const alarm = () => storage.setAlarm(Date.now() + RECOVERY_ALARM_DELAY_MS)
-	const fits = (progress: StepProgress) =>
-		encoder.encode(JSON.stringify(progress)).byteLength <= MAX_CURSOR_BYTES &&
-		transport.fits(requestOf(progress), progress.protocol)
+	const fits = (progress: StepProgress) => {
+		const inlineBytes = encoder.encode(JSON.stringify(progress)).byteLength
+		const envelopeFits =
+			inlineBytes <= MAX_CURSOR_BYTES ||
+			encoder.encode(JSON.stringify({ ...progress, results: [], resultSegments: 1 })).byteLength <=
+				MAX_CURSOR_BYTES
+		return envelopeFits && transport.fits(requestOf(progress), progress.protocol)
+	}
 	const projectStep = async (
 		progress: StepProgress,
 		turn: HarnessTurnRequest,
@@ -300,13 +324,86 @@ export const openSteppedHarness = (
 		settle: async (request, signal, segment = 1) => {
 			const key = stepAttemptKey(request.operationId)
 			const toolLimitReached = () => options.toolLimitReached?.(request.operationId) === true
-			const read = () => storage.kv.get<StoredCursor>(key)
+			const hydrateProgress = (progress: StepProgress): StepProgress | undefined => {
+				if (progress.resultSegments === undefined) {
+					return progress
+				}
+				const results: Array<StepResultSegmentEntry> = []
+				for (let index = 0; index < progress.resultSegments; index += 1) {
+					const segment = storage.kv.get<unknown>(stepResultSegmentKey(request.operationId, index))
+					if (!Array.isArray(segment)) {
+						return undefined
+					}
+					for (const item of segment as ReadonlyArray<StepResultSegmentEntry>) {
+						results.push(item)
+					}
+				}
+				return { ...progress, results }
+			}
+			const unwrapStored = (raw: StoredCursor | undefined): Cursor | undefined => {
+				if (raw === undefined) {
+					return undefined
+				}
+				const unwrapped: Cursor =
+					raw.status === "started" && isCustomStepV2Cursor(raw) ? raw.v2 : raw
+				if (!("progress" in unwrapped) || unwrapped.progress.resultSegments === undefined) {
+					return unwrapped
+				}
+				const hydrated = hydrateProgress(unwrapped.progress)
+				return hydrated === undefined ? { status: "started" } : { ...unwrapped, progress: hydrated }
+			}
+			const read = (): Cursor | undefined => unwrapStored(storage.kv.get<StoredCursor>(key))
+			const spillResults = (results: StepProgress["results"]): number => {
+				const segments: Array<Array<StepProgress["results"][number]>> = []
+				let current: Array<StepProgress["results"][number]> = []
+				let currentBytes = 2
+				for (const item of results) {
+					const itemBytes = encoder.encode(JSON.stringify(item)).byteLength + 1
+					if (current.length > 0 && currentBytes + itemBytes > MAX_CURSOR_SEGMENT_BYTES) {
+						segments.push(current)
+						current = [item]
+						currentBytes = 2 + itemBytes
+					} else {
+						current.push(item)
+						currentBytes += itemBytes
+					}
+				}
+				if (current.length > 0) {
+					segments.push(current)
+				}
+				for (let index = 0; index < segments.length; index += 1) {
+					storage.kv.put(stepResultSegmentKey(request.operationId, index), segments[index])
+				}
+				return segments.length
+			}
 			const write = <State extends Cursor>(state: State) => {
+				let persistable: Cursor = state
+				if ("progress" in state) {
+					const inlineBytes = encoder.encode(JSON.stringify(state.progress)).byteLength
+					if (
+						state.progress.results.length > 0 &&
+						(inlineBytes > INLINE_CURSOR_SPILL_THRESHOLD_BYTES ||
+							state.progress.resultSegments !== undefined)
+					) {
+						const segmentCount = spillResults(state.progress.results)
+						persistable = {
+							...state,
+							progress: {
+								...state.progress,
+								results: [],
+								resultSegments: segmentCount,
+							},
+						}
+					} else if (state.progress.resultSegments !== undefined) {
+						const { resultSegments: _clear, ...withoutSegments } = state.progress
+						persistable = { ...state, progress: withoutSegments }
+					}
+				}
 				// Legacy hosts already interrupt "started" cursors without redispatching.
 				const stored =
-					"progress" in state && state.progress.protocol !== undefined
-						? { status: "started" as const, v2: state }
-						: state
+					"progress" in persistable && persistable.progress.protocol !== undefined
+						? { status: "started" as const, v2: persistable }
+						: persistable
 				storage.kv.put(key, stored)
 				return state
 			}
@@ -322,14 +419,17 @@ export const openSteppedHarness = (
 				if (
 					outcome.ok === true &&
 					outcome.reply.stop_reason.type !== "refusal" &&
-					scope !== undefined &&
 					step !== undefined
 				) {
 					const portable = new Set(nonLegacyToolResultIds(step.tools, step.tool_results))
-					rememberToolHistory(storage.kv, request.turn, scope, {
+					const portableStep = {
 						...step,
 						tool_results: step.tool_results.filter(({ id }) => portable.has(id)),
-					})
+					}
+					if (scope !== undefined) {
+						rememberToolHistory(storage.kv, request.turn, scope, portableStep)
+					}
+					transport.onTurnCompleted?.(request, portableStep, outcome.reply.text)
 				}
 				return write({ status: "settled", outcome }).outcome
 			}
@@ -340,6 +440,16 @@ export const openSteppedHarness = (
 				}
 			}
 			const ready = (progress: StepProgress, thinking?: string): Cursor => {
+				const inlineBytes = encoder.encode(JSON.stringify(progress)).byteLength
+				if (inlineBytes > MAX_CURSOR_BYTES) {
+					const history = textOnlyStepHistory(progress.prompt.history)
+					if (history !== progress.prompt.history) {
+						const reduced = { ...progress, prompt: { ...progress.prompt, history } }
+						if (fits(reduced)) {
+							return write({ status: "ready", progress: reduced, ...carriedThinking(thinking) })
+						}
+					}
+				}
 				if (!fits(progress)) {
 					const history = textOnlyStepHistory(progress.prompt.history)
 					if (history !== progress.prompt.history) {
@@ -360,9 +470,7 @@ export const openSteppedHarness = (
 				}
 				return write({ status: "ready", progress, ...carriedThinking(thinking) })
 			}
-			const saved = read()
-			let cursor: Cursor | undefined =
-				saved?.status === "started" && isCustomStepV2Cursor(saved) ? saved.v2 : saved
+			let cursor: Cursor | undefined = read()
 			try {
 				assertActive()
 				if (toolLimitReached()) {
@@ -907,6 +1015,13 @@ export const openSteppedHarness = (
 							}
 							if ("ok" in response) {
 								const scope = liveProgress.protocol?.historyScopeDigest
+								const completedStep =
+									outbound === undefined
+										? undefined
+										: {
+												...outbound,
+												tool_results: liveProgress.results.map(({ wire }) => wire),
+											}
 								if (
 									response.ok === true &&
 									previousThinking !== undefined &&
@@ -917,10 +1032,10 @@ export const openSteppedHarness = (
 									return finish(
 										{ ...response, reply: { ...response.reply, thinking } },
 										scope,
-										outbound,
+										completedStep,
 									)
 								}
-								return finish(response, scope, outbound)
+								return finish(response, scope, completedStep)
 							}
 							const incomingThinking = response.thinking
 							const rawCalls: ReadonlyArray<ToolCall> =

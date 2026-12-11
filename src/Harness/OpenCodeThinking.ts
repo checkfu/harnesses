@@ -85,6 +85,15 @@ export const openCodeThinkingOptions = (
 	return { thinking: ADAPTIVE_THINKING, effort }
 }
 
+export const DEFAULT_OPENCODE_CONTEXT_WINDOW = 128_000
+
+export const resolveOpenCodeContextWindow = (modelContextWindow?: number): number =>
+	modelContextWindow !== undefined &&
+	Number.isSafeInteger(modelContextWindow) &&
+	modelContextWindow > 0
+		? modelContextWindow
+		: DEFAULT_OPENCODE_CONTEXT_WINDOW
+
 export const applyOpenCodeThinkingOptions = (
 	options: SessionRequestOptions,
 	modelId: string,

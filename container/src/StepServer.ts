@@ -25,6 +25,7 @@ import {
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_STEP_RECEIPTS,
+	NATIVE_TOOL_HISTORY,
 	NativeEngineFailure,
 	NativeStepWireRequest,
 } from "../../src/Protocol/Native.ts"
@@ -216,6 +217,7 @@ export const createNativeStepServer = (
 			NATIVE_ANTIGRAVITY_G2,
 			NATIVE_PARALLEL_TOOL_PAUSES,
 			NATIVE_STEP_REATTACH,
+			NATIVE_TOOL_HISTORY,
 			...(complete === undefined ? [] : [NATIVE_STEP_RECEIPTS]),
 		],
 	} satisfies NativeCapabilities)

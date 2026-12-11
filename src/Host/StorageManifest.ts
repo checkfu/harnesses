@@ -7,12 +7,17 @@ import {
 } from "../Harness/AlternateTurns.ts"
 import { OpenCodeProviderTerminal } from "../Harness/OpenCodeRequestUsage.ts"
 import { NativeActiveLease } from "../Harness/Native/NativeRelay.ts"
+import { NativeToolHistory } from "../Harness/Native/NativeToolHistory.ts"
 import { ObservedToolLedgerSnapshot } from "../Harness/Native/ObservedTools.ts"
 import { NativeWaitRecord } from "../Harness/Native/WaitOrchestrator.ts"
 import { SubagentUsageReceipt } from "../Harness/ProviderUsageReceipts.ts"
 import { SubagentStateRecord } from "../Harness/SubagentRunner.ts"
 import { HarnessActionRow, HarnessActionSubagentId } from "../Harness/ToolActions.ts"
-import { CustomStepV2Cursor, NativeStepCheckpoint } from "../Harness/SteppedHarness.ts"
+import {
+	CustomStepV2Cursor,
+	NativeStepCheckpoint,
+	StepResultSegment,
+} from "../Harness/SteppedHarness.ts"
 import { CustomStepHistory } from "../Harness/CustomStepHistory.ts"
 import { ToolLimitMarker } from "../Harness/ToolLimit.ts"
 import { HarnessSettledTurn, HarnessTurnRequest } from "../Harness/TurnContract.ts"
@@ -35,6 +40,7 @@ const harnessRecords = {
 	action: HarnessActionRow,
 	"action-subagent": HarnessActionSubagentId,
 	"custom-step-history": CustomStepHistory,
+	"custom-step-segment": StepResultSegment,
 	"custom-step-v2": CustomStepV2Cursor,
 	"mcp-catalog": McpCatalogEntry,
 	"mcp-errors": McpTurnErrors,
@@ -49,6 +55,7 @@ const harnessRecords = {
 	"native-machine-token": Schema.String,
 	"native-observed-tools": ObservedToolLedgerSnapshot,
 	"native-step-receipt": NativeStepCheckpoint,
+	"native-tool-history": NativeToolHistory,
 	"native-wait": NativeWaitRecord,
 	"opencode-recovery-dispatch": Schema.Literal(true),
 	"opencode-provider-terminal": OpenCodeProviderTerminal,

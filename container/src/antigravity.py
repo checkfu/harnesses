@@ -522,7 +522,9 @@ async def run(request):
         except Exception:
             if state["activity"]:
                 raise
-            return await _run_once(request, None, {"activity": False})
+            fallback_prompt = request.get("fallback_prompt")
+            fallback_req = {**request, "prompt": fallback_prompt} if fallback_prompt else request
+            return await _run_once(fallback_req, None, {"activity": False})
     return await _run_once(request, None, {"activity": False})
 
 

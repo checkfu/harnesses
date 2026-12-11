@@ -12,6 +12,7 @@ import {
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_RECEIPTS,
 	NATIVE_STEP_PROTOCOL,
+	NATIVE_TOOL_HISTORY,
 	NATIVE_USER_IMAGE_FEATURE,
 	NativeStepImagesUnsupported,
 	NativeCapabilities,
@@ -243,12 +244,18 @@ export const makeNativeTransport = <E, R>(
 					if (step.images?.length === 0) {
 						delete step.images
 					}
+					if (step.toolHistory?.length === 0) {
+						delete step.toolHistory
+					}
+					const { token, protocol, features } = yield* ready
+					if (!features.has(NATIVE_TOOL_HISTORY)) {
+						delete step.toolHistory
+					}
 					const compatStep = stripReadOnlyHint(step)
 					const legacyBody = encodeStep(compatStep)
 					if (limit.encode(legacyBody).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}
-					const { token, protocol, features } = yield* ready
 					if (step.images !== undefined && !features.has(NATIVE_USER_IMAGE_FEATURE[step.harness])) {
 						return yield* Effect.fail(new NativeStepImagesUnsupported())
 					}

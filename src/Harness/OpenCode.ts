@@ -15,7 +15,7 @@ import type { CapabilityStartContext, LifecycleJobContext } from "agents/lifecyc
 import { ModelReceiptRecovery } from "./ModelReceiptRecovery.ts"
 import { openCodeRequestUsage } from "./OpenCodeRequestUsage.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
-import { applyOpenCodeThinkingOptions } from "./OpenCodeThinking.ts"
+import { applyOpenCodeThinkingOptions, resolveOpenCodeContextWindow } from "./OpenCodeThinking.ts"
 import type { StartRuntimePreview } from "./TurnPreviews.ts"
 import { watchOpenCodePreviews } from "./OpenCodePreviews.ts"
 import { modelToolText } from "./HarnessTools.ts"
@@ -96,6 +96,7 @@ export const openOpenCode = async (options: {
 	readonly apiKey: string | null
 	readonly baseUrl: string | null
 	readonly modelMaxTokens?: number
+	readonly modelContextWindow?: number
 	readonly dispatch?: ProviderTransport & { readonly pricing: ModelPricingSnapshot }
 	readonly native?: HarnessWorkspaceNative
 	readonly egressFetch?: typeof fetch
@@ -119,6 +120,7 @@ export const openOpenCode = async (options: {
 		harnessCapabilities.opencode.outputCap.maximumTokens,
 		options.modelMaxTokens ?? 8192,
 	)
+	const contextLimit = resolveOpenCodeContextWindow(options.modelContextWindow)
 	const nativeEnabled = options.native !== undefined && options.first.repliesOnly !== true
 	const observed = openObservedTools(options.ctx.storage)
 	const decodeSkillInfo = Schema.decodeUnknownSync(Skill.Info)
@@ -322,7 +324,7 @@ export const openOpenCode = async (options: {
 												: {}),
 											package: PROVIDER_PACKAGE,
 											limit: {
-												context: 128_000,
+												context: contextLimit,
 												output: outputLimit,
 											},
 										},
