@@ -1,11 +1,16 @@
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import { emptyTokenCounts } from "../../Protocol/Usage.ts"
 import type { NativeStepRequest } from "../../Protocol/Native.ts"
+import {
+	CLAUDE_NATIVE_TOOL_NAMES,
+	CODEX_NATIVE_TOOL_NAMES,
+} from "../../Protocol/NativeToolAllowlists.ts"
 import type { ModelPricingSnapshot } from "../../Protocol/Pricing.ts"
 import {
 	meteredModelStream,
 	modelRequestCost,
 	modelSpendRefusalResponse,
+	rejectedCredentialResponse,
 } from "../ProviderModelUsage.ts"
 import type {
 	MeteredProvider,
@@ -75,44 +80,7 @@ export interface NativeModelScope {
 		| undefined
 }
 
-/** Explicit allowlist of Claude Code G2 native built-in tool names. */
-export const CLAUDE_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
-	"Agent",
-	"Bash",
-	"BashOutput",
-	"Edit",
-	"Glob",
-	"Grep",
-	"KillShell",
-	"LS",
-	"MultiEdit",
-	"NotebookEdit",
-	"Read",
-	"Skill",
-	"Task",
-	"TaskOutput",
-	"TaskStop",
-	"TodoRead",
-	"TodoWrite",
-	"ToolSearch",
-	"WebFetch",
-	"Write",
-])
-
-/** Explicit allowlist of Codex G2 native built-in tool names. */
-export const CODEX_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
-	"apply_patch",
-	"exec_command",
-	"grep_files",
-	"list_dir",
-	"local_shell",
-	"read_file",
-	"shell",
-	"shell_command",
-	"update_plan",
-	"view_image",
-	"write_stdin",
-])
+export { CLAUDE_NATIVE_TOOL_NAMES, CODEX_NATIVE_TOOL_NAMES }
 
 const CODEX_NATIVE_TOOL_TYPES: ReadonlySet<string> = new Set([
 	"local_shell",
@@ -712,18 +680,6 @@ interface NativeDispatch {
 		settle: (counts?: ProviderTokenCounts, reported?: number) => Promise<void>,
 	) => ReadableStream<Uint8Array>
 }
-
-const rejectedCredentialResponse = () =>
-	Response.json(
-		{
-			type: "error",
-			error: {
-				type: "authentication_error",
-				message: "The model provider rejected the credential.",
-			},
-		},
-		{ status: 401, headers: { "x-should-retry": "false" } },
-	)
 
 export const makeNativeDispatch = (
 	provider: string,

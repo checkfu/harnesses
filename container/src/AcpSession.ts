@@ -11,14 +11,18 @@ import type {
 	RequestPermissionRequest,
 	StopReason,
 } from "@agentclientprotocol/sdk"
-import * as Schema from "effect/Schema"
+import type * as Schema from "effect/Schema"
 import { isNativeEngineFailure, NativeEngineFailure } from "../../src/Protocol/Native.ts"
 import type { NativeFailureReason, NativeObservedTool } from "../../src/Protocol/Native.ts"
 import { runAcpProcess } from "./AcpProcess.ts"
 import type { AcpProcessOutcome } from "./AcpProcess.ts"
+import {
+	createObservedToolReporter,
+	serializeToolOutput,
+	toObservedToolInput,
+} from "./ObservedTools.ts"
 
 const MAX_RESPONSE_CHARACTERS = 128 * 1024
-const isJsonObject = Schema.is(Schema.JsonObject)
 
 interface AcpSessionOptions {
 	readonly process: Parameters<typeof runAcpProcess>[0]
@@ -29,6 +33,7 @@ interface AcpSessionOptions {
 	readonly allowTool: (request: RequestPermissionRequest) => boolean
 	readonly observeNativeTools?: boolean
 	readonly onObservedTool?: (tool: NativeObservedTool) => void | Promise<void>
+	readonly onSessionId?: (sessionId: string) => void
 }
 
 export interface AcpSessionResult {
@@ -36,16 +41,6 @@ export interface AcpSessionResult {
 	readonly text: string
 	readonly stopReason: StopReason
 	readonly observedTools: ReadonlyArray<NativeObservedTool>
-}
-
-const serializeAcpOutput = (value: unknown): string => {
-	if (typeof value === "string") return value
-	if (value === undefined || value === null) return ""
-	try {
-		return JSON.stringify(value) ?? ""
-	} catch {
-		return String(value)
-	}
 }
 
 type AcpPhase = "initialize" | "session" | "prompt"
@@ -90,6 +85,7 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 		allowTool,
 		observeNativeTools = false,
 		onObservedTool,
+		onSessionId,
 	} = options
 	let promptingSession: string | undefined
 	let text = ""
@@ -97,8 +93,9 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 		string,
 		{ readonly name: string; readonly input: Schema.JsonObject }
 	>()
-	const observedTools: Array<NativeObservedTool> = []
-	const reporting: Array<Promise<void>> = []
+	const observed = createObservedToolReporter(
+		onObservedTool === undefined ? {} : { onObserved: onObservedTool },
+	)
 	const isCheckfuMcpTitle = (title: string): boolean => title.startsWith("checkfu__")
 	const app = client()
 		.onRequest("session/request_permission", ({ params }) => {
@@ -126,8 +123,7 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 					const name =
 						typeof update.title === "string" && update.title !== "" ? update.title : "tool"
 					if (!isCheckfuMcpTitle(name)) {
-						const input = isJsonObject(update.rawInput) ? update.rawInput : {}
-						pendingCalls.set(callId, { name, input })
+						pendingCalls.set(callId, { name, input: toObservedToolInput(update.rawInput) })
 					}
 				}
 			}
@@ -143,21 +139,17 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 					(typeof update.title === "string" && update.title !== "" ? update.title : "tool")
 				if (!isCheckfuMcpTitle(name)) {
 					pendingCalls.delete(callId)
-					const input = started?.input ?? (isJsonObject(update.rawInput) ? update.rawInput : {})
-					const output = serializeAcpOutput(
+					const input = started?.input ?? toObservedToolInput(update.rawInput)
+					const output = serializeToolOutput(
 						update.rawOutput !== undefined ? update.rawOutput : update.content,
 					)
-					const entry: NativeObservedTool = {
+					void observed.record({
 						id: callId,
 						name,
 						input,
 						output,
 						isError: update.status === "failed",
-					}
-					observedTools.push(entry)
-					if (onObservedTool !== undefined) {
-						reporting.push(Promise.resolve(onObservedTool(entry)))
-					}
+					})
 				}
 			}
 			if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
@@ -209,6 +201,7 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 					sessionId = created.sessionId
 				}
 				promptingSession = sessionId
+				onSessionId?.(sessionId)
 				phase = "prompt"
 				const { stopReason } = await agent.request<PromptResponse, PromptRequest>(
 					"session/prompt",
@@ -217,10 +210,10 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 						prompt: [...prompt],
 					},
 				)
-				return { sessionId, text, stopReason, observedTools }
+				return { sessionId, text, stopReason, observedTools: observed.list() }
 			},
 		)
 	} finally {
-		await Promise.allSettled(reporting)
+		await observed.flush()
 	}
 }

@@ -73,6 +73,8 @@ interface GrokSessionOptions {
 		readonly allowWebSearch: boolean
 		readonly sessionId?: string
 		readonly disabledBuiltins?: ReadonlyArray<string>
+		readonly onSessionId?: (sessionId: string) => void
+		readonly onObservedTool?: (tool: NativeObservedTool) => void
 	}
 }
 
@@ -165,8 +167,13 @@ const runGrokSession = async (options: GrokSessionOptions) => {
 			observeNativeTools: isG2Native,
 			...(isG2Native
 				? {
-						onObservedTool: (tool: NativeObservedTool) =>
-							reportObservedTool(relay.baseUrl.origin, relay.token, tool, signal),
+						onObservedTool: (tool: NativeObservedTool) => {
+							nativeMode.onObservedTool?.(tool)
+							return reportObservedTool(relay.baseUrl.origin, relay.token, tool, signal)
+						},
+						...(nativeMode.onSessionId === undefined
+							? {}
+							: { onSessionId: nativeMode.onSessionId }),
 					}
 				: {}),
 			allowTool: ({ toolCall }) => {
@@ -260,9 +267,9 @@ export const runGrokStep = async (
 			}
 		}
 
-		let completedSessionId: string | undefined
-		let observedTools: ReadonlyArray<NativeObservedTool> = []
 		const canResume = step.results.length === 0 && sessionId !== undefined
+		let completedSessionId: string | undefined = canResume ? sessionId : undefined
+		const observedTools: Array<NativeObservedTool> = []
 		const directPrompt = directManagedPrompt(step, sessionId !== undefined)
 		const outcome = await runManagedStep(
 			step,
@@ -297,13 +304,18 @@ export const runGrokStep = async (
 						allowWebSearch,
 						...disabledOption,
 						...(canResume ? { sessionId } : {}),
+						onSessionId: (id) => {
+							completedSessionId = id
+						},
+						onObservedTool: (tool) => {
+							observedTools.push(tool)
+						},
 					},
 				})
 				if (result.stopReason !== "end_turn") {
 					throw new NativeEngineFailure({ reason: "acp_incomplete_turn" })
 				}
 				completedSessionId = result.sessionId
-				observedTools = result.observedTools
 				return result.text
 			},
 			undefined,
@@ -318,14 +330,11 @@ export const runGrokStep = async (
 				...(directPrompt === undefined ? {} : { prompt: directPrompt }),
 			},
 		)
-		if (outcome.type === "reply") {
-			return {
-				...outcome,
-				...(completedSessionId === undefined ? {} : { grokSessionId: completedSessionId }),
-				...(observedTools.length > 0 ? { observedTools } : {}),
-			}
+		return {
+			...outcome,
+			...(completedSessionId === undefined ? {} : { grokSessionId: completedSessionId }),
+			...(observedTools.length > 0 ? { observedTools } : {}),
 		}
-		return outcome
 	}
 
 	const home = await mkdtemp(join(tmpdir(), "checkfu-grok-"))

@@ -250,7 +250,7 @@ const discoverProtocol = async (
 		return null
 	}
 	try {
-		const history = advertised?.toolHistory === true ? await historyScopeDigest(options) : undefined
+		const history = selected.toolHistory ? await historyScopeDigest(options) : undefined
 		return {
 			version: selected.version,
 			endpointDigest: await customEndpointDigest(options.endpoint),

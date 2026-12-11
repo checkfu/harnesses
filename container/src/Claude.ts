@@ -18,13 +18,13 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import {
-	forwardedHarnessEnv,
-	linkHarnessSkills,
-	reportObservedTool,
-	runtimeCaEnv,
-} from "./HarnessEnv.ts"
+import { forwardedHarnessEnv, linkHarnessSkills, runtimeCaEnv } from "./HarnessEnv.ts"
 import { executeInlineCheckfuTool } from "./InlineTool.ts"
+import {
+	createObservedToolReporter,
+	serializeToolOutput,
+	toObservedToolInput,
+} from "./ObservedTools.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const claudeCodeVersion = "2.1.332"
@@ -104,15 +104,6 @@ export type ClaudeStepResult =
 			readonly arguments: Schema.JsonObject
 			readonly observedTools?: ReadonlyArray<NativeObservedTool>
 	  }
-
-const serializeToolOutput = (value: unknown): string => {
-	if (typeof value === "string") return value
-	try {
-		return JSON.stringify(value) ?? ""
-	} catch {
-		return String(value ?? "")
-	}
-}
 
 const hasDeferredToolUse = (
 	entries: ReadonlyArray<SessionStoreEntry> | null,
@@ -230,7 +221,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 	let called: ToolCall | undefined
 	let refused: NativeFailureReason | undefined
 	let replayed = false
-	const observedTools: Array<NativeObservedTool> = []
+	const observed = createObservedToolReporter({ relay, signal })
 	const beforeTool: HookCallback = async (input) => {
 		if (input.hook_event_name !== "PreToolUse") {
 			refused = "claude_unknown_tool"
@@ -328,30 +319,24 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 	const afterTool: HookCallback = async (input) => {
 		if (!isG2Native) return {}
 		if (input.hook_event_name === "PostToolUse" && !input.tool_name.startsWith(toolPrefix)) {
-			const toolInput = Schema.is(Schema.JsonObject)(input.tool_input) ? input.tool_input : {}
-			const entry: NativeObservedTool = {
+			await observed.record({
 				id: input.tool_use_id,
 				name: input.tool_name,
-				input: toolInput,
+				input: toObservedToolInput(input.tool_input),
 				output: serializeToolOutput(input.tool_response),
 				isError: false,
-			}
-			observedTools.push(entry)
-			await reportObservedTool(relay.origin, relay.token, entry, signal)
+			})
 		} else if (
 			input.hook_event_name === "PostToolUseFailure" &&
 			!input.tool_name.startsWith(toolPrefix)
 		) {
-			const toolInput = Schema.is(Schema.JsonObject)(input.tool_input) ? input.tool_input : {}
-			const entry: NativeObservedTool = {
+			await observed.record({
 				id: input.tool_use_id,
 				name: input.tool_name,
-				input: toolInput,
+				input: toObservedToolInput(input.tool_input),
 				output: input.error,
 				isError: true,
-			}
-			observedTools.push(entry)
-			await reportObservedTool(relay.origin, relay.token, entry, signal)
+			})
 		}
 		return {}
 	}
@@ -483,6 +468,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		if (effectiveInput.type === "tool_result" && !replayed) {
 			throw new NativeEngineFailure({ reason: "claude_replay_missing" })
 		}
+		const observedTools = observed.list()
 		if (result.stop_reason === "tool_deferred") {
 			const deferred = result.deferred_tool_use
 			const name = called === undefined ? undefined : toolAliases.get(called.alias)
@@ -513,6 +499,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		}
 	} finally {
 		signal.removeEventListener("abort", abort)
+		await observed.flush()
 		await rm(configDir, { recursive: true, force: true })
 	}
 }

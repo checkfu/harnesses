@@ -9,7 +9,11 @@ import * as Stream from "effect/Stream"
 import { DEFAULT_OPENROUTER_BASE_URL } from "../Providers/Catalog.ts"
 import type { ProviderRuntimeConfig } from "../Providers/Catalog.ts"
 import type { ProviderCredentials } from "../Providers/Credentials.ts"
-import { createProviderModels, resolveProviderDispatch } from "../Providers/Runtime.ts"
+import {
+	createProviderModels,
+	modelPriceEvidence,
+	resolveProviderDispatch,
+} from "../Providers/Runtime.ts"
 import type { AgentTool } from "../Protocol/Connectors.ts"
 import { isAgentHarness } from "../Protocol/HarnessIds.ts"
 import { MAX_MODEL_OUTPUT_TOKENS } from "../Protocol/Limits.ts"
@@ -355,6 +359,12 @@ export const makeAlternateSession = (
 										AbortSignal.timeout(10_000),
 									)
 						const configured = transport?.model === first.modelId ? transport : undefined
+						const pricing =
+							configured !== undefined
+								? snapshotRequestPricing(configured.pricing.model, configured.pricing.evidence)
+								: model !== undefined
+									? snapshotRequestPricing(model, modelPriceEvidence(harnessProviderConfig, model))
+									: undefined
 						const credential = openRouter
 							? options.openRouter?.key
 							: direct
@@ -363,6 +373,7 @@ export const makeAlternateSession = (
 						return openDeepSeek({
 							...host,
 							...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
+							...(pricing === undefined ? {} : { pricing }),
 							...(workspace.native === undefined ? {} : { native: workspace.native }),
 							recoverTool,
 							...(images === undefined

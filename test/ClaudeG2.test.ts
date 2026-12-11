@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest"
 import * as Schema from "effect/Schema"
 import { DatabaseSync } from "node:sqlite"
 import { CLAUDE_NATIVE_TOOL_NAMES, makeNativeModel } from "../src/Harness/Native/NativeModel.ts"
+import {
+	CLAUDE_NATIVE_TOOL_NAMES as PROTOCOL_CLAUDE_NATIVE_TOOL_NAMES,
+	CODEX_NATIVE_TOOL_NAMES as PROTOCOL_CODEX_NATIVE_TOOL_NAMES,
+} from "../src/Protocol/NativeToolAllowlists.ts"
+import { CODEX_NATIVE_TOOL_NAMES } from "../src/Harness/Native/NativeModel.ts"
 import { makeNativeRelay } from "../src/Harness/Native/NativeRelay.ts"
 import { openNativeHarness } from "../src/Harness/Native/NativeHarness.ts"
 import {
@@ -10,7 +15,7 @@ import {
 	WEB_SEARCH_REQUEST_MICRO_USD,
 } from "../src/Harness/ProviderModelUsage.ts"
 import type { ModelPricingSnapshot } from "../src/Protocol/Pricing.ts"
-import { NATIVE_RELAY_ORIGIN } from "../src/Protocol/Native.ts"
+import { NATIVE_RELAY_ORIGIN, NativeStepImagesUnsupported } from "../src/Protocol/Native.ts"
 import type { NativeStepDispatch } from "../src/Protocol/Native.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 import type { HarnessToolHost } from "../src/Harness/HarnessTools.ts"
@@ -460,5 +465,189 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 		expect(
 			(forwarded[0]!["tools"] as ReadonlyArray<Schema.JsonObject>).map((t) => t["name"]),
 		).toEqual(["Read"])
+	})
+
+	it("re-exports consolidated allowlists, keeps Checkfu delete on Claude, forwards images on continuation fallback, and preserves session on pre-execution failure", async () => {
+		expect(CLAUDE_NATIVE_TOOL_NAMES).toBe(PROTOCOL_CLAUDE_NATIVE_TOOL_NAMES)
+		expect(CODEX_NATIVE_TOOL_NAMES).toBe(PROTOCOL_CODEX_NATIVE_TOOL_NAMES)
+
+		const storage = makeStorage()
+		const relay = makeNativeRelay({
+			session: "ses_claude_bugs",
+			storage,
+			record: { begin: async () => {}, settle: async () => {} },
+		})
+		const sentSteps: Array<NativeStepDispatch> = []
+		const sampleImage = { media_type: "image/png" as const, data: "iVBORw0KGgo=" }
+		let phase: "call_tool" | "fallback_reply" | "feature_unavailable" | "resume_ok" = "call_tool"
+		const tools: HarnessToolHost = {
+			list: async () => [
+				{ name: "read", description: "read", parameters: { type: "object" } },
+				{ name: "delete", description: "delete file", parameters: { type: "object" } },
+				{ name: "deploy", description: "deploy", parameters: { type: "object" } },
+			],
+			call: async (_turn, call) => ({
+				kind: "result",
+				result: { isError: false, content: [{ type: "text", text: `ran:${call.name}` }] },
+			}),
+		}
+		const firstTurn: HarnessTurnRequest = {
+			harness: "claude-code",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "anthropic",
+			modelId: "claude-sonnet-4-6",
+			system: "Be concise.",
+			text: "Inspect image and deploy.",
+			images: [sampleImage],
+			unpublishedOperationIds: [],
+		}
+		const driver = openNativeHarness({
+			harness: "claude-code",
+			binding: {
+				format: "anthropic-messages",
+				provider: "anthropic",
+				endpoint: new URL("https://api.anthropic.test/v1/messages"),
+				model: "claude-sonnet-4-6",
+				headers: {},
+			},
+			pricing,
+			ctx: {
+				storage,
+				id: { name: "ses_claude_bugs" },
+				abort: () => {},
+				waitUntil: () => {},
+			} as unknown as WorkerObjectState,
+			first: firstTurn,
+			tools,
+			relay,
+			history: () => [],
+			restoreWorkspace: async () => true,
+			g2Native: { enabled: true, workspaceDir: "/workspace", allowWebSearch: false },
+			send: async (step) => {
+				sentSteps.push(step)
+				if (phase === "call_tool") {
+					phase = "fallback_reply"
+					return { type: "tool_call", id: "call_deploy_1", name: "deploy", arguments: {} }
+				}
+				if (phase === "feature_unavailable") {
+					throw new NativeStepImagesUnsupported("container lacks claude-user-images")
+				}
+				return { type: "reply", text: `ok:${step.turn}` }
+			},
+		})
+		const signal = new AbortController().signal
+		await driver.submit(firstTurn, signal)
+		const settled1 = await driver.settle(firstTurn, signal)
+		expect(settled1?.ok).toBe(true)
+
+		// Bug A: Claude lacks a native delete tool, so Checkfu's delete stays offered.
+		expect(sentSteps[0]?.tools.map((t) => t.name)).toEqual(["delete", "deploy"])
+		// Bug E: step 2 (results.length > 0) MUST still include turn images for crash-fallback alignment.
+		expect(sentSteps[1]?.results).toHaveLength(1)
+		expect(sentSteps[1]?.images).toEqual([sampleImage])
+
+		const persistedSession = storage.kv.get<string>("native-claude-session")
+		expect(persistedSession).toBeDefined()
+
+		// Bug G: clean pre-execution failure on Turn 2 preserves the committed Claude session.
+		phase = "feature_unavailable"
+		const turn2: HarnessTurnRequest = {
+			...firstTurn,
+			operationId: "turn:2",
+			turn: 2,
+			text: "Turn 2 with unsupported image.",
+		}
+		await driver.submit(turn2, signal)
+		const settled2 = await driver.settle(turn2, signal)
+		expect(settled2?.ok).toBe(false)
+		expect(storage.kv.get<string>("native-claude-session")).toBe(persistedSession)
+
+		// Turn 3 resumes the preserved session UUID cleanly.
+		phase = "resume_ok"
+		const { images: _omittedImages, ...baseWithoutImages } = firstTurn
+		const turn3: HarnessTurnRequest = {
+			...baseWithoutImages,
+			operationId: "turn:3",
+			turn: 3,
+			text: "Turn 3 without image.",
+		}
+		await driver.submit(turn3, signal)
+		expect((await driver.settle(turn3, signal))?.ok).toBe(true)
+		const step3 = sentSteps[3]
+		if (step3?.harness === "claude-code") {
+			expect(step3.nativeSession).toBe(persistedSession)
+			expect(step3.resumeNativeSession).toBe(true)
+		}
+	})
+
+	it("emits native_harness_action_changed when a paused native tool action changes on recovery", async () => {
+		const storage = makeStorage()
+		const relay = makeNativeRelay({
+			session: "ses_action_changed",
+			storage,
+			record: { begin: async () => {}, settle: async () => {} },
+		})
+		let calls = 0
+		const tools: HarnessToolHost = {
+			list: async () => [{ name: "deploy", description: "Deploy", parameters: { type: "object" } }],
+			call: async () => {
+				calls += 1
+				return {
+					kind: "paused",
+					action: {
+						tool_use_id: calls === 1 ? "tu_1_1" : "tu_1_changed",
+						awaits: "confirmation",
+						name: "deploy",
+						mcp_server_name: "ops",
+						input: {},
+					},
+				}
+			},
+		}
+		const firstTurn: HarnessTurnRequest = {
+			harness: "claude-code",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "anthropic",
+			modelId: "claude-sonnet-4-6",
+			system: "Be concise.",
+			text: "Deploy now.",
+			unpublishedOperationIds: [],
+		}
+		const driver = openNativeHarness({
+			harness: "claude-code",
+			binding: {
+				format: "anthropic-messages",
+				provider: "anthropic",
+				endpoint: new URL("https://api.anthropic.test/v1/messages"),
+				model: "claude-sonnet-4-6",
+				headers: {},
+			},
+			pricing,
+			ctx: {
+				storage,
+				id: { name: "ses_action_changed" },
+				abort: () => {},
+				waitUntil: () => {},
+			} as unknown as WorkerObjectState,
+			first: firstTurn,
+			tools,
+			relay,
+			history: () => [],
+			restoreWorkspace: async () => true,
+			send: async () => ({ type: "tool_call", id: "call_1", name: "deploy", arguments: {} }),
+		})
+		const signal = new AbortController().signal
+		await driver.submit(firstTurn, signal)
+		expect((await driver.settle(firstTurn, signal))?.ok).toBe("paused")
+		const changed = await driver.settle(firstTurn, signal)
+		expect(changed).toMatchObject({
+			ok: false,
+			error: {
+				_tag: "TurnFailed",
+				error_type: "native_harness_action_changed",
+			},
+		})
 	})
 })

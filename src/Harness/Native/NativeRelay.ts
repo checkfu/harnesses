@@ -1,11 +1,8 @@
 import * as Equal from "effect/Equal"
 import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
-import { toolDeclarationsExceedBudget } from "../../Protocol/Limits.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import {
-	antigravityFunctionPrefix,
-	antigravityToolAliases,
 	NATIVE_RELAY_ORIGIN,
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_STEP_RECEIPT_HEADER,
@@ -19,12 +16,6 @@ import {
 	nativeToolAliases,
 	managedStepPrompt,
 } from "../../Protocol/Native.ts"
-import {
-	antigravityDisabledNativeTools,
-	claudeDisabledNativeTools,
-	codexDisabledNativeTools,
-	grokDisabledNativeTools,
-} from "../../Protocol/NativeToolAllowlists.ts"
 import type { NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
 import {
 	ProtocolError,
@@ -44,6 +35,7 @@ import type { NativeModelBinding, NativeModelScope } from "./NativeModel.ts"
 import { makeNativeChat } from "./NativeChat.ts"
 import type { NativeChatBinding } from "./NativeChat.ts"
 import { readNativeBody } from "./NativeBody.ts"
+import { NATIVE_HARNESS_SPECS } from "./NativeSpecs.ts"
 import type { RuntimeResponsePreview } from "../TurnPreviews.ts"
 
 type ObjectStorage = WorkerObjectState["storage"]
@@ -93,6 +85,7 @@ interface Lease {
 		}
 	>
 	readonly noteLatestToolResultId: (id: string) => void
+	readonly noteTranscriptAppended: () => void
 	readonly onInlineContinuationDispatch?: (toolResultId: string) => void
 	readonly recordObservedTool?: (tool: typeof NativeObservedTool.Type) => void
 	readonly tools: ReturnType<typeof nativeToolAliases>
@@ -257,28 +250,20 @@ export const makeNativeRelay = (options: {
 		open: (
 			lease: Omit<
 				Lease,
-				"token" | "fetchModel" | "tools" | "inlineMcpResults" | "noteLatestToolResultId"
+				| "token"
+				| "fetchModel"
+				| "tools"
+				| "inlineMcpResults"
+				| "noteLatestToolResultId"
+				| "noteTranscriptAppended"
 			>,
 		) => {
 			if (admitted !== undefined) {
 				throw new Error("The native engine already has an admitted step.")
 			}
+			const spec = NATIVE_HARNESS_SPECS[lease.step.harness]
 			const tools = nativeToolAliases(lease.step.tools)
-			const offered =
-				lease.step.harness === "grok-build"
-					? ["GetMcpTools", "CallMcpTool"]
-					: lease.step.harness === "antigravity"
-						? [
-								...antigravityToolAliases(lease.step.tools).map(
-									({ alias }) => antigravityFunctionPrefix + alias,
-								),
-								...(toolDeclarationsExceedBudget(lease.step.tools)
-									? ["call_mcp_tool", "read_resource"]
-									: []),
-							]
-						: tools.map(({ alias }) =>
-								lease.step.harness === "claude-code" ? `mcp__checkfu__${alias}` : alias,
-							)
+			const offered = spec.offeredToolNames(lease.step.tools, tools)
 			const names = new Set(lease.step.tools.length === 0 ? [] : offered)
 			const token = crypto.randomUUID()
 			let completed: RuntimeResponsePreview | undefined
@@ -287,23 +272,13 @@ export const makeNativeRelay = (options: {
 			let thinking: string | undefined
 			let credentialRejected = false
 			let imagesRejected = false
-			const g2Native =
-				(lease.step.harness === "claude-code" ||
-					lease.step.harness === "codex" ||
-					lease.step.harness === "grok-build" ||
-					lease.step.harness === "antigravity") &&
-				lease.step.nativeTools === true
+			let transcriptAppended = false
+			const g2Native = lease.step.nativeTools === true
 			const disabledNativeTools =
 				g2Native &&
 				lease.step.disabledBuiltins !== undefined &&
 				lease.step.disabledBuiltins.length > 0
-					? lease.step.harness === "claude-code"
-						? claudeDisabledNativeTools(lease.step.disabledBuiltins)
-						: lease.step.harness === "codex"
-							? codexDisabledNativeTools(lease.step.disabledBuiltins)
-							: lease.step.harness === "grok-build"
-								? grokDisabledNativeTools(lease.step.disabledBuiltins)
-								: antigravityDisabledNativeTools(lease.step.disabledBuiltins)
+					? spec.disabledNativeTools(lease.step.disabledBuiltins)
 					: undefined
 			const deduplicateResumedHistory =
 				lease.step.harness === "claude-code" && lease.step.resumeNativeSession === true
@@ -419,16 +394,7 @@ export const makeNativeRelay = (options: {
 			}
 			const fetchModel =
 				lease.binding.format === "chat-completions"
-					? makeNativeChat(
-							lease.binding,
-							scope,
-							lease.step.harness === "grok-build"
-								? "grok-build"
-								: lease.step.harness === "antigravity"
-									? "antigravity"
-									: false,
-							lease.step.effort,
-						)
+					? makeNativeChat(lease.binding, scope, spec.chatHarness ?? false, lease.step.effort)
 					: makeNativeModel(lease.binding, scope)
 			const current = {
 				...lease,
@@ -437,6 +403,9 @@ export const makeNativeRelay = (options: {
 				inlineMcpResults: new Map(),
 				noteLatestToolResultId: (id: string) => {
 					latestToolResultId = id
+				},
+				noteTranscriptAppended: () => {
+					transcriptAppended = true
 				},
 				fetchModel: async (request: Request) => {
 					if (imagesRejected) return new Response(null, { status: 422 })
@@ -451,6 +420,7 @@ export const makeNativeRelay = (options: {
 				thinking: () => thinking,
 				credentialRejected: () => credentialRejected,
 				imagesRejected: () => imagesRejected,
+				transcriptAppended: () => transcriptAppended,
 				previewOrigin: (text: string) =>
 					completed?.matches(text) === true ? completed.startedAt : undefined,
 				close: () => {
@@ -576,6 +546,9 @@ export const makeNativeRelay = (options: {
 						}
 					})
 					await storage.sync()
+					if (entries.length > 0) {
+						lease.noteTranscriptAppended()
+					}
 					return empty(204)
 				}
 				if (url.pathname === "/transcript/load") {

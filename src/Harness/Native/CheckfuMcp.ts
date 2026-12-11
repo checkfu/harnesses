@@ -82,6 +82,7 @@ export interface CheckfuMcpOptions {
 	readonly memory?: CheckfuMemoryBridge
 	readonly files?: CheckfuFilesBridge
 	readonly excludeNativeBuiltins?: boolean
+	readonly excludedBuiltins?: ReadonlySet<string>
 	readonly maxBodyBytes?: number
 }
 
@@ -309,6 +310,7 @@ const toMcpContent = (result: HarnessToolResult, truncated?: true) =>
 
 export const createCheckfuMcpHandler = (options: CheckfuMcpOptions) => {
 	const excludeBuiltins = options.excludeNativeBuiltins !== false
+	const excludedBuiltins = options.excludedBuiltins ?? NATIVE_BUILTIN_WORKSPACE_TOOLS
 	const empty = (status: number) => new Response(null, { status })
 
 	const listAllTools = async (
@@ -318,7 +320,7 @@ export const createCheckfuMcpHandler = (options: CheckfuMcpOptions) => {
 		const seen = new Set<string>()
 		const merged: Array<HarnessToolDeclaration> = []
 		for (const tool of hostTools) {
-			if (excludeBuiltins && NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name)) continue
+			if (excludeBuiltins && excludedBuiltins.has(tool.name)) continue
 			if (seen.has(tool.name)) continue
 			seen.add(tool.name)
 			merged.push(tool)
@@ -394,7 +396,7 @@ export const createCheckfuMcpHandler = (options: CheckfuMcpOptions) => {
 						: undefined
 				const rawCallId = metaToolUseId ?? crypto.randomUUID()
 
-				if (excludeBuiltins && NATIVE_BUILTIN_WORKSPACE_TOOLS.has(name)) {
+				if (excludeBuiltins && excludedBuiltins.has(name)) {
 					throw new ProtocolError(
 						ProtocolErrorCode.InvalidParams,
 						`Tool '${name}' is owned by the native harness, not Checkfu MCP.`,

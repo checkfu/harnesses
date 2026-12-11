@@ -1,4 +1,6 @@
 import * as Schema from "effect/Schema"
+import type { BuiltinTools } from "../Protocol/BuiltinTools.ts"
+import { builtinPermission } from "../Protocol/BuiltinTools.ts"
 import type {
 	HarnessWorkspaceNative,
 	HarnessWorkspaceNativeFs,
@@ -16,6 +18,52 @@ const SKIPPED_DIRS = new Set([".git", "node_modules", ".wrangler", ".alchemy"])
 
 /** Workerd-safe OpenCode native built-in tools retained when native mode is active. */
 export const OPENCODE_RETAINED_BUILTIN_TOOLS = new Set(["todowrite", "skill"])
+
+const OPENCODE_NATIVE_TO_BUILTIN: Readonly<Record<string, string>> = {
+	read: "read",
+	write: "write",
+	edit: "edit",
+	patch: "edit",
+	glob: "find",
+	grep: "grep",
+	shell: "bash",
+}
+
+const OPENCODE_NATIVE_TO_CHECKFU_TOOLS: Readonly<Record<string, ReadonlyArray<string>>> = {
+	read: ["read"],
+	write: ["write"],
+	edit: ["edit"],
+	patch: ["patch", "apply_patch", "edit"],
+	glob: ["glob", "find"],
+	grep: ["grep"],
+	shell: ["shell", "bash"],
+	webfetch: ["webfetch", "web_fetch"],
+	websearch: ["websearch", "web_search"],
+	todowrite: ["todowrite", "todo_write"],
+	skill: ["skill"],
+}
+
+export const isOpenCodeNativeToolAllowed = (
+	builtins: BuiltinTools | undefined,
+	toolName: string,
+): boolean => {
+	const mapped = OPENCODE_NATIVE_TO_BUILTIN[toolName]
+	return mapped === undefined || builtinPermission(builtins, mapped) === "allow"
+}
+
+export const openCodeReplacedCheckfuTools = (
+	activeNativeNames: ReadonlySet<string>,
+	retainedBuiltins: ReadonlySet<string>,
+): ReadonlySet<string> => {
+	const replaced = new Set<string>()
+	for (const name of [...activeNativeNames, ...retainedBuiltins]) {
+		replaced.add(name)
+		for (const alias of OPENCODE_NATIVE_TO_CHECKFU_TOOLS[name] ?? []) {
+			replaced.add(alias)
+		}
+	}
+	return replaced
+}
 
 /** OpenCode built-ins that are unsupported or superseded by Checkfu tools in workerd. */
 export const OPENCODE_UNSUPPORTED_BUILTIN_TOOLS = new Set([

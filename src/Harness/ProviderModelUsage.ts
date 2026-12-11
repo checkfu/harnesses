@@ -27,16 +27,31 @@ const encode = new TextEncoder()
 
 const catalogConfig = { env: {} }
 let catalog: ReturnType<typeof createProviderModels> | undefined
+export const MODEL_SPEND_REFUSAL_MESSAGE =
+	"Checkfu blocked this model request under the Session spend limit."
+
 export const modelSpendRefusalResponse = () =>
 	Response.json(
 		{
 			type: "error",
 			error: {
 				type: "permission_error",
-				message: "Checkfu blocked this model request under the Session spend limit.",
+				message: MODEL_SPEND_REFUSAL_MESSAGE,
 			},
 		},
 		{ status: 403, headers: { "x-should-retry": "false" } },
+	)
+
+export const rejectedCredentialResponse = () =>
+	Response.json(
+		{
+			type: "error",
+			error: {
+				type: "authentication_error",
+				message: "The model provider rejected the credential.",
+			},
+		},
+		{ status: 401, headers: { "x-should-retry": "false" } },
 	)
 
 export const providerModelPrice = (provider: string, model: string): ModelPricingSnapshot => {

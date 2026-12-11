@@ -11,11 +11,14 @@ import type { MutableModels } from "@earendil-works/pi-ai/models"
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream"
 import { expect, it } from "vitest"
 import { readFileSync } from "node:fs"
+import { ModelSpendRefused } from "../src/Pi/ModelUsageCalls.ts"
 import type { BeginUsageInput, SettleUsageInput } from "../src/Pi/ModelUsageCalls.ts"
 import { deferSavedTurnCompaction } from "../src/LegacyDiscovery/index.ts"
 import { recordModelRequests } from "../src/Pi/PiModelUsage.ts"
 import { requestCost, snapshotRequestPricing } from "../src/Pi/PiRequestPricing.ts"
+import { MODEL_SPEND_REFUSAL_MESSAGE } from "../src/Harness/ProviderModelUsage.ts"
 import { makeProviderUsageReceipts, unknownRequest } from "../src/Harness/ProviderUsageReceipts.ts"
+import { providerFailureOf } from "../src/Providers/ProviderFailures.ts"
 
 const config = { env: {} }
 const modelOf = (): Model<Api> => {
@@ -682,3 +685,36 @@ it.each(["interrupted", "replaced"] as const)(
 		})
 	},
 )
+
+it("preserves ModelSpendRefused as a non-retryable billing_error without settling", async () => {
+	const models = createProviderModels(config)
+	const model = modelOf()
+	let dispatched = 0
+	models.streamSimple = () => {
+		dispatched += 1
+		return createAssistantMessageEventStream()
+	}
+	let settled = 0
+	const guarded = recordModelRequests(
+		models,
+		"sess_spend_refused",
+		() => 1,
+		(entry) => modelPriceEvidence(config, entry),
+		{
+			begin: () => Promise.reject(new ModelSpendRefused({ reason: "budget_unavailable" })),
+			settle: async () => {
+				settled += 1
+			},
+		},
+	)
+	const refused = await guarded.completeSimple(model, { messages: [] })
+	expect(dispatched).toBe(0)
+	expect(settled).toBe(0)
+	expect(refused.stopReason).toBe("error")
+	expect(refused.errorMessage).toBe(MODEL_SPEND_REFUSAL_MESSAGE)
+	expect(providerFailureOf(refused)).toEqual({
+		error_type: "billing_error",
+		retryable: false,
+		message: MODEL_SPEND_REFUSAL_MESSAGE,
+	})
+})

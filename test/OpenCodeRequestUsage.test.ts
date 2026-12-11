@@ -691,3 +691,34 @@ it("routes non-model requests through egressFetch and fails closed when blockDef
 		globalFetch.mockRestore()
 	}
 })
+
+it("classifies upstream 401 auth rejections as credentialRejectedOf and short-circuits retries", async () => {
+	const storage = receiptStorage()
+	const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+	const fetcher = vi
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValue(
+			Response.json(
+				{ type: "error", error: { type: "authentication_error", message: "invalid api key" } },
+				{ status: 401 },
+			),
+		)
+	try {
+		const relay = transport(record, storage)
+		expect(relay.credentialRejectedOf(message)).toBe(false)
+		const firstRes = await relay.fetch(request())
+		expect(firstRes.status).toBe(401)
+		expect(firstRes.headers.get("x-should-retry")).toBe("false")
+		expect(relay.credentialRejectedOf(message)).toBe(true)
+		expect(relay.credentialRejectedOf("msg_turn-2")).toBe(false)
+
+		const retryRes = await relay.fetch(request())
+		expect(retryRes.status).toBe(401)
+		expect(retryRes.headers.get("x-should-retry")).toBe("false")
+		expect(fetcher).toHaveBeenCalledOnce()
+		expect(record.begin).toHaveBeenCalledOnce()
+		expect(record.settle).toHaveBeenCalledOnce()
+	} finally {
+		fetcher.mockRestore()
+	}
+})

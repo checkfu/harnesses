@@ -77,6 +77,7 @@ const native = {
 	crossTurnToolHistory: true,
 	images: { ...stepped.images, user: true, toolResult: true },
 	reasoningText: true,
+	outputCap: { kind: "model", maximumTokens: MAX_MODEL_OUTPUT_TOKENS },
 } as const
 
 const alternate = {

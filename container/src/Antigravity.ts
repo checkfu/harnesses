@@ -7,7 +7,8 @@ import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -45,6 +46,29 @@ class AntigravityProcessError extends Data.TaggedError("AntigravityProcessError"
 	readonly message: string
 }> {}
 
+const decodeObservedToolLine = Schema.decodeUnknownOption(Schema.fromJsonString(NativeObservedTool))
+const readObservedToolsFile = async (
+	filePath: string,
+): Promise<ReadonlyArray<typeof NativeObservedTool.Type>> => {
+	try {
+		const raw = await readFile(filePath, "utf8")
+		const seen = new Set<string>()
+		const entries: Array<typeof NativeObservedTool.Type> = []
+		for (const line of raw.split("\n")) {
+			const trimmed = line.trim()
+			if (trimmed === "") continue
+			const parsed = decodeObservedToolLine(trimmed)
+			if (parsed._tag === "Some" && !seen.has(parsed.value.id)) {
+				seen.add(parsed.value.id)
+				entries.push(parsed.value)
+			}
+		}
+		return entries
+	} catch {
+		return []
+	}
+}
+
 interface AntigravityInput {
 	readonly model: string
 	readonly model_url: string
@@ -65,6 +89,7 @@ interface AntigravityInput {
 	readonly skills_paths?: ReadonlyArray<string>
 	readonly observed_tool_url?: string
 	readonly observed_tool_token?: string
+	readonly observed_tools_path?: string
 }
 
 const runSdk = async (
@@ -218,82 +243,87 @@ export const runAntigravityStep = async (
 			...tool,
 			parameters: antigravityToolSchema(tool.parameters),
 		}))
-		let completedConversationId: string | undefined
-		let observedTools: ReadonlyArray<typeof NativeObservedTool.Type> = []
 		const canResume = step.results.length === 0 && conversationId !== undefined
+		let completedConversationId: string | undefined = canResume ? conversationId : undefined
+		let observedTools: ReadonlyArray<typeof NativeObservedTool.Type> = []
+		const observedToolsPath = join(persistentState, `.observed-${randomUUID()}.jsonl`)
 		const directPrompt = directManagedPrompt(step, conversationId !== undefined)
-		const outcome = await runManagedStep(
-			step,
-			signal,
-			async ({ instructions, prompt, mcp, signal }) => {
-				const ran = await runSdk(
-					step.python,
-					persistentState,
-					workspaceDir,
-					{
-						model: step.model,
-						model_url: step.modelUrl.href,
-						state_directory: persistentState,
-						save_directory: saveDir,
-						instructions: [
-							instructions,
-							lazyTools
-								? `Read a tool's input schema with read_resource on the checkfu server at ${toolSchemaUri}<tool-name>. If it returns schema_chunk, follow next_uri while needed. Then call it with call_mcp_tool.`
-								: undefined,
-							...(step.results.length > 0
-								? [
-										"The supplied completed tool calls are authoritative. Continue the task using those results.",
-									]
-								: []),
-						]
-							.filter(Boolean)
-							.join("\n\n"),
-						prompt,
-						...(step.images === undefined ? {} : { images: step.images }),
-						mcp_url: mcp.url,
-						mcp_token: mcp.token,
-						lazy_tools: lazyTools,
-						max_mcp_output_bytes: 65_536,
-						native_mode: true,
-						allow_web_search: allowWebSearch,
-						...disabledField,
-						...observedFields,
-						workspace_dir: workspaceDir,
-						...(canResume ? { conversation_id: conversationId } : {}),
-						...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),
-					},
-					signal,
-					step.env,
-				)
-				completedConversationId =
-					ran.conversation_id !== undefined && ran.conversation_id !== ""
-						? ran.conversation_id
-						: undefined
-				observedTools = ran.observed_tools ?? []
-				return ran.text
-			},
-			tools,
-			lazyTools,
-			{
-				...(observedToolRelay === undefined
-					? {}
-					: {
-							execute: (call, callSignal) =>
-								executeInlineCheckfuTool(observedToolRelay, call, callSignal),
-						}),
-				...(directPrompt === undefined ? {} : { prompt: directPrompt }),
-			},
-		)
-		if (outcome.type === "reply") {
+		try {
+			const outcome = await runManagedStep(
+				step,
+				signal,
+				async ({ instructions, prompt, mcp, signal }) => {
+					const ran = await runSdk(
+						step.python,
+						persistentState,
+						workspaceDir,
+						{
+							model: step.model,
+							model_url: step.modelUrl.href,
+							state_directory: persistentState,
+							save_directory: saveDir,
+							instructions: [
+								instructions,
+								lazyTools
+									? `Read a tool's input schema with read_resource on the checkfu server at ${toolSchemaUri}<tool-name>. If it returns schema_chunk, follow next_uri while needed. Then call it with call_mcp_tool.`
+									: undefined,
+								...(step.results.length > 0
+									? [
+											"The supplied completed tool calls are authoritative. Continue the task using those results.",
+										]
+									: []),
+							]
+								.filter(Boolean)
+								.join("\n\n"),
+							prompt,
+							...(step.images === undefined ? {} : { images: step.images }),
+							mcp_url: mcp.url,
+							mcp_token: mcp.token,
+							lazy_tools: lazyTools,
+							max_mcp_output_bytes: 65_536,
+							native_mode: true,
+							allow_web_search: allowWebSearch,
+							...disabledField,
+							...observedFields,
+							observed_tools_path: observedToolsPath,
+							workspace_dir: workspaceDir,
+							...(canResume ? { conversation_id: conversationId } : {}),
+							...(skillsPaths === undefined ? {} : { skills_paths: skillsPaths }),
+						},
+						signal,
+						step.env,
+					)
+					completedConversationId =
+						ran.conversation_id !== undefined && ran.conversation_id !== ""
+							? ran.conversation_id
+							: completedConversationId
+					observedTools = ran.observed_tools ?? []
+					return ran.text
+				},
+				tools,
+				lazyTools,
+				{
+					...(observedToolRelay === undefined
+						? {}
+						: {
+								execute: (call, callSignal) =>
+									executeInlineCheckfuTool(observedToolRelay, call, callSignal),
+							}),
+					...(directPrompt === undefined ? {} : { prompt: directPrompt }),
+				},
+			)
+			const reportedTools =
+				observedTools.length > 0 ? observedTools : await readObservedToolsFile(observedToolsPath)
 			return {
 				...outcome,
 				...(completedConversationId === undefined
 					? {}
 					: { antigravityConversationId: completedConversationId }),
-				...(observedTools.length > 0 ? { observedTools } : {}),
+				...(reportedTools.length > 0 ? { observedTools: reportedTools } : {}),
 			}
+		} finally {
+			await rm(observedToolsPath, { force: true }).catch(() => undefined)
 		}
-		return outcome
 	}
 
 	const home = await mkdtemp(join(tmpdir(), "checkfu-antigravity-"))

@@ -103,7 +103,7 @@ describe("Grok Build G2 model allowlist, C15 web_search gate, and persistent ses
 					model: "grok-4",
 					pricing,
 					history: [],
-					names: new Set(["CallMcpTool"]),
+					names: new Set(["CallMcpTool", "checkfu__deploy"]),
 					allowNativeTools: true,
 					allowWebSearch,
 					active: () => true,
@@ -133,6 +133,10 @@ describe("Grok Build G2 model allowlist, C15 web_search gate, and persistent ses
 					{
 						type: "function",
 						function: { name: "checkfu__deploy", parameters: { type: "object" } },
+					},
+					{
+						type: "function",
+						function: { name: "checkfu__evil", parameters: { type: "object" } },
 					},
 					{
 						type: "function",
@@ -279,5 +283,116 @@ describe("Grok Build G2 model allowlist, C15 web_search gate, and persistent ses
 			expect(step1.grokSessionId).toBeUndefined()
 			expect(step2.grokSessionId).toBe("grok_sess_persisted_99")
 		}
+	})
+
+	it("propagates disabled delete built-in on Grok and restricts checkfu__ tools via NativeRelay scope.names", async () => {
+		const storage = makeStorage()
+		const forwardedPayloads: Array<Schema.JsonObject> = []
+		const relay = makeNativeRelay({
+			session: "ses_grok_delete",
+			storage,
+			record: { begin: async () => {}, settle: async () => {} },
+		})
+		const sentSteps: Array<NativeStepDispatch> = []
+		const tools: HarnessToolHost = {
+			list: async () => [
+				{ name: "deploy", description: "Deploy", parameters: { type: "object" } },
+				{ name: "delete", description: "Delete", parameters: { type: "object" } },
+			],
+			call: async (_turn, call) => ({
+				kind: "result",
+				result: { isError: false, content: [{ type: "text", text: `ok:${call.name}` }] },
+			}),
+		}
+		const firstTurn: HarnessTurnRequest = {
+			harness: "grok-build",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "xai",
+			modelId: "grok-4",
+			system: "Policy test.",
+			text: "Test delete policy and strict Checkfu tool allowlist.",
+			builtins: { tools: { delete: { enabled: false } } },
+			unpublishedOperationIds: [],
+		}
+		const driver = openNativeHarness({
+			harness: "grok-build",
+			binding: {
+				format: "chat-completions",
+				provider: "xai",
+				endpoint: new URL("https://api.x.ai/v1/chat/completions"),
+				model: "grok-4",
+				headers: {},
+				fetch: async (input, init) => {
+					forwardedPayloads.push((await new Request(input, init).json()) as Schema.JsonObject)
+					return sseChat()
+				},
+			},
+			pricing,
+			ctx: {
+				storage,
+				id: { name: "ses_grok_delete" },
+				abort: () => {},
+				waitUntil: () => {},
+			} as unknown as WorkerObjectState,
+			first: firstTurn,
+			tools,
+			relay,
+			history: () => [],
+			restoreWorkspace: async () => true,
+			g2Native: { enabled: true, workspaceDir: "/workspace", allowWebSearch: false },
+			send: async (step) => {
+				sentSteps.push(step)
+				const res = await relay.fetch(
+					new Request(`${NATIVE_RELAY_ORIGIN}/v1/chat/completions`, {
+						method: "POST",
+						headers: {
+							authorization: `Bearer ${step.relayToken}`,
+							"content-type": "application/json",
+						},
+						body: JSON.stringify({
+							model: "grok-4",
+							stream: true,
+							messages: [{ role: "user", content: "hi" }],
+							tools: [
+								{ type: "function", function: { name: "Read", parameters: { type: "object" } } },
+								{ type: "function", function: { name: "Delete", parameters: { type: "object" } } },
+								{
+									type: "function",
+									function: { name: "DeleteFile", parameters: { type: "object" } },
+								},
+								{
+									type: "function",
+									function: { name: "delete_file", parameters: { type: "object" } },
+								},
+								{
+									type: "function",
+									function: { name: "checkfu__deploy", parameters: { type: "object" } },
+								},
+								{
+									type: "function",
+									function: { name: "checkfu__unadmitted", parameters: { type: "object" } },
+								},
+							],
+						}),
+					}),
+				)
+				expect(res.status).toBe(200)
+				await res.text()
+				return { type: "reply", text: "ok", grokSessionId: "grok_sess_1" }
+			},
+		})
+		const signal = new AbortController().signal
+		await driver.submit(firstTurn, signal)
+		expect((await driver.settle(firstTurn, signal))?.ok).toBe(true)
+
+		expect(sentSteps[0]?.disabledBuiltins).toEqual(["delete"])
+		expect(sentSteps[0]?.tools.map((t) => t.name)).toEqual(["deploy"])
+		const forwarded = (
+			forwardedPayloads[0]!["tools"] as ReadonlyArray<{
+				readonly function: { readonly name: string }
+			}>
+		).map((t) => t.function.name)
+		expect(forwarded).toEqual(["Read", "checkfu__deploy"])
 	})
 })

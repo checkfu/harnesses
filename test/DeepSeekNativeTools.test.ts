@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { openDeepSeek } from "../src/Harness/DeepSeek/DeepSeek.ts"
 import { makeDeepSeekReceipts } from "../src/Harness/DeepSeek/RequestUsage.ts"
+import { MODEL_SPEND_REFUSAL_MESSAGE } from "../src/Harness/ProviderModelUsage.ts"
+import { ModelSpendRefused } from "../src/Pi/ModelUsageCalls.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 import type { HarnessWorkspaceNativeFs } from "../src/Workspace/Host.ts"
 
@@ -275,5 +277,187 @@ describe("DeepSeek harness adapter with native tools", () => {
 				"save_artifact",
 			]),
 		)
+	})
+
+	it("preserves Checkfu ls/delete and respects per-turn request.builtins changes across turns", async () => {
+		const storage = createMemoryStorage()
+		const fs = createMemoryFs({ "/workspace/readme.txt": "hello" })
+		const advertised: Array<ReadonlyArray<string>> = []
+		const checkfuCalls: Array<string> = []
+
+		let step = 0
+		const modelFetch: typeof fetch = async (_input, init) => {
+			const body = JSON.parse(String(init?.body ?? "{}")) as {
+				tools?: ReadonlyArray<{ name: string }>
+			}
+			advertised.push((body.tools ?? []).map((t) => t.name).sort())
+			step += 1
+			if (step === 2) {
+				// Turn 2: invoke Checkfu's always_ask write tool.
+				return toolCallTurn([
+					{ id: "c_write_ask", name: "write", input: { path: "note.txt", content: "ok" } },
+				])
+			}
+			return textTurn(`done:${step}`)
+		}
+
+		const first: HarnessTurnRequest = {
+			harness: "deepseek",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "deepseek",
+			modelId: "deepseek-chat",
+			system: "Be concise.",
+			text: "Turn 1",
+			unpublishedOperationIds: [],
+		}
+		const receipts = makeDeepSeekReceipts(storage, {
+			begin: async () => {},
+			settle: async () => {},
+		})
+		const driver = await openDeepSeek({
+			ctx: { storage },
+			first,
+			native: {
+				cwd: "/workspace",
+				fs,
+				shell: {
+					exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+				},
+			},
+			tools: {
+				list: async (req) => [
+					{
+						name: "ls",
+						description: "List dir",
+						parameters: { type: "object" as const, properties: {} },
+					},
+					{
+						name: "delete",
+						description: "Delete file",
+						parameters: { type: "object" as const, properties: {} },
+					},
+					{
+						name: "read",
+						description: "Read",
+						parameters: { type: "object" as const, properties: {} },
+					},
+					{
+						name: "write",
+						description: "Checkfu write",
+						parameters: { type: "object" as const, properties: {} },
+					},
+					...(req.builtins?.tools?.["bash"]?.enabled === false
+						? []
+						: [
+								{
+									name: "bash",
+									description: "Checkfu bash",
+									parameters: { type: "object" as const, properties: {} },
+								},
+							]),
+				],
+				call: async (_request, call) => {
+					checkfuCalls.push(call.name)
+					return {
+						kind: "result",
+						result: { isError: false, content: [{ type: "text", text: `checkfu:${call.name}` }] },
+					}
+				},
+			},
+			recoverTool: async () => undefined,
+			toolLimitReached: () => false,
+			apiKey: "sk-test",
+			baseUrl: "https://api.deepseek.test",
+			modelFetch,
+			usage: { session: "ses_ds_policy", receipts },
+		})
+
+		const signal = new AbortController().signal
+		// Turn 1: bash allowed, ls and delete preserved alongside native tools.
+		await driver.submit(first, signal)
+		expect((await driver.settle(first, signal))?.ok).toBe(true)
+		expect(advertised[0]).toContain("bash")
+		expect(advertised[0]).toContain("ls")
+		expect(advertised[0]).toContain("delete")
+
+		// Turn 2: bash disabled, write switched to always_ask -> native bash omitted, Checkfu write runs!
+		const second: HarnessTurnRequest = {
+			...first,
+			operationId: "turn:2",
+			turn: 2,
+			text: "Turn 2",
+			builtins: {
+				tools: {
+					bash: { enabled: false },
+					write: { policy: "always_ask" },
+				},
+			},
+		}
+		await driver.submit(second, signal)
+		expect((await driver.settle(second, signal))?.ok).toBe(true)
+		expect(advertised[1]).not.toContain("bash")
+		expect(advertised[1]).toContain("write")
+		expect(advertised[1]).toContain("ls")
+		expect(checkfuCalls).toEqual(["write"])
+
+		// Turn 3: bash re-enabled -> native bash reappears without reopening session!
+		const third: HarnessTurnRequest = {
+			...first,
+			operationId: "turn:3",
+			turn: 3,
+			text: "Turn 3",
+			builtins: { tools: { bash: { enabled: true } } },
+		}
+		await driver.submit(third, signal)
+		expect((await driver.settle(third, signal))?.ok).toBe(true)
+		expect(advertised[3]).toContain("bash")
+	})
+
+	it("does not misclassify ModelSpendRefused 403 as model_credential_rejected in DeepSeek", async () => {
+		const storage = createMemoryStorage()
+		const first: HarnessTurnRequest = {
+			harness: "deepseek",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "deepseek",
+			modelId: "deepseek-chat",
+			system: "Be concise.",
+			text: "Blocked by spend limit.",
+			unpublishedOperationIds: [],
+		}
+		const receipts = makeDeepSeekReceipts(storage, {
+			begin: async () => {
+				throw new ModelSpendRefused({ reason: "budget_unavailable" })
+			},
+			settle: async () => {},
+		})
+		const driver = await openDeepSeek({
+			ctx: { storage },
+			first,
+			tools: {
+				list: async () => [],
+				call: async () => ({ kind: "result", result: { isError: false, content: [] } }),
+			},
+			recoverTool: async () => undefined,
+			toolLimitReached: () => false,
+			apiKey: "sk-test",
+			baseUrl: "https://api.deepseek.test",
+			modelFetch: async () => {
+				throw new Error("Upstream fetch should not run when spend is refused.")
+			},
+			usage: { session: "ses_ds_budget", receipts },
+		})
+		const signal = new AbortController().signal
+		await driver.submit(first, signal)
+		const settled = await driver.settle(first, signal)
+		expect(settled).toMatchObject({
+			ok: false,
+			error: {
+				_tag: "TurnFailed",
+				error_type: "deepseek_turn_failed",
+				message: MODEL_SPEND_REFUSAL_MESSAGE,
+			},
+		})
 	})
 })
