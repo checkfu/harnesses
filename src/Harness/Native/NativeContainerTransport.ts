@@ -1,8 +1,4 @@
-import type {
-	AbortSignal as WorkerdAbortSignal,
-	Container,
-	DurableObjectStorage,
-} from "@cloudflare/workers-types"
+import type { Container, DurableObjectStorage } from "@cloudflare/workers-types"
 import {
 	MAX_NATIVE_CAPABILITIES_BYTES,
 	MAX_NATIVE_REQUEST_BYTES,
@@ -34,6 +30,7 @@ import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import { readNativeBody } from "./NativeBody.ts"
+import { fromWorkersResponse, toWorkersSignal } from "./WorkersBoundary.ts"
 import { toolDeclarationsExceedBudget } from "../../Protocol/Limits.ts"
 
 export class NativeContainerUnavailable extends Data.TaggedError("NativeContainerUnavailable")<{
@@ -50,7 +47,7 @@ const machineTokenKey = "native-machine-token"
 const machineIdleMs = 30_000
 const activeIdleMs = 180_000
 const reattachPollWaitMs = 60_000
-const abortRequestTimeoutMs = 5_000
+const abortRequestTimeoutMs = 5000
 const limit = new TextEncoder()
 const encodeStep = Schema.encodeSync(Schema.fromJsonString(NativeStepRequest))
 const encodeWireStep = Schema.encodeSync(Schema.fromJsonString(NativeStepWireRequest))
@@ -86,6 +83,23 @@ interface NativeMachine<E, R> {
 	) => Effect.Effect<Response, NativeContainerUnavailable | E, R>
 }
 
+const decodeResponseResult = (
+	response: Response,
+	protocol: typeof NATIVE_STEP_PROTOCOL | undefined,
+) =>
+	Effect.gen(function* () {
+		const text = yield* Effect.tryPromise({
+			try: () => response.text(),
+			catch: () => new NativeContainerUnavailable({ reason: "response_invalid" }),
+		})
+		const { protocol: echoedProtocol, ...result } = yield* decodeStep(text).pipe(
+			Effect.mapError(() => new NativeContainerUnavailable({ reason: "response_invalid" })),
+		)
+		if (echoedProtocol !== protocol) {
+			return yield* new NativeContainerUnavailable({ reason: "response_invalid" })
+		}
+		return result
+	})
 export const makeNativeTransport = <E, R>(
 	machine: NativeMachine<E, R>,
 ): Effect.Effect<NativeContainer<E, R>> =>
@@ -122,20 +136,26 @@ export const makeNativeTransport = <E, R>(
 		const negotiate = (token: string) =>
 			Effect.gen(function* () {
 				yield* machine.idle(activeIdleMs)
-				if (negotiated?.token === token) return negotiated
+				if (negotiated?.token === token) {
+					return negotiated
+				}
 				const response = yield* machine.capabilities(token)
 				if (response.status === 404) {
 					negotiated = { token, protocol: undefined, features: new Set() }
 					return negotiated
 				}
-				if (response.status !== 200) return yield* protocolUnavailable()
+				if (response.status !== 200) {
+					return yield* protocolUnavailable()
+				}
 
 				const body = yield* Effect.tryPromise({
 					try: (signal) => readNativeBody(response, signal, MAX_NATIVE_CAPABILITIES_BYTES),
 					catch: protocolUnavailable,
 				})
 				const capabilities = Option.getOrUndefined(decodeCapabilities(body))
-				if (capabilities === undefined) return yield* protocolUnavailable()
+				if (capabilities === undefined) {
+					return yield* protocolUnavailable()
+				}
 				const [minimum, maximum] = capabilities.protocol
 				if (NATIVE_STEP_PROTOCOL < minimum || NATIVE_STEP_PROTOCOL > maximum) {
 					return yield* protocolUnavailable()
@@ -175,12 +195,14 @@ export const makeNativeTransport = <E, R>(
 						: `http://engine/abort?stepId=${encodeURIComponent(stepId)}`
 				yield* Effect.tryPromise({
 					try: async () => {
-						const res = (await container.getTcpPort(NATIVE_HARNESS_PORT).fetch(url, {
-							method: "POST",
-							headers: { authorization: `Bearer ${retained}` },
-							redirect: "manual",
-							signal: AbortSignal.timeout(abortRequestTimeoutMs) as unknown as WorkerdAbortSignal,
-						})) as unknown as Response
+						const res = fromWorkersResponse(
+							await container.getTcpPort(NATIVE_HARNESS_PORT).fetch(url, {
+								method: "POST",
+								headers: { authorization: `Bearer ${retained}` },
+								redirect: "manual",
+								signal: toWorkersSignal(AbortSignal.timeout(abortRequestTimeoutMs)),
+							}),
+						)
 						await res.body?.cancel().catch(() => undefined)
 					},
 					catch: () => undefined,
@@ -200,29 +222,13 @@ export const makeNativeTransport = <E, R>(
 				}
 			}).pipe(Semaphore.withPermits(startup, 1))
 
-		const decodeResponseResult = (
-			response: Response,
-			protocol: typeof NATIVE_STEP_PROTOCOL | undefined,
-		) =>
-			Effect.gen(function* () {
-				const text = yield* Effect.tryPromise({
-					try: () => response.text(),
-					catch: () => new NativeContainerUnavailable({ reason: "response_invalid" }),
-				})
-				const { protocol: echoedProtocol, ...result } = yield* decodeStep(text).pipe(
-					Effect.mapError(() => new NativeContainerUnavailable({ reason: "response_invalid" })),
-				)
-				if (echoedProtocol !== protocol) {
-					return yield* new NativeContainerUnavailable({ reason: "response_invalid" })
-				}
-				return result
-			})
-
 		return {
 			step: (request: NativeStepDispatch) =>
 				Effect.gen(function* () {
 					const step = { ...request }
-					if (step.images?.length === 0) delete step.images
+					if (step.images?.length === 0) {
+						delete step.images
+					}
 					const legacyBody = encodeStep(step)
 					if (limit.encode(legacyBody).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
@@ -251,21 +257,23 @@ export const makeNativeTransport = <E, R>(
 					// Alchemy retries port fetches, so submit through the native port exactly once.
 					const response = yield* Effect.tryPromise({
 						try: async (signal) =>
-							(await container.getTcpPort(NATIVE_HARNESS_PORT).fetch("http://engine/step", {
-								method: "POST",
-								headers: {
-									authorization: `Bearer ${token}`,
-									"content-type": "application/json",
-									...(receiptToken === undefined
-										? {}
-										: { [NATIVE_STEP_RECEIPT_HEADER]: receiptToken }),
-									...(stepId === undefined ? {} : { [NATIVE_STEP_ID_HEADER]: stepId }),
-									...(lazyAntigravity ? { [NATIVE_ANTIGRAVITY_LAZY_HEADER]: "1" } : {}),
-								},
-								body,
-								redirect: "manual",
-								signal: signal as unknown as WorkerdAbortSignal,
-							})) as unknown as Response,
+							fromWorkersResponse(
+								await container.getTcpPort(NATIVE_HARNESS_PORT).fetch("http://engine/step", {
+									method: "POST",
+									headers: {
+										authorization: `Bearer ${token}`,
+										"content-type": "application/json",
+										...(receiptToken === undefined
+											? {}
+											: { [NATIVE_STEP_RECEIPT_HEADER]: receiptToken }),
+										...(stepId === undefined ? {} : { [NATIVE_STEP_ID_HEADER]: stepId }),
+										...(lazyAntigravity ? { [NATIVE_ANTIGRAVITY_LAZY_HEADER]: "1" } : {}),
+									},
+									body,
+									redirect: "manual",
+									signal: toWorkersSignal(signal),
+								}),
+							),
 						catch: () => new NativeContainerUnavailable({ reason: "step_refused" }),
 					})
 					if (response.status !== 200) {
@@ -306,12 +314,14 @@ export const makeNativeTransport = <E, R>(
 							yield* Effect.ignore(machine.idle(activeIdleMs))
 							const response = yield* Effect.tryPromise({
 								try: async (signal) =>
-									(await container.getTcpPort(NATIVE_HARNESS_PORT).fetch(pollUrl, {
-										method: "GET",
-										headers: { authorization: `Bearer ${token}` },
-										redirect: "manual",
-										signal: signal as unknown as WorkerdAbortSignal,
-									})) as unknown as Response,
+									fromWorkersResponse(
+										await container.getTcpPort(NATIVE_HARNESS_PORT).fetch(pollUrl, {
+											method: "GET",
+											headers: { authorization: `Bearer ${token}` },
+											redirect: "manual",
+											signal: toWorkersSignal(signal),
+										}),
+									),
 								catch: () => new NativeContainerUnavailable({ reason: "step_refused" }),
 							})
 							if (response.status === 202) {

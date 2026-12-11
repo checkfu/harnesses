@@ -13,8 +13,10 @@ import {
 	OPENAI_COMPLETIONS_COMPATS,
 	OPENAI_RESPONSES_COMPATS,
 	THINKING_LEVEL_MAPS,
-	type IndexedInputLimits,
-	type IndexedThinkingLevelMap,
+} from "./CatalogCapabilities.generated.ts"
+import type {
+	IndexedInputLimits,
+	IndexedThinkingLevelMap,
 } from "./CatalogCapabilities.generated.ts"
 import type { CatalogIndexEntry } from "./CatalogIndex.ts"
 import type { WireFormat } from "./Types.ts"

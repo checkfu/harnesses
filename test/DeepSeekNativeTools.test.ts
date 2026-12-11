@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import type * as Schema from "effect/Schema"
 import { openDeepSeek } from "../src/Harness/DeepSeek/DeepSeek.ts"
 import { makeDeepSeekReceipts } from "../src/Harness/DeepSeek/RequestUsage.ts"
 import { MODEL_SPEND_REFUSAL_MESSAGE } from "../src/Harness/ProviderModelUsage.ts"
@@ -41,13 +42,16 @@ const createMemoryFs = (initial: Record<string, string>): HarnessWorkspaceNative
 		root: "/workspace",
 		stat: async (path) => {
 			const data = files.get(path)
-			if (data !== undefined)
+			if (data !== undefined) {
 				return { type: "file", size: data.byteLength, version: `v:${data.byteLength}` }
+			}
 			return isDir(path) ? { type: "directory", version: "dir" } : undefined
 		},
 		readBytes: async (path) => {
 			const data = files.get(path)
-			if (data === undefined) throw new Error(`ENOENT: ${path}`)
+			if (data === undefined) {
+				throw new Error(`ENOENT: ${path}`)
+			}
 			return data
 		},
 		writeBytes: async (path, bytes) => {
@@ -60,14 +64,18 @@ const createMemoryFs = (initial: Record<string, string>): HarnessWorkspaceNative
 			const prefix = dir === "/" ? "/" : `${dir}/`
 			const seen = new Map<string, { name: string; type: "file" | "directory"; size?: number }>()
 			for (const [key, data] of files) {
-				if (!key.startsWith(prefix)) continue
+				if (!key.startsWith(prefix)) {
+					continue
+				}
 				const rest = key.slice(prefix.length)
 				const slash = rest.indexOf("/")
 				if (slash === -1) {
 					seen.set(rest, { name: rest, type: "file", size: data.byteLength })
 				} else {
 					const name = rest.slice(0, slash)
-					if (!seen.has(name)) seen.set(name, { name, type: "directory" })
+					if (!seen.has(name)) {
+						seen.set(name, { name, type: "directory" })
+					}
 				}
 			}
 			return [...seen.values()]
@@ -82,7 +90,7 @@ const sseResponse = (chunks: ReadonlyArray<string>) =>
 	})
 
 const toolCallTurn = (
-	calls: ReadonlyArray<{ id: string; name: string; input: Record<string, unknown> }>,
+	calls: ReadonlyArray<{ id: string; name: string; input: Schema.JsonObject }>,
 ) =>
 	sseResponse([
 		`event: message_start\ndata: ${JSON.stringify({

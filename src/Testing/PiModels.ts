@@ -12,7 +12,7 @@ export const extractSystemText = (context: TranscriptContext): string =>
 			const base = typeof msg.content === "string" ? msg.content : ""
 			const sections =
 				"sections" in msg && typeof msg.sections === "object" && msg.sections !== null
-					? Object.values(msg.sections as Record<string, string>).join("\n")
+					? Object.values(msg.sections).join("\n")
 					: ""
 			return [base, sections].filter((s) => s.length > 0).join("\n")
 		})

@@ -6,7 +6,8 @@ import {
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import type { SteppedHarnessContext, StepRequest } from "./SteppedHarness.ts"
-import { turnOperationId, type HarnessTurnRequest } from "./TurnContract.ts"
+import { turnOperationId } from "./TurnContract.ts"
+import type { HarnessTurnRequest } from "./TurnContract.ts"
 
 const encoder = new TextEncoder()
 const maxHistoryBytes = 128 * 1024
@@ -70,7 +71,9 @@ export const boundedStepHistory = (
 			assistant: truncateText(exchange.assistant, MAX_MESSAGE_TEXT_LENGTH),
 		}
 		const textBytes = bytes(bounded)
-		if (size + textBytes > maxHistoryBytes) break
+		if (size + textBytes > maxHistoryBytes) {
+			break
+		}
 		const allowed = published.find(
 			({ turn, user, assistant }) =>
 				turn === exchange.turn &&
@@ -119,7 +122,9 @@ export const rememberToolHistory = (
 		...result,
 		...(content?.some(({ type }) => type === "image") ? { truncated: true as const } : {}),
 	}))
-	if (toolResults.length === 0) return
+	if (toolResults.length === 0) {
+		return
+	}
 
 	const entry = {
 		turn,
@@ -128,15 +133,21 @@ export const rememberToolHistory = (
 		toolResults,
 	}
 	let size = bytes(entry) + 2
-	if (size > maxHistoryBytes) return
+	if (size > maxHistoryBytes) {
+		return
+	}
 
-	const kept: ToolHistory[] = [entry]
+	const kept: Array<ToolHistory> = [entry]
 	for (const previous of readHistory(storage)
 		.slice(-(MAX_CUSTOM_HARNESS_HISTORY_EXCHANGES - 1))
 		.toReversed()) {
-		if (previous.turn === turn) continue
+		if (previous.turn === turn) {
+			continue
+		}
 		size += bytes(previous)
-		if (size > maxHistoryBytes) break
+		if (size > maxHistoryBytes) {
+			break
+		}
 		kept.push(previous)
 	}
 	storage.put(historyKey, kept.reverse())

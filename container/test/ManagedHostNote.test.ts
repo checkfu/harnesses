@@ -3,7 +3,7 @@ import { it } from "node:test"
 import { assertManagedPrompt, decodeChatRequest, managedHostNote } from "./ManagedHostNote.ts"
 
 for (const wrapper of ["USER_REQUEST", "user_query"] as const) {
-	it(`requires the committed result in the managed ${wrapper} user prompt`, () => {
+	await it(`requires the committed result in the managed ${wrapper} user prompt`, () => {
 		const task = "Look up order 42."
 		const result = managedHostNote(
 			{ id: "call-42", name: "read", arguments: { order: "42" } },

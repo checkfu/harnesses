@@ -5,7 +5,9 @@ export const readBoundedBody = async (
 	maximumBytes: number,
 ) => {
 	const reader = message.body?.getReader()
-	if (reader === undefined) return { text: "", bytes: 0 }
+	if (reader === undefined) {
+		return { text: "", bytes: 0 }
+	}
 	const cancel = () => {
 		void reader.cancel().catch(() => undefined)
 	}
@@ -18,9 +20,13 @@ export const readBoundedBody = async (
 		for (;;) {
 			const chunk = await reader.read()
 			signal.throwIfAborted()
-			if (chunk.done) return { text: text + decoder.decode(), bytes }
+			if (chunk.done) {
+				return { text: text + decoder.decode(), bytes }
+			}
 			bytes += chunk.value.byteLength
-			if (bytes > maximumBytes) return null
+			if (bytes > maximumBytes) {
+				return null
+			}
 			text += decoder.decode(chunk.value, { stream: true })
 		}
 	} finally {

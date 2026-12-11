@@ -116,8 +116,12 @@ const NATIVE_HARNESS_SPEC_LIST: ReadonlyArray<NativeHarnessSpec> =
 export const resolveNativeChatHarness = (
 	harness: boolean | VendorHarness | undefined,
 ): VendorHarness | undefined => {
-	if (harness === true) return "grok-build"
-	if (harness === false || harness === undefined) return undefined
+	if (harness === true) {
+		return "grok-build"
+	}
+	if (harness === false || harness === undefined) {
+		return undefined
+	}
 	return harness
 }
 

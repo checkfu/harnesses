@@ -36,7 +36,9 @@ export class Session extends DurableObject {
 
 	async reply(turn, text) {
 		const session = await this.#session
-		if (session === null) throw new Error("The custom harness is not configured.")
+		if (session === null) {
+			throw new Error("The custom harness is not configured.")
+		}
 		return Effect.runPromise(
 			session.runTurn({
 				...sessionTurn(turn, text, "custom", this.env.MODEL_ID),
@@ -46,13 +48,17 @@ export class Session extends DurableObject {
 	}
 
 	async answer(turn, toolUseId, allow) {
-		if (this.#session === null) return new Response("Approval not found.", { status: 404 })
+		if (this.#session === null) {
+			return new Response("Approval not found.", { status: 404 })
+		}
 		return answerReport(this.#session, turn, toolUseId, allow)
 	}
 
 	async alarm(info) {
 		const session = await this.#session
-		if (session !== null) await Effect.runPromise(session.alarm(info))
+		if (session !== null) {
+			await Effect.runPromise(session.alarm(info))
+		}
 	}
 }
 

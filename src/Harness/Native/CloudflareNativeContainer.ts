@@ -14,16 +14,9 @@ import {
 	protocolUnavailable,
 } from "./NativeContainerTransport.ts"
 import type { NativeStepDispatch, NativeStepResult } from "../../Protocol/Native.ts"
+import { fromWorkersResponse, fromWorkersSignal, toWorkersSignal } from "./WorkersBoundary.ts"
 
-/** Create one adapter per Durable Object and submit one admitted step at a time. */
-export const makeCloudflareNativeContainer = (options: {
-	readonly storage: Pick<DurableObjectStorage, "kv">
-	readonly container: Container
-	readonly egress: Fetcher
-	/** Select an image from container.images for durable_object scheduling. Omit for default. */
-	readonly image?: string
-	readonly instance?: ContainerStartupOptions["instance"]
-}): {
+export interface CloudflareNativeContainer {
 	readonly step: (
 		request: NativeStepDispatch,
 		signal?: WorkerdAbortSignal,
@@ -34,9 +27,20 @@ export const makeCloudflareNativeContainer = (options: {
 		signal?: WorkerdAbortSignal,
 	) => Promise<NativeStepResult | "missing">
 	readonly abort: (stepId?: string, signal?: WorkerdAbortSignal) => Promise<void>
-} => {
+}
+
+const platformFailure = () => new NativeContainerUnavailable({ reason: "startup_failed" })
+
+/** Create one adapter per Durable Object and submit one admitted step at a time. */
+export const makeCloudflareNativeContainer = (options: {
+	readonly storage: Pick<DurableObjectStorage, "kv">
+	readonly container: Container
+	readonly egress: Fetcher
+	/** Select an image from container.images for durable_object scheduling. Omit for default. */
+	readonly image?: string
+	readonly instance?: ContainerStartupOptions["instance"]
+}): CloudflareNativeContainer => {
 	const { storage, container, egress, image, instance } = options
-	const platformFailure = () => new NativeContainerUnavailable({ reason: "startup_failed" })
 	const transport = Effect.runPromise(
 		makeNativeTransport({
 			storage,
@@ -64,14 +68,13 @@ export const makeCloudflareNativeContainer = (options: {
 			capabilities: (token) =>
 				Effect.tryPromise({
 					try: async (signal) =>
-						(await container.getTcpPort(NATIVE_HARNESS_PORT).fetch("http://engine/capabilities", {
-							headers: { authorization: `Bearer ${token}` },
-							redirect: "manual",
-							signal: AbortSignal.any([
-								signal,
-								AbortSignal.timeout(1000),
-							]) as unknown as WorkerdAbortSignal,
-						})) as unknown as Response,
+						fromWorkersResponse(
+							await container.getTcpPort(NATIVE_HARNESS_PORT).fetch("http://engine/capabilities", {
+								headers: { authorization: `Bearer ${token}` },
+								redirect: "manual",
+								signal: toWorkersSignal(AbortSignal.any([signal, AbortSignal.timeout(1000)])),
+							}),
+						),
 					catch: protocolUnavailable,
 				}).pipe(
 					Effect.retry({ times: 99, schedule: Schedule.spaced("200 millis") }),
@@ -86,17 +89,17 @@ export const makeCloudflareNativeContainer = (options: {
 		step: async (request, signal) =>
 			Effect.runPromise(
 				(await transport).step(request),
-				signal === undefined ? {} : { signal: signal as unknown as AbortSignal },
+				signal === undefined ? {} : { signal: fromWorkersSignal(signal) },
 			),
 		reattach: async (stepId, request, signal) =>
 			Effect.runPromise(
 				(await transport).reattach(stepId, request),
-				signal === undefined ? {} : { signal: signal as unknown as AbortSignal },
+				signal === undefined ? {} : { signal: fromWorkersSignal(signal) },
 			),
 		abort: async (stepId, signal) =>
 			Effect.runPromise(
 				(await transport).abort(stepId),
-				signal === undefined ? {} : { signal: signal as unknown as AbortSignal },
+				signal === undefined ? {} : { signal: fromWorkersSignal(signal) },
 			),
 	}
 }

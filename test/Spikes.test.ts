@@ -1,15 +1,15 @@
 import { describe, expect, it } from "@effect/vitest"
+import type * as Schema from "effect/Schema"
 import { readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { join } from "node:path"
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+const root = join(import.meta.dirname, "..")
 
 describe("Phase 1 spikes (S4 DeepSeek, S5 OpenCode)", () => {
 	it("Spike S5: @opencode/sdk exposes workerd and workerd/effect profiles with workspaceProviders", () => {
 		const sdkRoot = join(root, "node_modules/@opencode/sdk")
 		const pkg = JSON.parse(readFileSync(join(sdkRoot, "package.json"), "utf8")) as {
-			readonly exports?: Readonly<Record<string, unknown>>
+			readonly exports?: Schema.JsonObject
 		}
 		expect(pkg.exports).toHaveProperty("./workerd")
 		expect(pkg.exports).toHaveProperty("./workerd/effect")
@@ -22,7 +22,7 @@ describe("Phase 1 spikes (S4 DeepSeek, S5 OpenCode)", () => {
 	it("Spike S4: @checkfu/deepseek-durable-objects exposes engine, harness, and transport entry points", () => {
 		const dsRoot = join(root, "node_modules/@checkfu/deepseek-durable-objects")
 		const pkg = JSON.parse(readFileSync(join(dsRoot, "package.json"), "utf8")) as {
-			readonly exports?: Readonly<Record<string, unknown>>
+			readonly exports?: Schema.JsonObject
 		}
 		expect(pkg.exports).toHaveProperty(".")
 		expect(pkg.exports).toHaveProperty("./harness")

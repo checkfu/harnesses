@@ -124,7 +124,9 @@ const checkTerminal = (outcome, scenario, wire, label) => {
 
 const hasBlockedToolEvent = (outcome, scenario, label) => {
 	const events = outcome.tool_events ?? []
-	if (events.length === 0) return false
+	if (events.length === 0) {
+		return false
+	}
 	assert.equal(events.length, 2, label)
 	const [use, result] = events
 	assert.equal(use.type, "tool_use", label)
@@ -138,9 +140,10 @@ const hasBlockedToolEvent = (outcome, scenario, label) => {
 	return true
 }
 
+const key = (harness, scenario) => `${harness}.${scenario.id}`
+
 export const makeApprovalConformance = () => {
 	const observed = new Map()
-	const key = (harness, scenario) => `${harness}.${scenario.id}`
 	const transcript = (harness, scenario) => observed.get(key(harness, scenario)) ?? []
 	return {
 		fetch: (harness, request) =>
@@ -164,7 +167,9 @@ export const makeApprovalConformance = () => {
 			const gaps = []
 			for (const harness of durableHarnesses) {
 				for (const scenario of cases) {
-					if (scenario.harness !== undefined && scenario.harness !== harness) continue
+					if (scenario.harness !== undefined && scenario.harness !== harness) {
+						continue
+					}
 					const path = conformancePath(harness, scenario.id)
 					const label = key(harness, scenario)
 					const turn = { ...conformanceTurn(harness, 1, prompt(scenario)), ...toolConfig(scenario) }
@@ -187,7 +192,9 @@ export const makeApprovalConformance = () => {
 					assert.equal(call.name, scenario.tool.name, label)
 					assert.equal(call.awaits, scenario.answer.type, label)
 					assert.deepEqual(call.input, scenario.tool.input, label)
-					if (scenario.tool === read) assert.equal(call.mcp_server_name, "builtin", label)
+					if (scenario.tool === read) {
+						assert.equal(call.mcp_server_name, "builtin", label)
+					}
 					parked.push({ path, label, turn, scenario, outcome, call, wire, executions })
 				}
 			}
@@ -206,7 +213,9 @@ export const makeApprovalConformance = () => {
 					"delivered",
 					label,
 				)
-				if (scenario.image) await restart()
+				if (scenario.image) {
+					await restart()
+				}
 				const terminal = await post(`${path}/recover`, { ...recover, segment: 2 })
 				checkTerminal(terminal, scenario, wire(), label)
 				const [result, ...duplicateResults] = (terminal.tool_events ?? []).filter(
@@ -214,12 +223,16 @@ export const makeApprovalConformance = () => {
 				)
 				// Hosts own the event for a result they supply. Pi can also return
 				// a copy in tool_events. Confirmations produce a harness result.
-				if (scenario.answer.type === "confirmation") assert.ok(result, label)
+				if (scenario.answer.type === "confirmation") {
+					assert.ok(result, label)
+				}
 				assert.equal(duplicateResults.length, 0, label)
 				if (result !== undefined) {
 					assert.equal(result.is_error, scenario.isError ?? false, label)
 					assert.match(JSON.stringify(result.content), scenario.result, label)
-					if (scenario.answer === deny) assert.equal(result.rejected, "blocked", label)
+					if (scenario.answer === deny) {
+						assert.equal(result.rejected, "blocked", label)
+					}
 				}
 				assert.equal(await executions(), scenario.executions, label)
 				finished.push({

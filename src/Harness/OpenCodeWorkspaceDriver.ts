@@ -1,5 +1,6 @@
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
+import * as Predicate from "effect/Predicate"
 import * as Stream from "effect/Stream"
 import type {
 	HarnessWorkspaceNative,
@@ -20,6 +21,13 @@ class OpenCodeEnvFailed extends Data.TaggedError("Environment.Failed")<{
 	readonly path: string
 	readonly cause: unknown
 }> {}
+
+const isNotFound = (cause: unknown): cause is OpenCodeEnvNotFound =>
+	Predicate.isTagged(cause, "Environment.NotFound")
+const isWrongKind = (cause: unknown): cause is OpenCodeEnvWrongKind =>
+	Predicate.isTagged(cause, "Environment.WrongKind")
+const isFailed = (cause: unknown): cause is OpenCodeEnvFailed =>
+	Predicate.isTagged(cause, "Environment.Failed")
 
 interface OpenCodeFileInfo {
 	readonly type: "file" | "directory" | "symlink" | "other"
@@ -93,15 +101,15 @@ export interface OpenCodeWorkspaceDriver {
 	}) => Effect.Effect<{ readonly binding: Readonly<Record<string, string>> }, OpenCodeEnvFailed>
 	readonly connect: (input: {
 		readonly workspaceID: string
-		readonly binding: Readonly<Record<string, unknown>>
+		readonly binding: Readonly<Record<string, string>>
 	}) => Effect.Effect<OpenCodeEnvironmentDriver, OpenCodeEnvFailed>
 	readonly suspendForIdle: (input: {
 		readonly workspaceID: string
-		readonly binding: Readonly<Record<string, unknown>>
+		readonly binding: Readonly<Record<string, string>>
 	}) => Effect.Effect<void, OpenCodeEnvFailed>
 	readonly destroy: (input: {
 		readonly workspaceID: string
-		readonly binding: Readonly<Record<string, unknown>> | null
+		readonly binding: Readonly<Record<string, string>> | null
 	}) => Effect.Effect<void, OpenCodeEnvFailed>
 }
 
@@ -109,7 +117,9 @@ const encoder = new TextEncoder()
 
 const normalizeFsPath = (raw: string, root: string): string => {
 	const trimmed = raw.trim()
-	if (trimmed === "" || trimmed === "." || trimmed === root) return ""
+	if (trimmed === "" || trimmed === "." || trimmed === root) {
+		return ""
+	}
 	const normalizedRoot = root.endsWith("/") ? root : `${root}/`
 	const withoutRoot = trimmed.startsWith(normalizedRoot)
 		? trimmed.slice(normalizedRoot.length)
@@ -121,8 +131,10 @@ const normalizeFsPath = (raw: string, root: string): string => {
 
 const isMissingFsError = (error: unknown): boolean => {
 	if (error instanceof Error) {
-		const code = (error as { readonly code?: unknown }).code
-		if (code === "ENOENT") return true
+		const code = "code" in error ? error.code : undefined
+		if (code === "ENOENT") {
+			return true
+		}
 		const msg = error.message.toLowerCase()
 		return msg.includes("enoent") || msg.includes("not found") || msg.includes("does not exist")
 	}
@@ -139,15 +151,16 @@ const createFilesDriver = (fs: HarnessWorkspaceNativeFs, root: string): OpenCode
 				}
 				return { type: stat.type, size: stat.size ?? 0, mtimeMs: 0 }
 			},
-			catch: (cause) =>
-				cause instanceof OpenCodeEnvNotFound ? cause : new OpenCodeEnvFailed({ path, cause }),
+			catch: (cause) => (isNotFound(cause) ? cause : new OpenCodeEnvFailed({ path, cause })),
 		}),
 	read: (path, range) =>
 		Effect.tryPromise({
 			try: async () => {
 				const normalized = normalizeFsPath(path, root)
 				const stat = await fs.stat(normalized)
-				if (stat === undefined) throw new OpenCodeEnvNotFound({ path })
+				if (stat === undefined) {
+					throw new OpenCodeEnvNotFound({ path })
+				}
 				if (stat.type !== "file") {
 					throw new OpenCodeEnvWrongKind({ path, actual: stat.type })
 				}
@@ -162,7 +175,7 @@ const createFilesDriver = (fs: HarnessWorkspaceNativeFs, root: string): OpenCode
 				}
 			},
 			catch: (cause) => {
-				if (cause instanceof OpenCodeEnvNotFound || cause instanceof OpenCodeEnvWrongKind) {
+				if (isNotFound(cause) || isWrongKind(cause)) {
 					return cause
 				}
 				return isMissingFsError(cause)
@@ -181,7 +194,9 @@ const createFilesDriver = (fs: HarnessWorkspaceNativeFs, root: string): OpenCode
 				const normalized = normalizeFsPath(path, root)
 				if (normalized !== "") {
 					const stat = await fs.stat(normalized)
-					if (stat === undefined) throw new OpenCodeEnvNotFound({ path })
+					if (stat === undefined) {
+						throw new OpenCodeEnvNotFound({ path })
+					}
 					if (stat.type !== "directory") {
 						throw new OpenCodeEnvWrongKind({ path, actual: stat.type })
 					}
@@ -190,7 +205,7 @@ const createFilesDriver = (fs: HarnessWorkspaceNativeFs, root: string): OpenCode
 				return entries.map((entry) => ({ name: entry.name, type: entry.type }))
 			},
 			catch: (cause) => {
-				if (cause instanceof OpenCodeEnvNotFound || cause instanceof OpenCodeEnvWrongKind) {
+				if (isNotFound(cause) || isWrongKind(cause)) {
 					return cause
 				}
 				return isMissingFsError(cause)
@@ -208,13 +223,14 @@ const createFilesDriver = (fs: HarnessWorkspaceNativeFs, root: string): OpenCode
 			try: async () => {
 				const source = normalizeFsPath(from, root)
 				const stat = await fs.stat(source)
-				if (stat === undefined) throw new OpenCodeEnvNotFound({ path: from })
+				if (stat === undefined) {
+					throw new OpenCodeEnvNotFound({ path: from })
+				}
 				const data = await fs.readBytes(source)
 				await fs.writeBytes(normalizeFsPath(to, root), data)
 				await fs.deleteFile(source)
 			},
-			catch: (cause) =>
-				cause instanceof OpenCodeEnvNotFound ? cause : new OpenCodeEnvFailed({ path: from, cause }),
+			catch: (cause) => (isNotFound(cause) ? cause : new OpenCodeEnvFailed({ path: from, cause })),
 		}),
 	mkdir: () => Effect.void,
 	append: (path, bytes) =>
@@ -235,10 +251,12 @@ const createFilesDriver = (fs: HarnessWorkspaceNativeFs, root: string): OpenCode
 		}),
 })
 
-const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
+const shellQuote = (value: string): string => `'${value.replaceAll("'", String.raw`'\''`)}'`
 
 const formatCommandLine = (cmd: OpenCodeSpawnCommand): string => {
-	if (cmd.args === undefined || cmd.args.length === 0) return cmd.command
+	if (cmd.args === undefined || cmd.args.length === 0) {
+		return cmd.command
+	}
 	if (
 		(cmd.command === "/bin/sh" || cmd.command === "sh" || cmd.command === "bash") &&
 		cmd.args[0] === "-c" &&
@@ -264,11 +282,13 @@ const createSpawner = (
 				}
 				const defaultTimeout = shell.defaultTimeoutMs ?? 120_000
 				const maxTimeout = shell.maxTimeoutMs ?? 600_000
-				const timeoutMs = Math.max(1_000, Math.min(cmd.timeoutMs ?? defaultTimeout, maxTimeout))
+				const timeoutMs = Math.max(1000, Math.min(cmd.timeoutMs ?? defaultTimeout, maxTimeout))
 				const env: Record<string, string> = {}
 				if (cmd.env !== undefined) {
 					for (const [key, value] of Object.entries(cmd.env)) {
-						if (value !== undefined) env[key] = value
+						if (value !== undefined) {
+							env[key] = value
+						}
 					}
 				}
 				const result = await shell.exec({
@@ -288,9 +308,7 @@ const createSpawner = (
 				}
 			},
 			catch: (cause) =>
-				cause instanceof OpenCodeEnvFailed
-					? cause
-					: new OpenCodeEnvFailed({ path: cmd.cwd ?? defaultCwd, cause }),
+				isFailed(cause) ? cause : new OpenCodeEnvFailed({ path: cmd.cwd ?? defaultCwd, cause }),
 		}),
 })
 

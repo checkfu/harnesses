@@ -155,12 +155,24 @@ export const classifyToolKind = (name: string, mcpServerName?: string): ToolKind
 		return "checkfu"
 	}
 	const lower = name.toLowerCase()
-	if (READ_TOOLS.has(lower)) return "read"
-	if (SEARCH_TOOLS.has(lower)) return "search"
-	if (WRITE_TOOLS.has(lower)) return "write"
-	if (EXECUTE_TOOLS.has(lower)) return "execute"
-	if (WEB_TOOLS.has(lower)) return "web"
-	if (CHECKFU_TOOLS.has(lower)) return "checkfu"
+	if (READ_TOOLS.has(lower)) {
+		return "read"
+	}
+	if (SEARCH_TOOLS.has(lower)) {
+		return "search"
+	}
+	if (WRITE_TOOLS.has(lower)) {
+		return "write"
+	}
+	if (EXECUTE_TOOLS.has(lower)) {
+		return "execute"
+	}
+	if (WEB_TOOLS.has(lower)) {
+		return "web"
+	}
+	if (CHECKFU_TOOLS.has(lower)) {
+		return "checkfu"
+	}
 	return "other"
 }
 

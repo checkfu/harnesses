@@ -53,7 +53,9 @@ export class Session extends DurableObject {
 	}
 
 	async answer(turn, toolUseId, allow) {
-		if (!this.#reportEnabled) return new Response("Approval not found.", { status: 404 })
+		if (!this.#reportEnabled) {
+			return new Response("Approval not found.", { status: 404 })
+		}
 		return answerReport(this.#session, turn, toolUseId, allow)
 	}
 

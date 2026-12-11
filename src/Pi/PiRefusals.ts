@@ -28,6 +28,7 @@ import {
 import type { HarnessTurnOutcome } from "../Harness/TurnContract.ts"
 import { resultBoundsExtension } from "./PiResultBounds.ts"
 import { rejectionProvenanceExtension } from "./PiRejection.ts"
+import { logWarning } from "../Log.ts"
 
 export { isRefusalAssistantMessage }
 
@@ -47,7 +48,7 @@ export const isProviderRefusalStopReason = (
 const logRefusalFallback = (message: AssistantMessage): void => {
 	const detail = message.errorMessage?.trim()
 	if (detail !== undefined && detail.length > 0 && detail !== DEFAULT_REFUSAL_TEXT) {
-		console.warn("pi refusal fallback", {
+		logWarning("pi refusal fallback", {
 			provider: message.provider,
 			model: message.model,
 			rawStopReason: message.rawStopReason,

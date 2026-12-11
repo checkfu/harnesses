@@ -83,6 +83,18 @@ const makeTurn = (harness, id, scenario) => ({
 	...(scenario.unattended === undefined ? {} : { unattended: scenario.unattended }),
 })
 
+const run = (harness, id) => {
+	const scenario = scenarios[id]
+	return {
+		harness,
+		id,
+		scenario,
+		path: conformancePath(harness, `limit-${id}`),
+		label: `${harness}.${id}`,
+		turn: makeTurn(harness, id, scenario),
+	}
+}
+
 export const makeToolLimitConformance = () => {
 	const observed = new Map()
 	let nextRequests = 0
@@ -104,17 +116,6 @@ export const makeToolLimitConformance = () => {
 				return response
 			}),
 		verify: async (post, restart) => {
-			const run = (harness, id) => {
-				const scenario = scenarios[id]
-				return {
-					harness,
-					id,
-					scenario,
-					path: conformancePath(harness, `limit-${id}`),
-					label: `${harness}.${id}`,
-					turn: makeTurn(harness, id, scenario),
-				}
-			}
 			const verifyTerminal = async (journey, outcome) => {
 				const { harness, id, path, label, scenario } = journey
 				const wire = requestsFor(harness, id)
@@ -234,7 +235,9 @@ export const makeToolLimitConformance = () => {
 				await preparePause(run(harness, "mixedBatch"))
 			}
 			await restart("previous")
-			for (const harness of durableHarnesses) await preparePause(run(harness, "upgrade"))
+			for (const harness of durableHarnesses) {
+				await preparePause(run(harness, "upgrade"))
+			}
 			await restart()
 			for (const { journey, call, recover, outcome } of paused) {
 				const {

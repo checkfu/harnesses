@@ -44,6 +44,8 @@ import { verifySessionWorker } from "./verify-session-worker.mjs"
 import { verifyOpenCodeReceipt } from "./verify-opencode-receipt.mjs"
 import { verifyNativeStepReceipts } from "./verify-native-step-receipt.mjs"
 
+const byText = (left, right) => left.localeCompare(right)
+
 assert.equal(typeof makeCloudflareNativeContainer, "function")
 assert.equal(typeof makeNativeContainer, "function")
 assert.equal(nativeControl.NATIVE_CONTROL_TOKEN_ENV, "CHECKFU_NATIVE_CONTROL_TOKEN")
@@ -59,7 +61,10 @@ assert.equal(MAX_MESSAGE_TEXT_LENGTH, 16_384)
 assert.equal(MAX_QUERY_INTEGER, 999_999_999_999_999)
 assert.equal(MAX_TOOL_CALLS_PER_TURN, 64)
 assert.equal(truncateText("a😊b", 2), "a")
-assert.deepEqual(Object.keys(harnessCapabilities).sort(), [...HARNESS_IDS].sort())
+assert.deepEqual(
+	Object.keys(harnessCapabilities).toSorted(byText),
+	[...HARNESS_IDS].toSorted(byText),
+)
 for (const harness of HARNESS_IDS) {
 	assert.equal(harnessCapabilities[harness].toolCallOverflow, "fail-turn", harness)
 	assert.equal(harnessCapabilities[harness].toolCallsPerTurn, MAX_TOOL_CALLS_PER_TURN, harness)
@@ -134,7 +139,7 @@ let custodiedDeepSeekRequests = 0
 const openCodeEfforts = []
 const openCodeOutputCaps = []
 const managedOutputCaps = []
-const managedOutput = "abc".repeat(6_000)
+const managedOutput = "abc".repeat(6000)
 const openCodeReasoningPrompt = "Compare the two reasoning fixture choices."
 const openCodeThinking = "The first choice preserves the original document."
 const openCodeMessages = []
@@ -145,24 +150,27 @@ const deepSeekImagePrompt = "Read the attached image in DeepSeek."
 const deepSeekResultPrompt = "Request an image from the owner tool."
 const deepSeekResultCall = { id: "toolu_image_note", name: "receive_image_note", input: {} }
 const deepSeekToolResultRequests = []
+const pngChunk = (name, data) => {
+	const type = Buffer.from(name)
+	const size = Buffer.alloc(4)
+	size.writeUInt32BE(data.length)
+	const checksum = Buffer.alloc(4)
+	checksum.writeUInt32BE(crc32(Buffer.concat([type, data])))
+	return Buffer.concat([size, type, data, checksum])
+}
+
 const largePng = () => {
-	const chunk = (name, data) => {
-		const type = Buffer.from(name)
-		const size = Buffer.alloc(4)
-		size.writeUInt32BE(data.length)
-		const checksum = Buffer.alloc(4)
-		checksum.writeUInt32BE(crc32(Buffer.concat([type, data])))
-		return Buffer.concat([size, type, data, checksum])
-	}
 	const edge = 600
 	const header = Buffer.from([0, 0, 2, 88, 0, 0, 2, 88, 8, 2, 0, 0, 0])
 	const pixels = Buffer.alloc((edge * 3 + 1) * edge, 42)
-	for (let row = 0; row < edge; row++) pixels[row * (edge * 3 + 1)] = 0
+	for (let row = 0; row < edge; row++) {
+		pixels[row * (edge * 3 + 1)] = 0
+	}
 	return Buffer.concat([
 		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-		chunk("IHDR", header),
-		chunk("IDAT", deflateSync(pixels, { level: 0 })),
-		chunk("IEND", Buffer.alloc(0)),
+		pngChunk("IHDR", header),
+		pngChunk("IDAT", deflateSync(pixels, { level: 0 })),
+		pngChunk("IEND", Buffer.alloc(0)),
 	]).toString("base64")
 }
 const openCodeImagePrompt = "Read the attached image in OpenCode."
@@ -241,7 +249,9 @@ const startWorker = (path = script, bindImages = true) =>
 						const result = payload.messages
 							.flatMap(({ content }) => content)
 							.find(({ type, tool_use_id }) => type === "tool_result" && tool_use_id === call.id)
-						if (result === undefined) return modelResponse(request, () => call)
+						if (result === undefined) {
+							return modelResponse(request, () => call)
+						}
 						deepSeekToolResultRequests.push(result)
 					}
 					if (body.includes(credentialPrompt)) {
@@ -439,15 +449,15 @@ try {
 	}
 	const managedV1Last = await finishManagedTurn(managedV1Pause, managedTurn)
 	assert.equal(managedV1Last?.version, 1)
-	assert.equal(managedV1Last?.tool_results.at(-1)?.text, managedOutput.slice(0, 8_192))
-	assert.deepEqual(managedOutputCaps, [1_024])
+	assert.equal(managedV1Last?.tool_results.at(-1)?.text, managedOutput.slice(0, 8192))
+	assert.deepEqual(managedOutputCaps, [1024])
 	const managedV2Turn = { ...managedTurn, operationId: turnOperationId(2), turn: 2, effort: "high" }
 	const managedV2Pause = await post(worker, managedPath, managedV2Turn)
 	assert.equal(managedV2Pause.ok, "paused", JSON.stringify(managedV2Pause))
 	const managedV2Last = await finishManagedTurn(managedV2Pause, managedV2Turn)
 	assert.equal(managedV2Last?.version, 2)
 	assert.equal(managedV2Last?.tool_results.at(-1)?.text, managedOutput.slice(0, 16_384))
-	assert.deepEqual(managedOutputCaps, [1_024, 32_000])
+	assert.deepEqual(managedOutputCaps, [1024, 32_000])
 	assert.equal(
 		await (
 			await worker.dispatchFetch(`http://standalone.test${managedPath}/model-admissions`)
@@ -575,7 +585,7 @@ try {
 			await worker.dispose()
 			worker = startWorker()
 		}
-		console.log(`Installed custom tool history ${name} passed.`)
+		process.stdout.write(`Installed custom tool history ${name} passed.\n`)
 	}
 
 	const historyPath = "/custom-v2-history"
@@ -613,7 +623,7 @@ try {
 		{ user: turn.text, assistant: answer.text },
 	])
 	assert.equal(afterWithdrawal.at(-1)?.step.tool_results[0]?.text, "cloudy")
-	console.log("Installed custom tool history safely withdrew while a turn was parked.")
+	process.stdout.write("Installed custom tool history safely withdrew while a turn was parked.\n")
 
 	const rollbackPause = await post(worker, "/custom-v2-rollback", turn)
 	assert.equal(rollbackPause.ok, "paused", JSON.stringify(rollbackPause))
@@ -740,7 +750,9 @@ try {
 			events.filter((event) => event.type === "tool_use" && event.name === "read_host_note").length,
 			1,
 		)
-		for (const event of events) reported.add(event.tool_use_id)
+		for (const event of events) {
+			reported.add(event.tool_use_id)
+		}
 		lastPause = piOutcome.calls[0].tool_use_id
 		const pause = { operationId: piTurn.operationId, pause: lastPause, segment }
 		const pauseUsage = await post(worker, "/pi/pause", pause)
@@ -872,7 +884,7 @@ try {
 		modelId: "deepseek/deepseek-v4.1-flash",
 	})
 	assert.equal(routedVision.reply?.text, "Installed DeepSeek reply.", JSON.stringify(routedVision))
-	assert.deepEqual(deepSeekOutputCaps.slice(-2), [8_192, 32_000])
+	assert.deepEqual(deepSeekOutputCaps.slice(-2), [8192, 32_000])
 	const textOnly = await post(worker, "/deepseek-vision-text-only", {
 		...deepSeekVision,
 		modelId: "deepseek-v4-pro",
@@ -1285,8 +1297,8 @@ try {
 	const approvalGaps = await conformance.approvals.verify(send, restart)
 	const steppedResult = await conformance.stepped.verify(send, restart)
 	assert.deepEqual(
-		[...toolGaps, ...approvalGaps, ...steppedResult.gaps].sort(),
-		knownGaps.map(({ harness, capability }) => `${harness}.${capability}`).sort(),
+		[...toolGaps, ...approvalGaps, ...steppedResult.gaps].toSorted(byText),
+		knownGaps.map(({ harness, capability }) => `${harness}.${capability}`).toSorted(byText),
 		"The executed conformance gaps changed.",
 	)
 	await conformance.limits.verify(send, restart)

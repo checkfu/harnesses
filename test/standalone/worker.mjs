@@ -141,8 +141,8 @@ const customVersionedStep =
 		const observation = "custom-protocol-requests"
 		/** @param {{ method: "GET" } | { method: "POST", step: ReturnType<typeof decodeVersionedRequest> }} row */
 		const record = (row) => {
-			const rows = /** @type {Array<typeof row> | undefined} */ (storage.kv.get(observation))
-			storage.kv.put(observation, [...(rows ?? []), row])
+			const rows = storage.kv.get(observation)
+			storage.kv.put(observation, [...(Array.isArray(rows) ? rows : []), row])
 		}
 		if (request.method === "GET") {
 			record({ method: "GET" })
@@ -208,7 +208,9 @@ const workspace = () => ({
 	],
 	enter: async () => true,
 	call: async (_turn, call) => {
-		if (call.name !== "read_host_note") throw new Error("Unexpected workspace tool.")
+		if (call.name !== "read_host_note") {
+			throw new Error("Unexpected workspace tool.")
+		}
 		return {
 			content: [{ type: "text", text: hostNoteResult(decodeNote(call.arguments).note) }],
 			isError: false,
@@ -384,8 +386,9 @@ const sessionOptions = (state, relay, deepSeekImages) => {
 					managedProviderFetch: () => (input, init) =>
 						modelResponse(new Request(input, init), (payload) => {
 							const body = JSON.stringify(payload)
-							if (body.includes("Weather receipt for Toronto is cloudy."))
+							if (body.includes("Weather receipt for Toronto is cloudy.")) {
 								return "Pi resumed both tool calls."
+							}
 							if (body.includes("Host note Toronto read.")) {
 								return {
 									id: "toolu_weather_toronto",
@@ -620,8 +623,9 @@ export class Session extends DurableObject {
 				id === null ||
 				!("pendingToolResultImages" in session) ||
 				typeof session.pendingToolResultImages !== "function"
-			)
+			) {
 				return new Response(null, { status: 404 })
+			}
 			return Response.json(await Effect.runPromise(session.pendingToolResultImages(id)))
 		}
 		if (pathname.endsWith("/recover")) {
@@ -642,7 +646,9 @@ export class Session extends DurableObject {
 	async alarm(info) {
 		// These cases explicitly resume after restarting with different code or
 		// bindings. Keep the normal alarm out of that window.
-		if (this.ctx.storage.kv.get("fixture-manual-image-recovery") === true) return
+		if (this.ctx.storage.kv.get("fixture-manual-image-recovery") === true) {
+			return
+		}
 		await Effect.runPromise((await this.#session).alarm(info))
 	}
 }

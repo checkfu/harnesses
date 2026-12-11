@@ -12,10 +12,10 @@ import {
 	runPiDurableTurn,
 } from "../src/Pi/PiDurableEngine.ts"
 import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
+import type { BuiltinTools } from "../src/Protocol/BuiltinTools.ts"
 import {
 	BUILTIN_TOOL_NAMES,
 	BUILTIN_TOOL_SERVER,
-	BuiltinTools,
 	builtinToolOf,
 } from "../src/Protocol/BuiltinTools.ts"
 import { makeAssistantReply, makeScriptedPiModels } from "../src/Testing/PiModels.ts"

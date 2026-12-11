@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import * as Schema from "effect/Schema"
+import type * as Schema from "effect/Schema"
 import { execFileSync } from "node:child_process"
 import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
@@ -243,7 +243,7 @@ describe("Antigravity G2 model allowlist, C15 web_search gate, and persistent co
 			tools,
 			relay,
 			history: () => [],
-			restoreWorkspace: async () => true,
+			restoreWorkspace: () => true,
 			g2Native: {
 				enabled: true,
 				workspaceDir: "/workspace",
@@ -454,7 +454,7 @@ print(json.dumps(reported))
 			tools,
 			relay,
 			history: () => [],
-			restoreWorkspace: async () => true,
+			restoreWorkspace: () => true,
 			g2Native: { enabled: true, workspaceDir: "/workspace", allowWebSearch: false },
 			send: async (step) => {
 				sentSteps.push(step)

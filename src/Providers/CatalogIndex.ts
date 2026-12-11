@@ -9,8 +9,8 @@ import {
 	OPENAI_NON_CHAT_IDS,
 	OPENROUTER_NON_CHAT_IDS,
 	OPENROUTER_ROWS,
-	type CatalogRow,
 } from "./CatalogIndex.generated.ts"
+import type { CatalogRow } from "./CatalogIndex.generated.ts"
 import type { WireFormat } from "./Types.ts"
 
 export { PI_CATALOG_SOURCE } from "./CatalogIndex.generated.ts"

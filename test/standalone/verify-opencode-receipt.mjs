@@ -11,7 +11,9 @@ async function expectEventually(snapshot, verify, timeout) {
 			verify(state)
 			return
 		} catch (error) {
-			if (Date.now() >= expires) throw error
+			if (Date.now() >= expires) {
+				throw error
+			}
 		}
 		await setTimeout(100)
 	}
@@ -66,8 +68,11 @@ export async function verifyOpenCodeReceipt(worker) {
 				(state) => {
 					assertSettled(state)
 					assert.ok(state.alarms > 0)
-					if (mode !== "cold-catalog") assert.deepEqual(state.jobs, [])
-					else assert.ok(!state.jobs.includes(recoveryJob))
+					if (mode !== "cold-catalog") {
+						assert.deepEqual(state.jobs, [])
+					} else {
+						assert.ok(!state.jobs.includes(recoveryJob))
+					}
 					assert.equal(state.toolDiscoveries, mode === "cold-catalog" ? 2 : 0)
 				},
 				mode === "cold-catalog" ? 45_000 : 15_000,

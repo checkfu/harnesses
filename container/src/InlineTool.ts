@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema"
 import { request as httpRequest } from "node:http"
-import type { IncomingHttpHeaders } from "node:http"
+import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http"
 import { NativeInlineToolResponse } from "../../src/Protocol/Native.ts"
 import type { NativeInlineToolRequest } from "../../src/Protocol/Native.ts"
 import { isTransientCallbackStatus, retryTransientCallback } from "./RelayRetry.ts"
@@ -26,17 +26,25 @@ const stripBrackets = (host: string): string =>
 	host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host
 
 const shouldBypassProxy = (hostname: string, noProxy: string | undefined): boolean => {
-	if (noProxy === undefined || noProxy.trim() === "") return false
+	if (noProxy === undefined || noProxy.trim() === "") {
+		return false
+	}
 	const normalized = stripBrackets(hostname).toLowerCase()
 	for (const rawEntry of noProxy.split(",")) {
 		const entry = rawEntry.trim().toLowerCase()
-		if (entry === "") continue
-		if (entry === "*") return true
+		if (entry === "") {
+			continue
+		}
+		if (entry === "*") {
+			return true
+		}
 		const hostPart = entry.startsWith("[")
 			? entry.slice(1, entry.indexOf("]") === -1 ? entry.length : entry.indexOf("]"))
 			: entry.replace(/:\d+$/u, "")
 		const bare = hostPart.startsWith(".") ? hostPart.slice(1) : hostPart
-		if (bare === "") continue
+		if (bare === "") {
+			continue
+		}
 		if (normalized === bare || normalized.endsWith(`.${bare}`)) {
 			return true
 		}
@@ -45,11 +53,17 @@ const shouldBypassProxy = (hostname: string, noProxy: string | undefined): boole
 }
 
 const resolveHttpProxy = (target: URL, env: NodeJS.ProcessEnv): URL | undefined => {
-	if (target.protocol !== "http:") return undefined
+	if (target.protocol !== "http:") {
+		return undefined
+	}
 	const noProxy = env["no_proxy"] ?? env["NO_PROXY"]
-	if (shouldBypassProxy(target.hostname, noProxy)) return undefined
+	if (shouldBypassProxy(target.hostname, noProxy)) {
+		return undefined
+	}
 	const raw = env["http_proxy"] ?? env["HTTP_PROXY"]
-	if (raw === undefined || raw.trim() === "") return undefined
+	if (raw === undefined || raw.trim() === "") {
+		return undefined
+	}
 	try {
 		const parsed = new URL(raw)
 		return parsed.protocol === "http:" ? parsed : undefined
@@ -72,7 +86,7 @@ const postInlineHttp = (
 		}
 		const proxy = resolveHttpProxy(target, env)
 		const bodyBytes = Buffer.from(payload, "utf8")
-		const headers: Record<string, string | number> = {
+		const headers: OutgoingHttpHeaders = {
 			authorization: `Bearer ${token}`,
 			"content-type": "application/json",
 			"content-length": bodyBytes.byteLength,
@@ -97,7 +111,9 @@ const postInlineHttp = (
 		}
 		let settled = false
 		const finish = (fn: () => void) => {
-			if (settled) return
+			if (settled) {
+				return
+			}
 			settled = true
 			signal.removeEventListener("abort", onAbort)
 			fn()
@@ -152,7 +168,7 @@ export const executeInlineCheckfuTool = async (
 	call: NativeInlineToolRequest,
 	signal: AbortSignal,
 	env: NodeJS.ProcessEnv = process.env,
-): Promise<typeof NativeInlineToolResponse.Type> => {
+): Promise<NativeInlineToolResponse> => {
 	const target = new URL("/checkfu-tool", relay.origin)
 	const payload = JSON.stringify(call)
 	const { status, body } = await retryTransientCallback(

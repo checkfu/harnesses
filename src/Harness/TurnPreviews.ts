@@ -1,8 +1,5 @@
-import {
-	makePreviewEvents,
-	type PreviewPacket,
-	type PreviewRequest,
-} from "../Protocol/PreviewEvents.ts"
+import { makePreviewEvents } from "../Protocol/PreviewEvents.ts"
+import type { PreviewPacket, PreviewRequest } from "../Protocol/PreviewEvents.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 

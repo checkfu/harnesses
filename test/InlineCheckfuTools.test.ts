@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+import type * as Schema from "effect/Schema"
 import { openNativeHarness } from "../src/Harness/Native/NativeHarness.ts"
 import { makeNativeRelay } from "../src/Harness/Native/NativeRelay.ts"
 import {
@@ -7,11 +8,8 @@ import {
 } from "../src/Harness/ProviderModelUsage.ts"
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
-import {
-	NATIVE_RELAY_ORIGIN,
-	nativeToolAliases,
-	type NativeStepRequest,
-} from "../src/Protocol/Native.ts"
+import { NATIVE_RELAY_ORIGIN, nativeToolAliases } from "../src/Protocol/Native.ts"
+import type { NativeStepRequest } from "../src/Protocol/Native.ts"
 import {
 	UNATTENDED_APPROVAL_REFUSAL,
 	UNATTENDED_RESULT_REFUSAL,
@@ -125,7 +123,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			() => false,
 			() => calls,
 		)
-		const execute = vi.fn(async (args: Record<string, unknown>) => ({
+		const execute = vi.fn(async (args: Schema.JsonObject) => ({
 			content: [{ type: "text" as const, text: `echo:${String(args["text"] ?? "")}` }],
 			isError: false,
 		}))
@@ -300,9 +298,8 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 
 		// Incarnation 1: starts slow inline call, then crashes (aborts).
 		const crashController = new AbortController()
-		let relay1!: ReturnType<typeof makeNativeRelay>
 		const firstRun = makeDriver(async (step) => {
-			void relay1.fetch(
+			void firstRun.relay.fetch(
 				new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
 					method: "POST",
 					headers: {
@@ -316,7 +313,6 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			// Simulate Worker crash while slow tool is running (before aborting the turn).
 			await new Promise<never>(() => {})
 		})
-		relay1 = firstRun.relay
 		void firstRun.driver.settle(first, crashController.signal)
 		await slowStarted.promise
 		expect(execute).toHaveBeenCalledTimes(1)
@@ -339,7 +335,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 
 	it("enforces per-turn allowWebSearch on relay and meters provider web search requests", async () => {
 		const session = "sess_00000000000000000000000000000012"
-		const capturedPayloads: Array<Record<string, unknown>> = []
+		const capturedPayloads: Array<Schema.JsonObject> = []
 		const settledCosts: Array<number | undefined> = []
 
 		for (const allowWebSearch of [false, true]) {
@@ -406,10 +402,10 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 						const raw =
 							init?.body !== undefined
 								? String(init.body)
-								: input instanceof Request
+								: typeof input === "object" && "text" in input
 									? await input.text()
 									: ""
-						capturedPayloads.push(JSON.parse(raw) as Record<string, unknown>)
+						capturedPayloads.push(JSON.parse(raw) as Schema.JsonObject)
 						return anthropicSse({
 							text: "Done.",
 							...(allowWebSearch ? { webSearchRequests: 2 } : {}),
@@ -514,9 +510,8 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 		}
 
 		// Incarnation 1: container transport throws Network connection lost while inline tool is still running.
-		let relay1!: ReturnType<typeof makeNativeRelay>
 		const firstRun = makeDriver(async (step) => {
-			void relay1.fetch(
+			void firstRun.relay.fetch(
 				new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
 					method: "POST",
 					headers: {
@@ -529,13 +524,14 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			await slowStarted.promise
 			throw new Error("Network connection lost.")
 		})
-		relay1 = firstRun.relay
 		const pending = firstRun.driver.settle(first, new AbortController().signal)
 		await slowStarted.promise
 		// Wait a microtask turn so transport.exchange rejects while inline tool stays parked.
-		await new Promise((resolve) => setTimeout(resolve, 25))
+		await new Promise((resolve) => {
+			setTimeout(resolve, 25)
+		})
 		// Incarnation 1 must NOT have overwritten the durable cursor with settled/native_harness_unavailable.
-		expect(storage.kv.get<Record<string, unknown>>("custom-attempt:turn:1")).toMatchObject({
+		expect(storage.kv.get<Schema.JsonObject>("custom-attempt:turn:1")).toMatchObject({
 			status: "tool",
 		})
 		void pending
@@ -587,7 +583,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			text: "Fetch the sample image.",
 			unpublishedOperationIds: [],
 		}
-		const upstreamBodies: Array<Record<string, unknown>> = []
+		const upstreamBodies: Array<Schema.JsonObject> = []
 		const laterToolStarted = Promise.withResolvers<void>()
 		const finishLaterTool = Promise.withResolvers<void>()
 		const alarmStarted = Promise.withResolvers<void>()
@@ -619,7 +615,9 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			if (++steps === 1) {
 				const inline = await inlineTool("call_img_1")
 				expect(inline.status).toBe(200)
-				if (mode === "drop before dispatch") throw new Error("The container response was lost.")
+				if (mode === "drop before dispatch") {
+					throw new Error("The container response was lost.")
+				}
 			}
 			const modelResponse = await relay.fetch(
 				new Request(`${NATIVE_RELAY_ORIGIN}/v1/chat/completions`, {
@@ -666,7 +664,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 				endpoint: new URL("https://api.x.ai/v1/chat/completions"),
 				headers: { authorization: "Bearer test" },
 				fetch: async (_input, init) => {
-					upstreamBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
+					upstreamBodies.push(JSON.parse(String(init?.body ?? "{}")) as Schema.JsonObject)
 					return new Response(
 						'data: {"id":"cmpl_1","object":"chat.completion.chunk","created":1,"model":"grok-code-fast-1","choices":[{"index":0,"delta":{"role":"assistant","content":"Saw the image."},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4}}\n\ndata: [DONE]\n\n',
 						{ headers: { "content-type": "text/event-stream" } },
@@ -734,7 +732,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 		const { storage } = memoryStorage()
 		const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
 		const relay = makeNativeRelay({ session, storage, record })
-		const captured: Array<Record<string, unknown>> = []
+		const captured: Array<Schema.JsonObject> = []
 		const lease = relay.open({
 			step: {
 				harness: "claude-code",
@@ -763,7 +761,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 				endpoint: new URL("https://api.anthropic.com/v1/messages"),
 				headers: { "x-api-key": "test" },
 				fetch: async (_input, init) => {
-					captured.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
+					captured.push(JSON.parse(String(init?.body ?? "{}")) as Schema.JsonObject)
 					return anthropicSse({ text: "Done." })
 				},
 			},
@@ -845,7 +843,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			text: "Call failing image tool.",
 			unpublishedOperationIds: [],
 		}
-		const captured: Array<Record<string, unknown>> = []
+		const captured: Array<Schema.JsonObject> = []
 		const send = vi.fn(async (step: NativeStepRequest) => {
 			const [aliasEntry] = nativeToolAliases(step.tools)
 			const inline = await relay.fetch(
@@ -913,7 +911,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 				endpoint: new URL("https://api.anthropic.com/v1/messages"),
 				headers: { "x-api-key": "test" },
 				fetch: async (_input, init) => {
-					captured.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
+					captured.push(JSON.parse(String(init?.body ?? "{}")) as Schema.JsonObject)
 					return anthropicSse({ text: "Handled failed image." })
 				},
 			},

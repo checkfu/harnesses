@@ -25,7 +25,9 @@ const customResponse = async (request, requests) => {
 	assert.equal(request.headers.get("authorization"), `Bearer ${endpointToken}`)
 	assert.equal(request.headers.get("x-api-key"), null)
 	requests.push(request.method)
-	if (request.method === "GET") return Response.json({ versions: [2] })
+	if (request.method === "GET") {
+		return Response.json({ versions: [2] })
+	}
 	assert.equal(request.method, "POST")
 	const step = await request.json()
 	assert.equal(step.version, 2)
@@ -179,7 +181,9 @@ export const verifySessionWorker = async (starter = "pi") => {
 					resourcePersistencePath: persistence,
 					outboundService: async (request) => {
 						try {
-							if (starter === "custom") return await customResponse(request, requests)
+							if (starter === "custom") {
+								return await customResponse(request, requests)
+							}
 							const url = new URL(request.url)
 							assert.equal(url.origin + url.pathname, "https://api.anthropic.com/v1/messages")
 							assert.equal(request.headers.get("x-api-key"), "fixture-anthropic-key")

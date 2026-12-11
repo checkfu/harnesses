@@ -243,7 +243,9 @@ it("applies built-in workspace permissions to the managed catalog and durable di
 		kind: "paused",
 		action: { awaits: "confirmation", name: "read", mcp_server_name: "builtin" },
 	})
-	if (parked.kind !== "paused") throw new Error("Expected a parked workspace call.")
+	if (parked.kind !== "paused") {
+		throw new Error("Expected a parked workspace call.")
+	}
 
 	const reopened = open()
 	expect(reopened.answerCall(parked.action.tool_use_id, confirmation)).toBe("delivered")
@@ -716,7 +718,9 @@ it("uses the durable owner image budget after recovery and gives owner images pr
 	const selected = { ...request, harness: "codex" }
 	const old = open()
 	const parked = await old.invoke(selected, call, resultTool, signal())
-	if (parked.kind !== "paused") throw new Error("Expected the old runtime to park the tool.")
+	if (parked.kind !== "paused") {
+		throw new Error("Expected the old runtime to park the tool.")
+	}
 	const state = snapshot()
 	const current = open(state, true)
 	const ownerImage = { ...image, data: "A".repeat(80_000) }

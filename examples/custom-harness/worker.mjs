@@ -91,7 +91,9 @@ const messages = (step, tool, textType, image) => {
 }
 
 const responseChoice = (answer) => {
-	if (!Array.isArray(answer?.output)) return undefined
+	if (!Array.isArray(answer?.output)) {
+		return undefined
+	}
 	const reason = answer.incomplete_details?.reason
 	if (
 		answer.status !== "completed" &&
@@ -107,8 +109,9 @@ const responseChoice = (answer) => {
 		if (
 			answer.status !== "completed" ||
 			calls.some(({ status }) => status !== undefined && status !== "completed")
-		)
+		) {
 			return undefined
+		}
 		return {
 			finish_reason: "tool_calls",
 			message: {
@@ -199,7 +202,9 @@ export default {
 			)
 		}
 		const admitted = await readCustomHarnessRequest(request)
-		if (!admitted.ok) return new Response(null, { status: admitted.status })
+		if (!admitted.ok) {
+			return new Response(null, { status: admitted.status })
+		}
 		const { request: step } = admitted
 		if (
 			step.version === 2 &&

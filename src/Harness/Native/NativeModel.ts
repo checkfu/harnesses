@@ -94,7 +94,9 @@ const allowedTool = (value: unknown, names: ReadonlySet<string>): value is Schem
 	isObject(value) && typeof value["name"] === "string" && names.has(value["name"])
 
 const isAllowedWebSearchTool = (tool: unknown, provider: MeteredProvider): boolean => {
-	if (!isObject(tool)) return false
+	if (!isObject(tool)) {
+		return false
+	}
 	const type = tool["type"]
 	if (provider === "anthropic") {
 		return (
@@ -180,7 +182,9 @@ const anthropicMessagesWithRecoveredResults = (
 	const presentIds = new Set<string>()
 	for (const message of messages) {
 		const content = message["content"]
-		if (!isJsonArray(content)) continue
+		if (!isJsonArray(content)) {
+			continue
+		}
 		for (const block of content) {
 			if (
 				isObject(block) &&
@@ -297,7 +301,8 @@ const anthropicMessagesWithToolImages = (
 				),
 			}
 		})
-		return { ...message, content: parts }
+		const fields: Readonly<Record<string, Schema.Json>> = message
+		return { ...fields, content: parts }
 	})
 }
 
@@ -384,7 +389,7 @@ const providerBody = (
 	) {
 		// An explicit thinking budget must be at least 1,024 and stay below max_tokens.
 		payload["thinking"] =
-			maxTokens > 1_024 ? { ...budget, budget_tokens: maxTokens - 1 } : { type: "disabled" }
+			maxTokens > 1024 ? { ...budget, budget_tokens: maxTokens - 1 } : { type: "disabled" }
 	}
 	const thinking: unknown = payload["thinking"]
 	if (isObject(thinking) && thinking["display"] === "updates") {
@@ -399,10 +404,16 @@ const providerBody = (
 	// Checkfu's published dialogue that precedes the native transcript's first user message so
 	// switched-harness history is preserved without duplicating resumed Claude turns.
 	const firstMessageText = (message: Schema.JsonObject | undefined): string | undefined => {
-		if (message === undefined || message["role"] !== "user") return undefined
+		if (message === undefined || message["role"] !== "user") {
+			return undefined
+		}
 		const content = message["content"]
-		if (typeof content === "string") return content
-		if (!isJsonArray(content)) return undefined
+		if (typeof content === "string") {
+			return content
+		}
+		if (!isJsonArray(content)) {
+			return undefined
+		}
 		const texts = content.flatMap((block) =>
 			isObject(block) && block["type"] === "text" && typeof block["text"] === "string"
 				? [block["text"]]
@@ -415,7 +426,9 @@ const providerBody = (
 			return scope.history
 		}
 		const firstText = firstMessageText(messages[0])
-		if (firstText === undefined) return scope.history
+		if (firstText === undefined) {
+			return scope.history
+		}
 		for (let i = scope.history.length - 1; i >= 0; i -= 1) {
 			const entry = scope.history[i]
 			if (entry !== undefined && entry.role === "user" && entry.text === firstText) {
@@ -543,9 +556,13 @@ const validateOutput = (
 const completedReasoningSummary = (event: Schema.JsonObject, observe: (text: string) => void) => {
 	const completion = event["response"]
 	const output = isObject(completion) ? completion["output"] : undefined
-	if (!isJsonArray(output)) return
+	if (!isJsonArray(output)) {
+		return
+	}
 	for (const item of output) {
-		if (!isObject(item) || item["type"] !== "reasoning" || !isJsonArray(item["summary"])) continue
+		if (!isObject(item) || item["type"] !== "reasoning" || !isJsonArray(item["summary"])) {
+			continue
+		}
 		for (const part of item["summary"]) {
 			if (isObject(part) && part["type"] === "summary_text" && typeof part["text"] === "string") {
 				observe(part["text"])
@@ -862,7 +879,9 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 			scope.active,
 			signal,
 		)
-		if (rejectedImage !== undefined) return rejectedImage
+		if (rejectedImage !== undefined) {
+			return rejectedImage
+		}
 		const headers = new Headers(binding.headers)
 		headers.set("content-type", "application/json")
 		headers.set("accept", "text/event-stream")
@@ -914,7 +933,9 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 								scope.disabledNativeTools,
 							)
 							previews?.event(event)
-							if (response === undefined) return
+							if (response === undefined) {
+								return
+							}
 							const delta = event["delta"]
 							if (dialect === "openai") {
 								if (
@@ -922,7 +943,9 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 									typeof delta === "string"
 								) {
 									sawSummaryDelta ||= delta !== ""
-									if (delta !== "") response.reasoning(delta)
+									if (delta !== "") {
+										response.reasoning(delta)
+									}
 								} else if (!sawSummaryDelta && event["type"] === "response.completed") {
 									completedReasoningSummary(event, response.reasoning)
 								}

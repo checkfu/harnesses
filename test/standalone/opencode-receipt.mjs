@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect"
 import { Lifecycle, LifecycleCapability } from "agents/lifecycle"
 import { ROOT_SESSION } from "agents/harness/opencode"
 
-const receiptCases = [
+const receiptCases = new Set([
 	"cold",
 	"warm",
 	"idle-close",
@@ -13,7 +13,7 @@ const receiptCases = [
 	"persistent-catalog",
 	"pi",
 	"pi-priced",
-]
+])
 export const receiptPath = "/opencode-receipt/"
 const recoveryJob = "checkfu-opencode-receipt-recovery"
 const piRecoveryJob = "checkfu-pi-receipt-recovery"
@@ -77,6 +77,18 @@ class PriorPiReceiptJob extends LifecycleCapability {
 	}
 }
 
+/** @returns {import("@checkfu/harnesses").PiWorkspace} */
+const cancelledWorkspace = () => ({
+	declarations: async () => [],
+	enter: async () => {
+		throw new Error("A cancelled turn opened the workspace.")
+	},
+	call: async () => {
+		throw new Error("A cancelled turn dispatched a tool.")
+	},
+	saveToolResultFiles: async () => false,
+	writeScriptOutput: async () => undefined,
+})
 export class OpenCodeReceiptProbe extends DurableObject {
 	#storage = this.ctx.storage
 	#priced = this.ctx.id.name === "pi-priced"
@@ -103,7 +115,9 @@ export class OpenCodeReceiptProbe extends DurableObject {
 			this.#storage.sql
 				.exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'cf_agents_jobs'")
 				.toArray().length > 0
-		if (!exists) return []
+		if (!exists) {
+			return []
+		}
 		return Array.from(this.#storage.sql.exec("SELECT id, running FROM cf_agents_jobs"))
 	}
 
@@ -132,19 +146,8 @@ export class OpenCodeReceiptProbe extends DurableObject {
 				}
 			},
 		}
-		/** @returns {import("@checkfu/harnesses").PiWorkspace} */
-		const workspace = () => ({
-			declarations: async () => [],
-			enter: async () => {
-				throw new Error("A cancelled turn opened the workspace.")
-			},
-			call: async () => {
-				throw new Error("A cancelled turn dispatched a tool.")
-			},
-			saveToolResultFiles: async () => false,
-			writeScriptOutput: async () => undefined,
-		})
-		const host = { state: this.ctx, usage, workspace }
+
+		const host = { state: this.ctx, usage, workspace: cancelledWorkspace }
 		if (this.#pi) {
 			return Effect.runPromise(
 				makeHarnessSession({
@@ -188,7 +191,9 @@ export class OpenCodeReceiptProbe extends DurableObject {
 	async fetch(incoming) {
 		if (incoming.method === "POST") {
 			const mode = new URL(incoming.url).pathname.slice(receiptPath.length)
-			if (!receiptCases.includes(mode)) return new Response(null, { status: 404 })
+			if (!receiptCases.has(mode)) {
+				return new Response(null, { status: 404 })
+			}
 			return Response.json(await this.#prepare(mode))
 		}
 		return Response.json({
@@ -208,7 +213,9 @@ export class OpenCodeReceiptProbe extends DurableObject {
 	/** @param {string} mode */
 	async #prepare(mode) {
 		const session = this.ctx.id.name
-		if (session === undefined) throw new Error("The receipt fixture requires a named object.")
+		if (session === undefined) {
+			throw new Error("The receipt fixture requires a named object.")
+		}
 		/** @type {SettleUsageInput} */
 		const receipt = {
 			session_id: session,
@@ -258,10 +265,14 @@ export class OpenCodeReceiptProbe extends DurableObject {
 			await Effect.runPromise((await this.#session).alarm())
 		}
 
-		if (mode !== "idle-close") this.#storage.kv.put(this.#receiptKey, receipt)
+		if (mode !== "idle-close") {
+			this.#storage.kv.put(this.#receiptKey, receipt)
+		}
 		const prior = new PriorOpenCodeJobs()
 		new Lifecycle(this).use(prior)
-		if (this.#catalogOutage()) await prior.wakeSession()
+		if (this.#catalogOutage()) {
+			await prior.wakeSession()
+		}
 		await prior.closeWhenIdle()
 		return receipt
 	}

@@ -50,7 +50,9 @@ await it("keeps the captured tool call pending until the runner stops", async ()
 				() => true,
 				() => true,
 			)
-			await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()))
+			await new Promise<void>((resolve) => {
+				signal.addEventListener("abort", () => resolve())
+			})
 			answeredDuringShutdown = await Promise.race([answer, setTimeout(100, false)])
 			return "unreachable"
 		},

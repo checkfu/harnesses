@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest"
+import type * as Schema from "effect/Schema"
 import * as Effect from "effect/Effect"
 import { openStepMcp } from "../container/src/StepMcp.ts"
 import { makeMcpCaller } from "../src/Pi/PiMcpCaller.ts"
@@ -76,7 +77,7 @@ it.each(["lost", "invalid", "oversized"] as const)(
 
 const waitForAbort = (signal: AbortSignal | null | undefined): Promise<never> =>
 	new Promise((_, reject) => {
-		if (signal == null) {
+		if (signal === null || signal === undefined) {
 			reject(new Error("Expected a request deadline"))
 		} else if (signal.aborted) {
 			reject(signal.reason)
@@ -127,9 +128,9 @@ it("marks a deadline as unconfirmed only once the tool request reached fetch", a
 })
 
 it.each([
-	{ code: -32603, writes: true },
-	{ code: -32000, writes: true },
-	{ code: -32602, writes: false },
+	{ code: -32_603, writes: true },
+	{ code: -32_000, writes: true },
+	{ code: -32_602, writes: false },
 ])(
 	"records whether a protocol error with code $code rules out a write",
 	async ({ code, writes }) => {
@@ -195,7 +196,8 @@ const speaking = (version: string) => {
 		if (message.id === undefined) {
 			return new Response(null, { status: 202 })
 		}
-		const reply = (body: object) => Response.json({ jsonrpc: "2.0", id: message.id, ...body })
+		const reply = (body: { readonly result: Schema.Json } | { readonly error: Schema.Json }) =>
+			Response.json({ jsonrpc: "2.0", id: message.id, ...body })
 		switch (message.method) {
 			case "initialize":
 				offered.push(message.params.protocolVersion)
@@ -209,7 +211,7 @@ const speaking = (version: string) => {
 			case "tools/list":
 				return reply({ result: { tools: [tool] } })
 			default:
-				return reply({ error: { code: -32601, message: "Method not found" } })
+				return reply({ error: { code: -32_601, message: "Method not found" } })
 		}
 	}) as typeof fetch
 	return { offered, fetchFn }
@@ -241,12 +243,12 @@ it("names the protocol versions it speaks when a server shares none", async () =
 })
 
 it("classifies a 401 as an authentication failure", async () => {
-	const listed = await listWith((async () => new Response(null, { status: 401 })) as typeof fetch)
+	const listed = await listWith(async () => new Response(null, { status: 401 }))
 	expect(listed).toMatchObject({ ok: false, kind: "authentication" })
 })
 
 it("describes a 403 without a credential as a plain refusal", async () => {
-	const listed = await listWith((async () => new Response(null, { status: 403 })) as typeof fetch)
+	const listed = await listWith(async () => new Response(null, { status: 403 }))
 	expect(listed).toEqual({
 		ok: false,
 		kind: "connection",
@@ -257,7 +259,7 @@ it("describes a 403 without a credential as a plain refusal", async () => {
 
 it("keeps the kind of a refusal from the connection's exit", async () => {
 	const listed = await listWith(
-		(async () => new Response(null, { status: 500 })) as typeof fetch,
+		async () => new Response(null, { status: 500 }),
 		() => ({ refused: "The credential has ended.", kind: "authentication" }),
 	)
 	expect(listed).toMatchObject({

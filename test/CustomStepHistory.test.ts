@@ -32,7 +32,9 @@ const fixture = () => {
 
 it("bounds the retained tool journal to the most recent 16 eligible turns", () => {
 	const { data, kv } = fixture()
-	for (let turn = 1; turn <= 25; turn++) rememberToolHistory(kv, turn, scope, step)
+	for (let turn = 1; turn <= 25; turn++) {
+		rememberToolHistory(kv, turn, scope, step)
+	}
 	const records = [...data.values()]
 	expect(records).toHaveLength(1)
 	expect(records[0]).toMatchObject(
@@ -55,7 +57,9 @@ it("bounds the journal bytes and marks text-only history after omitting an image
 			},
 		],
 	} as const
-	for (let turn = 1; turn <= 20; turn++) rememberToolHistory(kv, turn, scope, imageStep)
+	for (let turn = 1; turn <= 20; turn++) {
+		rememberToolHistory(kv, turn, scope, imageStep)
+	}
 	const records = [...data.values()]
 	expect(records).toHaveLength(1)
 	expect(new TextEncoder().encode(JSON.stringify(records[0])).length).toBeLessThanOrEqual(

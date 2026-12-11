@@ -17,7 +17,7 @@ import {
 } from "../../src/Protocol/Native.ts"
 import { createNativeStepServer } from "../src/StepServer.ts"
 
-it("advertises all container engine capabilities expected by harnessCapabilities", async () => {
+await it("advertises all container engine capabilities expected by harnessCapabilities", async () => {
 	const token = "capabilities-conformance-token"
 	const server = createNativeStepServer(
 		token,
@@ -34,7 +34,7 @@ it("advertises all container engine capabilities expected by harnessCapabilities
 		assert.equal(response.status, 200)
 		const payload = (await response.json()) as {
 			protocol: [number, number]
-			features: string[]
+			features: Array<string>
 		}
 		assert.deepEqual(payload.protocol, [NATIVE_STEP_PROTOCOL, NATIVE_STEP_PROTOCOL])
 		assert.deepEqual(

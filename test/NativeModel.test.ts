@@ -29,9 +29,9 @@ it.each([
 		requested: undefined,
 		expected: 16_384,
 	},
-	{ format: "openai-responses", field: "max_output_tokens", requested: 8_192, expected: 8_192 },
+	{ format: "openai-responses", field: "max_output_tokens", requested: 8192, expected: 8192 },
 	{ format: "anthropic-messages", field: "max_tokens", requested: 64_000, expected: 16_384 },
-	{ format: "anthropic-messages", field: "max_tokens", requested: 8_192, expected: 8_192 },
+	{ format: "anthropic-messages", field: "max_tokens", requested: 8192, expected: 8192 },
 	{
 		format: "chat-completions",
 		field: "max_completion_tokens",
@@ -41,9 +41,9 @@ it.each([
 	{
 		format: "chat-completions",
 		field: "max_completion_tokens",
-		requested: 7_000,
-		legacyLimit: 3_000,
-		expected: 7_000,
+		requested: 7000,
+		legacyLimit: 3000,
+		expected: 7000,
 	},
 	{ format: "chat-completions", field: "max_tokens", requested: 64_000, expected: 16_384 },
 	{ format: "chat-completions", field: "max_tokens", requested: 256_000, expected: 16_384 },
@@ -98,7 +98,7 @@ it.each([
 		names: new Set<string>(),
 		outputTokenLimit: 16_384,
 		active: () => true,
-		signal: AbortSignal.timeout(5_000),
+		signal: AbortSignal.timeout(5000),
 		record: { begin: async () => {}, settle: async () => {} },
 		checkpoint: async () => {},
 		observed: () => {},
@@ -179,7 +179,7 @@ it("restores failed Messages tool images to the retained and current paired resu
 				["retained", { content: [caption, image], isError: true }],
 			]),
 			active: () => true,
-			signal: AbortSignal.timeout(5_000),
+			signal: AbortSignal.timeout(5000),
 			record: { begin: async () => {}, settle: async () => {} },
 			checkpoint: async () => {},
 			observed: () => {},
@@ -313,7 +313,7 @@ it.each([
 				history: [],
 				names: new Set(),
 				active: () => true,
-				signal: AbortSignal.timeout(5_000),
+				signal: AbortSignal.timeout(5000),
 				record: { begin: async () => {}, settle },
 				checkpoint: async () => {},
 				observed: () => {},
@@ -1024,7 +1024,9 @@ it.each(["", "data: [DONE]\n\n"])(
 			'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"lookup","arguments":"{}"}}\n\n'
 		const settle = vi.fn(async () => {})
 		const body = new Response(tool + end).body
-		if (body === null) throw new Error("Missing fixture response body.")
+		if (body === null) {
+			throw new Error("Missing fixture response body.")
+		}
 		const result = meteredModelStream(
 			body,
 			"openai",

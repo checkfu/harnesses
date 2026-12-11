@@ -6,14 +6,21 @@ import {
 	nativeToolAliases,
 } from "@checkfu/harnesses/native-protocol"
 
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+const isRecord = (value) => typeof value === "object" && value !== null
+
 /** @param {string} text @returns {Array<Record<string, unknown>>} */
 const parseSse = (text) => {
 	/** @type {Array<Record<string, unknown>>} */
 	const events = []
 	for (const line of text.split("\n")) {
-		if (!line.startsWith("data: ")) continue
+		if (!line.startsWith("data: ")) {
+			continue
+		}
 		const raw = line.slice(6).trim()
-		if (raw === "" || raw === "[DONE]") continue
+		if (raw === "" || raw === "[DONE]") {
+			continue
+		}
 		const parsed = JSON.parse(raw)
 		if (typeof parsed === "object" && parsed !== null) {
 			events.push(/** @type {Record<string, unknown>} */ (parsed))
@@ -42,8 +49,12 @@ const executeInline = async (relay, relayToken, call, signal) => {
 			signal,
 		}),
 	)
-	if (response.status === 404) return { kind: "paused" }
-	if (!response.ok) throw new Error(`Inline tool call failed (${response.status}).`)
+	if (response.status === 404) {
+		return { kind: "paused" }
+	}
+	if (!response.ok) {
+		throw new Error(`Inline tool call failed (${response.status}).`)
+	}
 	return /** @type {{ readonly kind: "result"; readonly text: string; readonly isError: boolean } | { readonly kind: "paused" | "tool_limit" }} */ (
 		await response.json()
 	)
@@ -136,7 +147,9 @@ const runCodexFixtureStep = async (step, relay, storage, signal) => {
 				signal,
 			}),
 		)
-		if (!response.ok) throw new Error(`Codex fixture relay failed with ${response.status}.`)
+		if (!response.ok) {
+			throw new Error(`Codex fixture relay failed with ${response.status}.`)
+		}
 		const events = parseSse(await response.text())
 		const completed = events.find((event) => event["type"] === "response.completed")
 		const responseObj = completed?.["response"]
@@ -156,7 +169,9 @@ const runCodexFixtureStep = async (step, relay, storage, signal) => {
 			typeof call["arguments"] === "string"
 		) {
 			const name = nameByAlias.get(call["name"])
-			if (name === undefined) throw new Error(`Unknown Codex alias ${call["name"]}.`)
+			if (name === undefined) {
+				throw new Error(`Unknown Codex alias ${call["name"]}.`)
+			}
 			const args = /** @type {Record<string, import("effect/Schema").Json>} */ (
 				JSON.parse(call["arguments"])
 			)
@@ -233,12 +248,18 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 				signal,
 			}),
 		)
-		if (!loaded.ok) throw new Error(`Claude fixture transcript load failed (${loaded.status}).`)
+		if (!loaded.ok) {
+			throw new Error(`Claude fixture transcript load failed (${loaded.status}).`)
+		}
 		const parsed = await loaded.json()
-		if (Array.isArray(parsed)) saved = /** @type {Array<Record<string, unknown>>} */ (parsed)
+		if (Array.isArray(parsed)) {
+			saved = /** @type {Array<Record<string, unknown>>} */ (parsed)
+		}
 	}
 	const appendEntries = async (/** @type {Array<Record<string, unknown>>} */ entries) => {
-		if (sessionId === undefined || entries.length === 0) return
+		if (sessionId === undefined || entries.length === 0) {
+			return
+		}
 		const appended = await relay(
 			new Request(`${NATIVE_RELAY_ORIGIN}/transcript/append`, {
 				method: "POST",
@@ -250,15 +271,14 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 				signal,
 			}),
 		)
-		if (!appended.ok)
+		if (!appended.ok) {
 			throw new Error(`Claude fixture transcript append failed (${appended.status}).`)
+		}
 	}
 	/** @type {Array<Record<string, unknown>>} */
 	const messages = saved.flatMap((entry) => {
 		const msg = entry["message"]
-		return typeof msg === "object" && msg !== null
-			? [/** @type {Record<string, unknown>} */ (msg)]
-			: []
+		return isRecord(msg) ? [msg] : []
 	})
 	if (step.results.length === 0) {
 		const userContent = [
@@ -319,7 +339,9 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 				signal,
 			}),
 		)
-		if (!response.ok) throw new Error(`Claude fixture relay failed with ${response.status}.`)
+		if (!response.ok) {
+			throw new Error(`Claude fixture relay failed with ${response.status}.`)
+		}
 		const events = parseSse(await response.text())
 		/** @type {string | undefined} */
 		let callId
@@ -350,7 +372,9 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 		}
 		if (callId !== undefined && callName !== undefined) {
 			const name = nameByAlias.get(callName)
-			if (name === undefined) throw new Error(`Unknown Claude alias ${callName}.`)
+			if (name === undefined) {
+				throw new Error(`Unknown Claude alias ${callName}.`)
+			}
 			const args = /** @type {Record<string, import("effect/Schema").Json>} */ (
 				JSON.parse(callJson || "{}")
 			)
@@ -391,7 +415,7 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 			}
 		}
 		const assistantReply = { role: "assistant", content: [{ type: "text", text }] }
-		await appendEntries([{ uuid: `reply-${entrySeq++}`, message: assistantReply }])
+		await appendEntries([{ uuid: `reply-${entrySeq}`, message: assistantReply }])
 		return { type: "reply", text }
 	}
 }
@@ -476,8 +500,9 @@ const runChatFixtureStep = async (step, relay, storage, signal) => {
 				signal,
 			}),
 		)
-		if (!response.ok)
+		if (!response.ok) {
 			throw new Error(`${step.harness} fixture relay failed with ${response.status}.`)
+		}
 		const events = parseSse(await response.text())
 		let toolId = ""
 		let toolName = ""
@@ -485,18 +510,30 @@ const runChatFixtureStep = async (step, relay, storage, signal) => {
 		let text = ""
 		for (const event of events) {
 			const choices = event["choices"]
-			if (!Array.isArray(choices)) continue
+			if (!Array.isArray(choices)) {
+				continue
+			}
 			const choice = /** @type {Record<string, unknown> | undefined} */ (choices[0])
 			const delta = /** @type {Record<string, unknown> | undefined} */ (choice?.["delta"])
-			if (delta === undefined) continue
-			if (typeof delta["content"] === "string") text += delta["content"]
+			if (delta === undefined) {
+				continue
+			}
+			if (typeof delta["content"] === "string") {
+				text += delta["content"]
+			}
 			const toolCalls = delta["tool_calls"]
 			if (Array.isArray(toolCalls) && toolCalls.length > 0) {
 				const call = /** @type {Record<string, unknown>} */ (toolCalls[0])
-				if (typeof call["id"] === "string") toolId = call["id"]
+				if (typeof call["id"] === "string") {
+					toolId = call["id"]
+				}
 				const fn = /** @type {Record<string, unknown> | undefined} */ (call["function"])
-				if (typeof fn?.["name"] === "string") toolName += fn["name"]
-				if (typeof fn?.["arguments"] === "string") toolArgs += fn["arguments"]
+				if (typeof fn?.["name"] === "string") {
+					toolName += fn["name"]
+				}
+				if (typeof fn?.["arguments"] === "string") {
+					toolArgs += fn["arguments"]
+				}
 			}
 		}
 		if (toolName !== "") {
@@ -509,7 +546,9 @@ const runChatFixtureStep = async (step, relay, storage, signal) => {
 			let logicalArgs
 			if (isAntigravity) {
 				logicalName = agNameByAlias.get(toolName)
-				if (logicalName === undefined) throw new Error(`Unknown Antigravity alias ${toolName}.`)
+				if (logicalName === undefined) {
+					throw new Error(`Unknown Antigravity alias ${toolName}.`)
+				}
 				logicalArgs = parsed
 			} else {
 				logicalName = typeof parsed["tool_name"] === "string" ? parsed["tool_name"] : toolName

@@ -70,7 +70,7 @@ it("keeps a stored Agent tool in control of its name on recovered managed turns"
 })
 
 it.each([
-	{ protocol: undefined, modelId: "claude-sonnet-4-5", maxTokens: 1_024, maxText: 8_192 },
+	{ protocol: undefined, modelId: "claude-sonnet-4-5", maxTokens: 1024, maxText: 8192 },
 	{ protocol: 2 as const, modelId: "claude-sonnet-4-5", maxTokens: 16_384, maxText: 16_384 },
 	{ protocol: 2 as const, modelId: "claude-sonnet-5-5", maxTokens: 32_000, maxText: 16_384 },
 	{
@@ -83,7 +83,7 @@ it.each([
 ])(
 	"sends $maxTokens tokens and returns $maxText characters for $modelId using protocol $protocol",
 	async ({ protocol, modelId, effort, maxTokens, maxText }) => {
-		const text = "abc".repeat(6_000)
+		const text = "abc".repeat(6000)
 		const provider = await startScriptedMessagesServer(() => ({ text }))
 		const request: HarnessTurnRequest = {
 			harness: "custom",
@@ -102,7 +102,9 @@ it.each([
 			target: ManagedTool,
 			signal: AbortSignal,
 		) => {
-			if (target.execute === undefined) throw new Error("Expected a managed tool executor")
+			if (target.execute === undefined) {
+				throw new Error("Expected a managed tool executor")
+			}
 			const input = Schema.decodeUnknownSync(Schema.JsonObject)(call.arguments)
 			const executed = await target.execute(input, signal, 1)
 			const { truncated, ...result } = typeof executed === "function" ? executed() : executed
@@ -138,7 +140,7 @@ it.each([
 				new AbortController().signal,
 			)
 			expect(provider.calls).toHaveLength(1)
-			expect(provider.calls.map(({ body }) => JSON.parse(body))).toMatchObject([
+			expect(provider.calls.map(({ body }) => JSON.parse(body) as Schema.Json)).toMatchObject([
 				{ max_tokens: maxTokens },
 			])
 			expect(result).toEqual({

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import * as Schema from "effect/Schema"
+import type * as Schema from "effect/Schema"
 import { DatabaseSync } from "node:sqlite"
 import { CODEX_NATIVE_TOOL_NAMES, makeNativeModel } from "../src/Harness/Native/NativeModel.ts"
 import { makeNativeRelay } from "../src/Harness/Native/NativeRelay.ts"
@@ -225,7 +225,7 @@ describe("Codex G2 model allowlist, C15/C11 web_search gate, and persistent thre
 			tools,
 			relay,
 			history: () => [],
-			restoreWorkspace: async () => true,
+			restoreWorkspace: () => true,
 			g2Native: {
 				enabled: true,
 				workspaceDir: "/workspace",

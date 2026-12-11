@@ -1,10 +1,11 @@
+import type { SessionRequestOptions } from "@opencode/plugin/promise/session"
 import type { AgentEffort } from "../Protocol/ModelEffort.ts"
 
-const MIN_MANUAL_THINKING_BUDGET = 1_024
+const MIN_MANUAL_THINKING_BUDGET = 1024
 const ADAPTIVE_THINKING = { type: "adaptive", display: "summarized" } as const
 const MANUAL_THINKING_BUDGETS: Readonly<Record<AgentEffort, number>> = {
-	low: 2_048,
-	medium: 8_192,
+	low: 2048,
+	medium: 8192,
 	high: 16_384,
 	xhigh: 24_576,
 	max: 31_999,
@@ -18,7 +19,7 @@ const parseClaudeModel = (modelId: string) => {
 		)
 	if (versionFirst !== null) {
 		return {
-			family: versionFirst[3]!,
+			family: versionFirst[3] ?? "",
 			major: Number(versionFirst[1]),
 			minor: Number(versionFirst[2] ?? 0),
 		} as const
@@ -29,7 +30,7 @@ const parseClaudeModel = (modelId: string) => {
 		)
 	if (familyFirst !== null) {
 		return {
-			family: familyFirst[1]!,
+			family: familyFirst[1] ?? "",
 			major: Number(familyFirst[2]),
 			minor: Number(familyFirst[3] ?? 0),
 		} as const
@@ -85,7 +86,7 @@ export const openCodeThinkingOptions = (
 }
 
 export const applyOpenCodeThinkingOptions = (
-	options: Record<string, unknown>,
+	options: SessionRequestOptions,
 	modelId: string,
 	effort: AgentEffort | undefined,
 	outputLimit: number,

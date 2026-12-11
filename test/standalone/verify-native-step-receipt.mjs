@@ -6,7 +6,9 @@ export async function verifyNativeStepReceipts({ dispatch, send, restart }) {
 		const path = "/" + mode
 		const rollback = mode === "native-tool-rollback"
 		const toolMode = mode === "native-tool" || rollback
-		if (mode === "native-legacy") await restart("previous")
+		if (mode === "native-legacy") {
+			await restart("previous")
+		}
 		const request = toolMode
 			? {
 					...nativeFixtureRequest,
@@ -48,7 +50,9 @@ export async function verifyNativeStepReceipts({ dispatch, send, restart }) {
 			assert.equal(await send(path + "/workspace-count", {}), 0)
 			const resume = { operationId: request.operationId, segment: 2 }
 			await send(path + "/pause", { ...resume, segment: 1, pause: call.tool_use_id })
-			if (rollback) await restart("previous")
+			if (rollback) {
+				await restart("previous")
+			}
 			const answer = { type: "confirmation", allow: true, deny_message: "" }
 			assert.equal(await send(path + "/answer", { id: call.tool_use_id, answer }), "delivered")
 			const finished = await send(path + "/recover", resume)

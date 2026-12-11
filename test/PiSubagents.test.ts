@@ -16,7 +16,8 @@ import { createCheckfuRegistry } from "../src/Pi/PiRefusals.ts"
 import { subagentExtension } from "../src/Pi/Subagent.ts"
 import { BUILTIN_TOOL_SERVER, builtinToolOf } from "../src/Protocol/BuiltinTools.ts"
 import type { BuiltinTools } from "../src/Protocol/BuiltinTools.ts"
-import { SUBAGENT_TOOL_NAME, Subagents } from "../src/Protocol/Subagents.ts"
+import type { Subagents } from "../src/Protocol/Subagents.ts"
+import { SUBAGENT_TOOL_NAME } from "../src/Protocol/Subagents.ts"
 import {
 	extractLastUserText,
 	extractSystemText,

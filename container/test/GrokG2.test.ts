@@ -148,7 +148,7 @@ await it(
 			assert.ok(turn2.grokSessionId !== undefined && turn2.grokSessionId.length > 0)
 			assert.equal(taskRequests, 2)
 			assert.deepEqual(failures, [])
-			console.log("grok-g2-advertised-tools:", advertisedTools[0]?.join(","))
+			process.stdout.write(`grok-g2-advertised-tools: ${advertisedTools[0]?.join(",")}\n`)
 		} finally {
 			gateway.closeAllConnections()
 			await new Promise<void>((resolve) => {

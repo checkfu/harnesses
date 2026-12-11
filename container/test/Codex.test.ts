@@ -378,7 +378,9 @@ await it(
 		} finally {
 			restore()
 			ambient.closeAllConnections()
-			await new Promise<void>((resolve) => ambient.close(() => resolve()))
+			await new Promise<void>((resolve) => {
+				ambient.close(() => resolve())
+			})
 			await provider.close()
 			await rm(fixture, { recursive: true, force: true })
 		}

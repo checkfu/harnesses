@@ -322,7 +322,9 @@ export const meteredModelStream = (
 					throw new Error("The provider sent an oversized stream frame.")
 				}
 				scanned = lineEnd
-				if (match === null) break
+				if (match === null) {
+					break
+				}
 				const newline = match[0]
 				const blank = scanned === lineStart
 				if (newline === "\r") {

@@ -19,7 +19,7 @@ interface ProcessOptions {
 	readonly cwd: string
 	readonly env: NodeJS.ProcessEnv
 	readonly signal: AbortSignal
-	readonly classifyFailure?: (error: unknown, outcome: AcpProcessOutcome) => unknown
+	readonly classifyFailure?: (error: unknown, outcome: AcpProcessOutcome) => Error
 }
 
 export const runAcpProcess = async <A>(

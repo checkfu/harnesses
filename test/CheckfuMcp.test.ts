@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import type * as Schema from "effect/Schema"
 import {
 	CHECKFU_MCP_DEFERRED_META,
 	createCheckfuMcpHandler,
@@ -20,7 +21,7 @@ const sampleTurn: HarnessTurnRequest = {
 
 const mcpPost = (
 	handler: ReturnType<typeof createCheckfuMcpHandler>,
-	body: Record<string, unknown>,
+	body: Schema.JsonObject,
 	token = "lease-token",
 ) =>
 	handler.fetch(
@@ -231,7 +232,7 @@ describe("Unified Checkfu MCP server", () => {
 			},
 		})
 		const deferredJson = (await deferredRes.json()) as {
-			result: { content: Array<{ text: string }>; _meta?: Record<string, unknown> }
+			result: { content: Array<{ text: string }>; _meta?: Schema.JsonObject }
 		}
 		expect(paused).toEqual(["tu_1_cold"])
 		expect(deferredJson.result._meta?.[CHECKFU_MCP_DEFERRED_META]).toBe(true)

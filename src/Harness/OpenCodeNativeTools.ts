@@ -10,8 +10,8 @@ import type {
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
 
-const MAX_READ_LINES = 2_000
-const MAX_LINE_CHARS = 2_000
+const MAX_READ_LINES = 2000
+const MAX_LINE_CHARS = 2000
 const MAX_SEARCH_RESULTS = 200
 const MAX_GREP_FILE_BYTES = 512 * 1024
 const SKIPPED_DIRS = new Set([".git", "node_modules", ".wrangler", ".alchemy"])
@@ -19,35 +19,37 @@ const SKIPPED_DIRS = new Set([".git", "node_modules", ".wrangler", ".alchemy"])
 /** Workerd-safe OpenCode native built-in tools retained when native mode is active. */
 export const OPENCODE_RETAINED_BUILTIN_TOOLS = new Set(["todowrite", "skill"])
 
-const OPENCODE_NATIVE_TO_BUILTIN: Readonly<Record<string, string>> = {
-	read: "read",
-	write: "write",
-	edit: "edit",
-	patch: "edit",
-	glob: "find",
-	grep: "grep",
-	shell: "bash",
-}
+const OPENCODE_NATIVE_TO_BUILTIN: ReadonlyMap<string, string> = new Map([
+	["read", "read"],
+	["write", "write"],
+	["edit", "edit"],
+	["patch", "edit"],
+	["glob", "find"],
+	["grep", "grep"],
+	["shell", "bash"],
+])
 
-const OPENCODE_NATIVE_TO_CHECKFU_TOOLS: Readonly<Record<string, ReadonlyArray<string>>> = {
-	read: ["read"],
-	write: ["write"],
-	edit: ["edit"],
-	patch: ["patch", "apply_patch", "edit"],
-	glob: ["glob", "find"],
-	grep: ["grep"],
-	shell: ["shell", "bash"],
-	webfetch: ["webfetch", "web_fetch"],
-	websearch: ["websearch", "web_search"],
-	todowrite: ["todowrite", "todo_write"],
-	skill: ["skill"],
-}
+const OPENCODE_NATIVE_TO_CHECKFU_TOOLS: ReadonlyMap<string, ReadonlyArray<string>> = new Map(
+	Object.entries({
+		read: ["read"],
+		write: ["write"],
+		edit: ["edit"],
+		patch: ["patch", "apply_patch", "edit"],
+		glob: ["glob", "find"],
+		grep: ["grep"],
+		shell: ["shell", "bash"],
+		webfetch: ["webfetch", "web_fetch"],
+		websearch: ["websearch", "web_search"],
+		todowrite: ["todowrite", "todo_write"],
+		skill: ["skill"],
+	}),
+)
 
 export const isOpenCodeNativeToolAllowed = (
 	builtins: BuiltinTools | undefined,
 	toolName: string,
 ): boolean => {
-	const mapped = OPENCODE_NATIVE_TO_BUILTIN[toolName]
+	const mapped = OPENCODE_NATIVE_TO_BUILTIN.get(toolName)
 	return mapped === undefined || builtinPermission(builtins, mapped) === "allow"
 }
 
@@ -58,7 +60,7 @@ export const openCodeReplacedCheckfuTools = (
 	const replaced = new Set<string>()
 	for (const name of [...activeNativeNames, ...retainedBuiltins]) {
 		replaced.add(name)
-		for (const alias of OPENCODE_NATIVE_TO_CHECKFU_TOOLS[name] ?? []) {
+		for (const alias of OPENCODE_NATIVE_TO_CHECKFU_TOOLS.get(name) ?? []) {
 			replaced.add(alias)
 		}
 	}
@@ -98,7 +100,7 @@ export interface OpenCodeNativeToolDefinition {
 		context: { readonly signal: AbortSignal },
 	) => Promise<{
 		readonly content: ReadonlyArray<{ readonly type: "text"; readonly text: string }>
-		readonly metadata: Readonly<Record<string, unknown>>
+		readonly metadata: Readonly<Record<string, Schema.Json>>
 	}>
 }
 
@@ -117,7 +119,9 @@ const asObject = (value: unknown): Schema.JsonObject => (isJsonObject(value) ? v
 const asString = (obj: Schema.JsonObject, ...keys: ReadonlyArray<string>): string | undefined => {
 	for (const key of keys) {
 		const value = obj[key]
-		if (typeof value === "string") return value
+		if (typeof value === "string") {
+			return value
+		}
 	}
 	return undefined
 }
@@ -125,14 +129,18 @@ const asString = (obj: Schema.JsonObject, ...keys: ReadonlyArray<string>): strin
 const asInt = (obj: Schema.JsonObject, ...keys: ReadonlyArray<string>): number | undefined => {
 	for (const key of keys) {
 		const value = obj[key]
-		if (typeof value === "number" && Number.isInteger(value)) return value
+		if (typeof value === "number" && Number.isInteger(value)) {
+			return value
+		}
 	}
 	return undefined
 }
 
 const normalizeWorkspacePath = (raw: string, root: string): string => {
 	const trimmed = raw.trim()
-	if (trimmed === "" || trimmed === "." || trimmed === root) return ""
+	if (trimmed === "" || trimmed === "." || trimmed === root) {
+		return ""
+	}
 	const rootPrefix = root.endsWith("/") ? root : `${root}/`
 	const withoutRoot = trimmed.startsWith(rootPrefix)
 		? trimmed.slice(rootPrefix.length)
@@ -141,7 +149,9 @@ const normalizeWorkspacePath = (raw: string, root: string): string => {
 			: trimmed
 	const segments: Array<string> = []
 	for (const segment of withoutRoot.split("/")) {
-		if (segment === "" || segment === ".") continue
+		if (segment === "" || segment === ".") {
+			continue
+		}
 		if (segment === "..") {
 			if (segments.length === 0) {
 				throw new Error(`Path escapes workspace root: ${raw}`)
@@ -159,7 +169,7 @@ const globToRegExp = (pattern: string): RegExp => {
 	let regex = "^"
 	let i = 0
 	while (i < normalized.length) {
-		const ch = normalized[i]!
+		const ch = normalized.charAt(i)
 		if (ch === "*") {
 			if (normalized[i + 1] === "*") {
 				if (normalized[i + 2] === "/") {
@@ -186,13 +196,13 @@ const globToRegExp = (pattern: string): RegExp => {
 				const choices = normalized
 					.slice(i + 1, end)
 					.split(",")
-					.map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+					.map((part) => part.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`))
 				regex += `(?:${choices.join("|")})`
 				i = end + 1
 				continue
 			}
 		}
-		regex += ch.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+		regex += ch.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)
 		i += 1
 	}
 	regex += "$"
@@ -203,13 +213,16 @@ const walkWorkspaceFiles = async (
 	fs: HarnessWorkspaceNativeFs,
 	baseDir: string,
 	signal: AbortSignal,
-	limit = 2_000,
+	limit = 2000,
 ): Promise<ReadonlyArray<string>> => {
 	const results: Array<string> = []
 	const queue: Array<string> = [baseDir]
 	while (queue.length > 0 && results.length < limit) {
 		signal.throwIfAborted()
-		const current = queue.shift()!
+		const current = queue.shift()
+		if (current === undefined) {
+			break
+		}
 		let entries
 		try {
 			entries = await fs.listDir(current, signal)
@@ -217,20 +230,24 @@ const walkWorkspaceFiles = async (
 			continue
 		}
 		for (const entry of entries) {
-			if (entry.type === "directory" && SKIPPED_DIRS.has(entry.name)) continue
+			if (entry.type === "directory" && SKIPPED_DIRS.has(entry.name)) {
+				continue
+			}
 			const rel = current === "" ? entry.name : `${current}/${entry.name}`
 			if (entry.type === "directory") {
 				queue.push(rel)
 			} else if (entry.type === "file") {
 				results.push(rel)
-				if (results.length >= limit) break
+				if (results.length >= limit) {
+					break
+				}
 			}
 		}
 	}
 	return results
 }
 
-const textOut = (text: string, metadata: Readonly<Record<string, unknown>> = {}) => ({
+const textOut = (text: string, metadata: Readonly<Record<string, Schema.Json>> = {}) => ({
 	content: [{ type: "text" as const, text }],
 	metadata,
 })
@@ -241,18 +258,21 @@ const applyPatchText = async (
 	patchText: string,
 	signal: AbortSignal,
 ): Promise<string> => {
-	const lines = patchText.replace(/\r\n/gu, "\n").split("\n")
+	const lines = patchText.replaceAll("\r\n", "\n").split("\n")
 	const changes: Array<string> = []
 	let index = 0
 	while (index < lines.length) {
 		signal.throwIfAborted()
-		const line = lines[index]!
+		const line = lines[index] ?? ""
 		if (line.startsWith("*** Add File: ")) {
 			const rel = normalizeWorkspacePath(line.slice("*** Add File: ".length), root)
 			index += 1
 			const body: Array<string> = []
-			while (index < lines.length && !lines[index]!.startsWith("*** ")) {
-				const entry = lines[index]!
+			for (
+				let entry = lines[index];
+				entry !== undefined && !entry.startsWith("*** ");
+				entry = lines[index]
+			) {
 				body.push(entry.startsWith("+") ? entry.slice(1) : entry)
 				index += 1
 			}
@@ -271,28 +291,37 @@ const applyPatchText = async (
 			const rel = normalizeWorkspacePath(line.slice("*** Update File: ".length), root)
 			index += 1
 			let destination = rel
-			if (index < lines.length && lines[index]!.startsWith("*** Move to: ")) {
-				destination = normalizeWorkspacePath(lines[index]!.slice("*** Move to: ".length), root)
+			const move = lines[index]
+			if (move?.startsWith("*** Move to: ") === true) {
+				destination = normalizeWorkspacePath(move.slice("*** Move to: ".length), root)
 				index += 1
 			}
-			const existing = decoder.decode(await fs.readBytes(rel, signal)).replace(/\r\n/gu, "\n")
+			const existing = decoder.decode(await fs.readBytes(rel, signal)).replaceAll("\r\n", "\n")
 			let updated = existing
 			const hunkLines: Array<string> = []
-			while (index < lines.length && !lines[index]!.startsWith("*** ")) {
-				hunkLines.push(lines[index]!)
+			for (
+				let entry = lines[index];
+				entry !== undefined && !entry.startsWith("*** ");
+				entry = lines[index]
+			) {
+				hunkLines.push(entry)
 				index += 1
 			}
 			const hunks: Array<Array<string>> = []
 			let current: Array<string> = []
 			for (const hl of hunkLines) {
 				if (hl.startsWith("@@")) {
-					if (current.length > 0) hunks.push(current)
+					if (current.length > 0) {
+						hunks.push(current)
+					}
 					current = []
 				} else {
 					current.push(hl)
 				}
 			}
-			if (current.length > 0) hunks.push(current)
+			if (current.length > 0) {
+				hunks.push(current)
+			}
 			for (const hunk of hunks) {
 				const before: Array<string> = []
 				const after: Array<string> = []
@@ -358,274 +387,284 @@ export const createOpenCodeNativeToolDefinitions = (
 	const fs = native.fs
 
 	if (fs !== undefined) {
-		defs.push({
-			name: "read",
-			description:
-				"Read a file or directory from the workspace. Supports 1-based line offset and limit.",
-			input: {
-				type: "object",
-				properties: {
-					filePath: { type: "string", description: "Workspace path to read." },
-					path: { type: "string", description: "Alias for filePath." },
-					offset: { type: "integer", description: "1-based starting line number." },
-					limit: { type: "integer", description: "Maximum number of lines to return." },
+		defs.push(
+			{
+				name: "read",
+				description:
+					"Read a file or directory from the workspace. Supports 1-based line offset and limit.",
+				input: {
+					type: "object",
+					properties: {
+						filePath: { type: "string", description: "Workspace path to read." },
+						path: { type: "string", description: "Alias for filePath." },
+						offset: { type: "integer", description: "1-based starting line number." },
+						limit: { type: "integer", description: "Maximum number of lines to return." },
+					},
 				},
-			},
-			options: { codemode: false },
-			execute: async (rawInput, { signal }) => {
-				const args = asObject(rawInput)
-				const rawPath = asString(args, "filePath", "path")
-				if (rawPath === undefined || rawPath.trim() === "") {
-					throw new Error("read requires 'filePath'.")
-				}
-				const rel = normalizeWorkspacePath(rawPath, root)
-				const stat = rel === "" ? { type: "directory" as const } : await fs.stat(rel, signal)
-				if (stat === undefined) {
-					throw new Error(`File not found: ${rawPath}`)
-				}
-				if (stat.type === "directory") {
-					const entries = await fs.listDir(rel, signal)
-					const listing = entries
-						.map((entry) => (entry.type === "directory" ? `${entry.name}/` : entry.name))
-						.sort()
-						.join("\n")
-					return textOut(listing || "(empty directory)", { path: rel, type: "directory" })
-				}
-				const content = decoder.decode(await fs.readBytes(rel, signal))
-				const lines = content.split("\n")
-				const startLine = Math.max(1, asInt(args, "offset") ?? 1)
-				const maxLines = Math.max(
-					1,
-					Math.min(asInt(args, "limit") ?? MAX_READ_LINES, MAX_READ_LINES),
-				)
-				const slice = lines.slice(startLine - 1, startLine - 1 + maxLines)
-				const formatted = slice
-					.map((line, idx) => {
-						const clamped =
-							line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}...` : line
-						return `${String(startLine + idx).padStart(5, "0")}| ${clamped}`
-					})
-					.join("\n")
-				return textOut(formatted, {
-					path: rel,
-					totalLines: lines.length,
-					truncated: startLine - 1 + slice.length < lines.length,
-				})
-			},
-		})
-
-		defs.push({
-			name: "write",
-			description: "Write UTF-8 text content to a file in the workspace, creating or replacing it.",
-			input: {
-				type: "object",
-				properties: {
-					filePath: { type: "string", description: "Workspace file path to write." },
-					path: { type: "string", description: "Alias for filePath." },
-					content: { type: "string", description: "Full file content." },
-				},
-				required: ["content"],
-			},
-			options: { codemode: false },
-			execute: async (rawInput, { signal }) => {
-				const args = asObject(rawInput)
-				const rawPath = asString(args, "filePath", "path")
-				const content = asString(args, "content")
-				if (rawPath === undefined || content === undefined) {
-					throw new Error("write requires 'filePath' and 'content'.")
-				}
-				const rel = normalizeWorkspacePath(rawPath, root)
-				if (rel === "") throw new Error("write requires a file path, not the workspace root.")
-				const bytes = encoder.encode(content)
-				await fs.writeBytes(rel, bytes, signal)
-				return textOut(`Wrote ${bytes.byteLength} bytes to ${rel}`, {
-					path: rel,
-					bytes: bytes.byteLength,
-				})
-			},
-		})
-
-		defs.push({
-			name: "edit",
-			description: "Perform an exact string replacement in a workspace file.",
-			input: {
-				type: "object",
-				properties: {
-					filePath: { type: "string", description: "Workspace file path to edit." },
-					path: { type: "string", description: "Alias for filePath." },
-					oldString: { type: "string", description: "Exact text to replace." },
-					newString: { type: "string", description: "Replacement text." },
-					replaceAll: { type: "boolean", description: "Replace every occurrence if true." },
-				},
-				required: ["oldString", "newString"],
-			},
-			options: { codemode: false },
-			execute: async (rawInput, { signal }) => {
-				const args = asObject(rawInput)
-				const rawPath = asString(args, "filePath", "path")
-				const oldString = asString(args, "oldString")
-				const newString = asString(args, "newString")
-				const replaceAll = args["replaceAll"] === true
-				if (rawPath === undefined || oldString === undefined || newString === undefined) {
-					throw new Error("edit requires 'filePath', 'oldString', and 'newString'.")
-				}
-				if (oldString === newString) {
-					throw new Error("oldString and newString must differ.")
-				}
-				const rel = normalizeWorkspacePath(rawPath, root)
-				const current = decoder.decode(await fs.readBytes(rel, signal))
-				const firstIdx = current.indexOf(oldString)
-				if (firstIdx === -1) {
-					throw new Error(`oldString not found in ${rel}.`)
-				}
-				if (!replaceAll && current.indexOf(oldString, firstIdx + oldString.length) !== -1) {
-					throw new Error(
-						`oldString matched multiple locations in ${rel}; provide more context or set replaceAll=true.`,
+				options: { codemode: false },
+				execute: async (rawInput, { signal }) => {
+					const args = asObject(rawInput)
+					const rawPath = asString(args, "filePath", "path")
+					if (rawPath === undefined || rawPath.trim() === "") {
+						throw new Error("read requires 'filePath'.")
+					}
+					const rel = normalizeWorkspacePath(rawPath, root)
+					const stat = rel === "" ? { type: "directory" as const } : await fs.stat(rel, signal)
+					if (stat === undefined) {
+						throw new Error(`File not found: ${rawPath}`)
+					}
+					if (stat.type === "directory") {
+						const entries = await fs.listDir(rel, signal)
+						const listing = entries
+							.map((entry) => (entry.type === "directory" ? `${entry.name}/` : entry.name))
+							.sort()
+							.join("\n")
+						return textOut(listing || "(empty directory)", { path: rel, type: "directory" })
+					}
+					const content = decoder.decode(await fs.readBytes(rel, signal))
+					const lines = content.split("\n")
+					const startLine = Math.max(1, asInt(args, "offset") ?? 1)
+					const maxLines = Math.max(
+						1,
+						Math.min(asInt(args, "limit") ?? MAX_READ_LINES, MAX_READ_LINES),
 					)
-				}
-				const next = replaceAll
-					? current.replaceAll(oldString, newString)
-					: current.slice(0, firstIdx) + newString + current.slice(firstIdx + oldString.length)
-				await fs.writeBytes(rel, encoder.encode(next), signal)
-				return textOut(`Edited ${rel}`, { path: rel })
-			},
-		})
-
-		defs.push({
-			name: "patch",
-			description:
-				"Apply a structured multi-file patch (*** Begin Patch / *** Add File / *** Update File / *** Delete File).",
-			input: {
-				type: "object",
-				properties: {
-					patchText: { type: "string", description: "Full patch text to apply." },
-				},
-				required: ["patchText"],
-			},
-			options: { codemode: false },
-			execute: async (rawInput, { signal }) => {
-				const args = asObject(rawInput)
-				const patchText = asString(args, "patchText")
-				if (patchText === undefined || patchText.trim() === "") {
-					throw new Error("patch requires 'patchText'.")
-				}
-				const summary = await applyPatchText(fs, root, patchText, signal)
-				return textOut(summary)
-			},
-		})
-
-		defs.push({
-			name: "glob",
-			description: "Find workspace files matching a glob pattern.",
-			input: {
-				type: "object",
-				properties: {
-					pattern: { type: "string", description: "Glob pattern (e.g. '**/*.ts')." },
-					path: { type: "string", description: "Optional base directory inside workspace." },
-				},
-				required: ["pattern"],
-			},
-			options: { codemode: false },
-			execute: async (rawInput, { signal }) => {
-				const args = asObject(rawInput)
-				const pattern = asString(args, "pattern")
-				if (pattern === undefined || pattern.trim() === "") {
-					throw new Error("glob requires 'pattern'.")
-				}
-				const base = asString(args, "path")
-				const baseDir = base === undefined ? "" : normalizeWorkspacePath(base, root)
-				const matcher = globToRegExp(pattern)
-				const files = await walkWorkspaceFiles(fs, baseDir, signal)
-				const matched: Array<string> = []
-				for (const rel of files) {
-					const relativeToBase =
-						baseDir === ""
-							? rel
-							: rel.startsWith(`${baseDir}/`)
-								? rel.slice(baseDir.length + 1)
-								: rel
-					if (matcher.test(relativeToBase) || matcher.test(rel)) {
-						matched.push(rel)
-						if (matched.length >= MAX_SEARCH_RESULTS) break
-					}
-				}
-				return textOut(matched.length === 0 ? "No files matched." : matched.join("\n"), {
-					count: matched.length,
-				})
-			},
-		})
-
-		defs.push({
-			name: "grep",
-			description: "Search file contents in the workspace using a regular expression.",
-			input: {
-				type: "object",
-				properties: {
-					pattern: { type: "string", description: "Regular expression pattern." },
-					path: { type: "string", description: "Optional directory or file path." },
-					include: { type: "string", description: "Optional file glob filter (e.g. '*.ts')." },
-				},
-				required: ["pattern"],
-			},
-			options: { codemode: false },
-			execute: async (rawInput, { signal }) => {
-				const args = asObject(rawInput)
-				const pattern = asString(args, "pattern")
-				if (pattern === undefined || pattern === "") {
-					throw new Error("grep requires 'pattern'.")
-				}
-				let regex: RegExp
-				try {
-					regex = new RegExp(pattern)
-				} catch (error) {
-					throw new Error(
-						`Invalid regular expression '${pattern}': ${error instanceof Error ? error.message : String(error)}`,
-					)
-				}
-				const base = asString(args, "path")
-				const baseRel = base === undefined ? "" : normalizeWorkspacePath(base, root)
-				const include = asString(args, "include")
-				const includeMatcher = include === undefined ? undefined : globToRegExp(include)
-				let candidates: ReadonlyArray<string>
-				if (baseRel !== "") {
-					const stat = await fs.stat(baseRel, signal)
-					candidates =
-						stat?.type === "file" ? [baseRel] : await walkWorkspaceFiles(fs, baseRel, signal)
-				} else {
-					candidates = await walkWorkspaceFiles(fs, "", signal)
-				}
-				const matches: Array<string> = []
-				for (const rel of candidates) {
-					signal.throwIfAborted()
-					if (includeMatcher !== undefined) {
-						const basename = rel.split("/").at(-1) ?? rel
-						if (!includeMatcher.test(rel) && !includeMatcher.test(basename)) continue
-					}
-					let bytes: Uint8Array
-					try {
-						bytes = await fs.readBytes(rel, signal)
-					} catch {
-						continue
-					}
-					if (bytes.byteLength > MAX_GREP_FILE_BYTES) continue
-					const text = decoder.decode(bytes)
-					const lines = text.split("\n")
-					for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
-						const line = lines[lineIdx]!
-						if (regex.test(line)) {
-							const clipped =
+					const slice = lines.slice(startLine - 1, startLine - 1 + maxLines)
+					const formatted = slice
+						.map((line, idx) => {
+							const clamped =
 								line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}...` : line
-							matches.push(`${rel}:${lineIdx + 1}: ${clipped}`)
-							if (matches.length >= MAX_SEARCH_RESULTS) break
+							return `${String(startLine + idx).padStart(5, "0")}| ${clamped}`
+						})
+						.join("\n")
+					return textOut(formatted, {
+						path: rel,
+						totalLines: lines.length,
+						truncated: startLine - 1 + slice.length < lines.length,
+					})
+				},
+			},
+			{
+				name: "write",
+				description:
+					"Write UTF-8 text content to a file in the workspace, creating or replacing it.",
+				input: {
+					type: "object",
+					properties: {
+						filePath: { type: "string", description: "Workspace file path to write." },
+						path: { type: "string", description: "Alias for filePath." },
+						content: { type: "string", description: "Full file content." },
+					},
+					required: ["content"],
+				},
+				options: { codemode: false },
+				execute: async (rawInput, { signal }) => {
+					const args = asObject(rawInput)
+					const rawPath = asString(args, "filePath", "path")
+					const content = asString(args, "content")
+					if (rawPath === undefined || content === undefined) {
+						throw new Error("write requires 'filePath' and 'content'.")
+					}
+					const rel = normalizeWorkspacePath(rawPath, root)
+					if (rel === "") {
+						throw new Error("write requires a file path, not the workspace root.")
+					}
+					const bytes = encoder.encode(content)
+					await fs.writeBytes(rel, bytes, signal)
+					return textOut(`Wrote ${bytes.byteLength} bytes to ${rel}`, {
+						path: rel,
+						bytes: bytes.byteLength,
+					})
+				},
+			},
+			{
+				name: "edit",
+				description: "Perform an exact string replacement in a workspace file.",
+				input: {
+					type: "object",
+					properties: {
+						filePath: { type: "string", description: "Workspace file path to edit." },
+						path: { type: "string", description: "Alias for filePath." },
+						oldString: { type: "string", description: "Exact text to replace." },
+						newString: { type: "string", description: "Replacement text." },
+						replaceAll: { type: "boolean", description: "Replace every occurrence if true." },
+					},
+					required: ["oldString", "newString"],
+				},
+				options: { codemode: false },
+				execute: async (rawInput, { signal }) => {
+					const args = asObject(rawInput)
+					const rawPath = asString(args, "filePath", "path")
+					const oldString = asString(args, "oldString")
+					const newString = asString(args, "newString")
+					const replaceAll = args["replaceAll"] === true
+					if (rawPath === undefined || oldString === undefined || newString === undefined) {
+						throw new Error("edit requires 'filePath', 'oldString', and 'newString'.")
+					}
+					if (oldString === newString) {
+						throw new Error("oldString and newString must differ.")
+					}
+					const rel = normalizeWorkspacePath(rawPath, root)
+					const current = decoder.decode(await fs.readBytes(rel, signal))
+					const firstIdx = current.indexOf(oldString)
+					if (firstIdx === -1) {
+						throw new Error(`oldString not found in ${rel}.`)
+					}
+					if (!replaceAll && current.indexOf(oldString, firstIdx + oldString.length) !== -1) {
+						throw new Error(
+							`oldString matched multiple locations in ${rel}; provide more context or set replaceAll=true.`,
+						)
+					}
+					const next = replaceAll
+						? current.replaceAll(oldString, newString)
+						: current.slice(0, firstIdx) + newString + current.slice(firstIdx + oldString.length)
+					await fs.writeBytes(rel, encoder.encode(next), signal)
+					return textOut(`Edited ${rel}`, { path: rel })
+				},
+			},
+			{
+				name: "patch",
+				description:
+					"Apply a structured multi-file patch (*** Begin Patch / *** Add File / *** Update File / *** Delete File).",
+				input: {
+					type: "object",
+					properties: {
+						patchText: { type: "string", description: "Full patch text to apply." },
+					},
+					required: ["patchText"],
+				},
+				options: { codemode: false },
+				execute: async (rawInput, { signal }) => {
+					const args = asObject(rawInput)
+					const patchText = asString(args, "patchText")
+					if (patchText === undefined || patchText.trim() === "") {
+						throw new Error("patch requires 'patchText'.")
+					}
+					const summary = await applyPatchText(fs, root, patchText, signal)
+					return textOut(summary)
+				},
+			},
+			{
+				name: "glob",
+				description: "Find workspace files matching a glob pattern.",
+				input: {
+					type: "object",
+					properties: {
+						pattern: { type: "string", description: "Glob pattern (e.g. '**/*.ts')." },
+						path: { type: "string", description: "Optional base directory inside workspace." },
+					},
+					required: ["pattern"],
+				},
+				options: { codemode: false },
+				execute: async (rawInput, { signal }) => {
+					const args = asObject(rawInput)
+					const pattern = asString(args, "pattern")
+					if (pattern === undefined || pattern.trim() === "") {
+						throw new Error("glob requires 'pattern'.")
+					}
+					const base = asString(args, "path")
+					const baseDir = base === undefined ? "" : normalizeWorkspacePath(base, root)
+					const matcher = globToRegExp(pattern)
+					const files = await walkWorkspaceFiles(fs, baseDir, signal)
+					const matched: Array<string> = []
+					for (const rel of files) {
+						const relativeToBase =
+							baseDir === ""
+								? rel
+								: rel.startsWith(`${baseDir}/`)
+									? rel.slice(baseDir.length + 1)
+									: rel
+						if (matcher.test(relativeToBase) || matcher.test(rel)) {
+							matched.push(rel)
+							if (matched.length >= MAX_SEARCH_RESULTS) {
+								break
+							}
 						}
 					}
-					if (matches.length >= MAX_SEARCH_RESULTS) break
-				}
-				return textOut(matches.length === 0 ? "No matches found." : matches.join("\n"), {
-					count: matches.length,
-				})
+					return textOut(matched.length === 0 ? "No files matched." : matched.join("\n"), {
+						count: matched.length,
+					})
+				},
 			},
-		})
+			{
+				name: "grep",
+				description: "Search file contents in the workspace using a regular expression.",
+				input: {
+					type: "object",
+					properties: {
+						pattern: { type: "string", description: "Regular expression pattern." },
+						path: { type: "string", description: "Optional directory or file path." },
+						include: { type: "string", description: "Optional file glob filter (e.g. '*.ts')." },
+					},
+					required: ["pattern"],
+				},
+				options: { codemode: false },
+				execute: async (rawInput, { signal }) => {
+					const args = asObject(rawInput)
+					const pattern = asString(args, "pattern")
+					if (pattern === undefined || pattern === "") {
+						throw new Error("grep requires 'pattern'.")
+					}
+					let regex: RegExp
+					try {
+						regex = new RegExp(pattern)
+					} catch (error) {
+						throw new Error(
+							`Invalid regular expression '${pattern}': ${error instanceof Error ? error.message : String(error)}`,
+							{ cause: error },
+						)
+					}
+					const base = asString(args, "path")
+					const baseRel = base === undefined ? "" : normalizeWorkspacePath(base, root)
+					const include = asString(args, "include")
+					const includeMatcher = include === undefined ? undefined : globToRegExp(include)
+					let candidates: ReadonlyArray<string>
+					if (baseRel !== "") {
+						const stat = await fs.stat(baseRel, signal)
+						candidates =
+							stat?.type === "file" ? [baseRel] : await walkWorkspaceFiles(fs, baseRel, signal)
+					} else {
+						candidates = await walkWorkspaceFiles(fs, "", signal)
+					}
+					const matches: Array<string> = []
+					for (const rel of candidates) {
+						signal.throwIfAborted()
+						if (includeMatcher !== undefined) {
+							const basename = rel.split("/").at(-1) ?? rel
+							if (!includeMatcher.test(rel) && !includeMatcher.test(basename)) {
+								continue
+							}
+						}
+						let bytes: Uint8Array
+						try {
+							bytes = await fs.readBytes(rel, signal)
+						} catch {
+							continue
+						}
+						if (bytes.byteLength > MAX_GREP_FILE_BYTES) {
+							continue
+						}
+						const text = decoder.decode(bytes)
+						const lines = text.split("\n")
+						for (const [lineIdx, line] of lines.entries()) {
+							if (regex.test(line)) {
+								const clipped =
+									line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}...` : line
+								matches.push(`${rel}:${lineIdx + 1}: ${clipped}`)
+								if (matches.length >= MAX_SEARCH_RESULTS) {
+									break
+								}
+							}
+						}
+						if (matches.length >= MAX_SEARCH_RESULTS) {
+							break
+						}
+					}
+					return textOut(matches.length === 0 ? "No matches found." : matches.join("\n"), {
+						count: matches.length,
+					})
+				},
+			},
+		)
 	}
 
 	const shell = native.shell
@@ -653,7 +692,7 @@ export const createOpenCodeNativeToolDefinitions = (
 				const defaultTimeout = shell.defaultTimeoutMs ?? 120_000
 				const maxTimeout = shell.maxTimeoutMs ?? 600_000
 				const requested = asInt(args, "timeout")
-				const timeoutMs = Math.max(1_000, Math.min(requested ?? defaultTimeout, maxTimeout))
+				const timeoutMs = Math.max(1000, Math.min(requested ?? defaultTimeout, maxTimeout))
 				const cwd = asString(args, "workdir") ?? native.cwd ?? root
 				const result = await shell.exec({
 					command,
@@ -662,10 +701,18 @@ export const createOpenCodeNativeToolDefinitions = (
 					signal,
 				})
 				const parts: Array<string> = []
-				if (result.stdout !== "") parts.push(result.stdout)
-				if (result.stderr !== "") parts.push(result.stderr)
-				if (result.timedOut) parts.push(`[Command timed out after ${timeoutMs}ms]`)
-				if (result.aborted) parts.push("[Command aborted]")
+				if (result.stdout !== "") {
+					parts.push(result.stdout)
+				}
+				if (result.stderr !== "") {
+					parts.push(result.stderr)
+				}
+				if (result.timedOut) {
+					parts.push(`[Command timed out after ${timeoutMs}ms]`)
+				}
+				if (result.aborted) {
+					parts.push("[Command aborted]")
+				}
 				const output = parts.join(parts.length > 1 ? "\n" : "") || "(no output)"
 				const exitCode = result.exitCode ?? (result.timedOut ? 124 : 1)
 				if (exitCode !== 0) {

@@ -345,7 +345,9 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 					() => unattended,
 					() => {
 						const operation = currentOperationId()
-						if (operation !== null) toolLimit.mark(operation)
+						if (operation !== null) {
+							toolLimit.mark(operation)
+						}
 					},
 				),
 			)
@@ -357,7 +359,9 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 			return pending?.usage_known === false && pending.cost.type === "unknown"
 		}
 		const receiptRecovery = new ModelReceiptRecovery("checkfu-pi-receipt-recovery", async () => {
-			if (hasUnpricedReceipt()) await modelUsage.recover()
+			if (hasUnpricedReceipt()) {
+				await modelUsage.recover()
+			}
 		})
 		const scheduleReceiptRecovery = async () => {
 			// A lost acknowledgement can replay a budget write for priced usage.
@@ -529,7 +533,9 @@ export const makePiSession = (options: PiSessionOptions): Effect.Effect<HarnessS
 							await modelUsage.recover()
 						}
 					} catch (error) {
-						if (!hasUnpricedReceipt()) throw error
+						if (!hasUnpricedReceipt()) {
+							throw error
+						}
 						// The turn can stop before its receipt reaches the API Worker.
 						await scheduleReceiptRecovery()
 					} finally {

@@ -15,18 +15,26 @@ const schemaResource = (uri: string, tools: ReadonlyMap<string, typeof NativeToo
 	const path = uri.startsWith(toolSchemaUri) ? uri.slice(toolSchemaUri.length) : ""
 	const [, name, position] = /^([A-Za-z0-9_-]+)(?:\/([1-9][0-9]*))?$/u.exec(path) ?? []
 	const tool = name === undefined ? undefined : tools.get(name)
-	if (tool === undefined) throw new ResourceNotFoundError(uri)
+	if (tool === undefined) {
+		throw new ResourceNotFoundError(uri)
+	}
 	const offset = position === undefined ? 0 : Number(position)
 	const schema = JSON.stringify({
 		name: tool.name,
 		description: tool.description,
 		inputSchema: { ...tool.parameters, type: "object" },
 	})
-	if (offset >= schema.length) throw new ResourceNotFoundError(uri)
-	if (schema.length <= schemaPageCharacters && offset === 0) return schema
+	if (offset >= schema.length) {
+		throw new ResourceNotFoundError(uri)
+	}
+	if (schema.length <= schemaPageCharacters && offset === 0) {
+		return schema
+	}
 	let next = Math.min(offset + schemaPageCharacters, schema.length)
 	const last = schema.charCodeAt(next - 1)
-	if (last >= 0xd800 && last <= 0xdbff) next -= 1
+	if (last >= 0xd8_00 && last <= 0xdb_ff) {
+		next -= 1
+	}
 	return JSON.stringify({
 		schema_chunk: schema.slice(offset, next),
 		next_uri: next === schema.length ? null : `${toolSchemaUri}${tool.name}/${next}`,

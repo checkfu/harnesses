@@ -213,8 +213,9 @@ const openAiResponsesSse = (payload, answer, thinking) => {
 	)
 }
 
+const frame = (value) => `data: ${JSON.stringify(value)}\n\n`
+
 const chatCompletionsSse = (harness, payload, answer, thinking) => {
-	const frame = (value) => `data: ${JSON.stringify(value)}\n\n`
 	const chunks = []
 	if (thinking !== undefined) {
 		chunks.push(
@@ -222,8 +223,10 @@ const chatCompletionsSse = (harness, payload, answer, thinking) => {
 		)
 	}
 	if (typeof answer === "string") {
-		chunks.push(frame({ choices: [{ index: 0, delta: { content: answer }, finish_reason: null }] }))
-		chunks.push(frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }))
+		chunks.push(
+			frame({ choices: [{ index: 0, delta: { content: answer }, finish_reason: null }] }),
+			frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+		)
 	} else {
 		const isGrok = harness === "grok-build"
 		const fnName = isGrok
@@ -251,11 +254,13 @@ const chatCompletionsSse = (harness, payload, answer, thinking) => {
 					},
 				],
 			}),
+			frame({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }),
 		)
-		chunks.push(frame({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }))
 	}
-	chunks.push(frame({ choices: [], usage: { prompt_tokens: 19, completion_tokens: 7 } }))
-	chunks.push("data: [DONE]\n\n")
+	chunks.push(
+		frame({ choices: [], usage: { prompt_tokens: 19, completion_tokens: 7 } }),
+		"data: [DONE]\n\n",
+	)
 	return new Response(chunks.join(""), { headers: { "content-type": "text/event-stream" } })
 }
 
@@ -286,7 +291,9 @@ const respondForHarness = async (harness, request, decide) => {
 	}
 	const payload = await request.json()
 	const { answer, thinking } = decide(payload)
-	if (harness === "codex") return openAiResponsesSse(payload, answer, thinking)
+	if (harness === "codex") {
+		return openAiResponsesSse(payload, answer, thinking)
+	}
 	return chatCompletionsSse(harness, payload, answer, thinking)
 }
 
@@ -525,7 +532,9 @@ export const makeSteppedConformance = () => {
 			const result = (terminal.tool_events ?? []).find(
 				(event) => event.type === "tool_result" && event.tool_use_id === call.tool_use_id,
 			)
-			if (scenario.answer.type === "confirmation") assert.ok(result, label)
+			if (scenario.answer.type === "confirmation") {
+				assert.ok(result, label)
+			}
 			if (result !== undefined) {
 				assert.equal(result.is_error, scenario.isError ?? false, label)
 				assert.match(JSON.stringify(result.content), scenario.result, label)

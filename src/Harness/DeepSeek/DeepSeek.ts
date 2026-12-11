@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { HarnessImage } from "../../Protocol/ImageInput.ts"
 import type { PublishedTurn } from "../../Protocol/PublishedTurn.ts"
@@ -39,16 +40,26 @@ import { openObservedTools } from "../Native/ObservedTools.ts"
 import type { HarnessWorkspaceNative } from "../../Workspace/Host.ts"
 import type { WorkspaceToolCall } from "../../Workspace/Tools.ts"
 
-const DEEPSEEK_NATIVE_TO_BUILTIN: Readonly<Record<string, string>> = {
-	read: "read",
-	read_image: "read",
-	write: "write",
-	edit: "edit",
-	apply_patch: "edit",
-	glob: "find",
-	grep: "grep",
-	bash: "bash",
+const DEEPSEEK_NATIVE_TO_BUILTIN: ReadonlyMap<string, string> = new Map([
+	["read", "read"],
+	["read_image", "read"],
+	["write", "write"],
+	["edit", "edit"],
+	["apply_patch", "edit"],
+	["glob", "find"],
+	["grep", "grep"],
+	["bash", "bash"],
+])
+
+interface NativeToolRegistry {
+	register?: (
+		definition: { readonly name: string },
+		options?: { readonly when?: (context: unknown) => boolean | Promise<boolean> },
+	) => void
 }
+
+const nativeToolRegistryOf = (host: unknown): NativeToolRegistry | undefined =>
+	Predicate.hasProperty(host, "tools") && Predicate.isObject(host.tools) ? host.tools : undefined
 
 const isHarnessImage = Schema.is(HarnessImage)
 
@@ -144,7 +155,7 @@ export const openDeepSeek = async (options: {
 		activeBuiltins = builtins
 		activeNativeNames.clear()
 		for (const name of mountedNativeNames) {
-			const mapped = DEEPSEEK_NATIVE_TO_BUILTIN[name]
+			const mapped = DEEPSEEK_NATIVE_TO_BUILTIN.get(name)
 			if (mapped === undefined || builtinPermission(activeBuiltins, mapped) === "allow") {
 				activeNativeNames.add(name)
 			}
@@ -154,9 +165,11 @@ export const openDeepSeek = async (options: {
 		toolName: string,
 		builtins: BuiltinTools | undefined,
 	): boolean => {
-		if (activeNativeNames.has(toolName)) return true
+		if (activeNativeNames.has(toolName)) {
+			return true
+		}
 		for (const nativeName of activeNativeNames) {
-			if (DEEPSEEK_NATIVE_TO_BUILTIN[nativeName] === toolName) {
+			if (DEEPSEEK_NATIVE_TO_BUILTIN.get(nativeName) === toolName) {
 				return builtinPermission(builtins, toolName) === "allow"
 			}
 		}
@@ -187,24 +200,13 @@ export const openDeepSeek = async (options: {
 			: {
 					...baseNativeTools,
 					mount: async (host, mountOptions) => {
-						const toolsService = (
-							host as {
-								readonly tools?: {
-									register?: (
-										definition: { readonly name: string },
-										options?: {
-											readonly when?: (context: unknown) => boolean | Promise<boolean>
-										},
-									) => unknown
-								}
-							}
-						).tools
+						const toolsService = nativeToolRegistryOf(host)
 						const originalRegister = toolsService?.register
 						const hadOwnRegister =
 							toolsService !== undefined && Object.hasOwn(toolsService, "register")
 						if (toolsService !== undefined && typeof originalRegister === "function") {
 							toolsService.register = function (definition, regOptions) {
-								const mapped = DEEPSEEK_NATIVE_TO_BUILTIN[definition.name]
+								const mapped = DEEPSEEK_NATIVE_TO_BUILTIN.get(definition.name)
 								if (mapped === undefined) {
 									return originalRegister.call(this, definition, regOptions)
 								}
@@ -256,12 +258,16 @@ export const openDeepSeek = async (options: {
 			list: async (request, signal) => {
 				syncBuiltins(request.builtins)
 				const listed = await tools.list(request, signal)
-				if (!nativeEnabled) return listed
+				if (!nativeEnabled) {
+					return listed
+				}
 				return listed.filter((tool) => !isReplacedByDeepSeekNative(tool.name, request.builtins))
 			},
 			call: async (request, call, signal) => {
 				const outcome = await tools.call(request, call, signal)
-				if (outcome.kind === "paused") return outcome
+				if (outcome.kind === "paused") {
+					return outcome
+				}
 				return deepSeekToolResult(outcome)
 			},
 			recover: async (request, call, signal) => {
@@ -300,7 +306,9 @@ export const openDeepSeek = async (options: {
 			try {
 				await session.submit(turn, signal)
 			} catch (error) {
-				if (!(error instanceof DeepSeekImageAdmissionError)) throw error
+				if (!(error instanceof DeepSeekImageAdmissionError)) {
+					throw error
+				}
 				return failedHarnessTurn(error.code, error.message)
 			}
 		},

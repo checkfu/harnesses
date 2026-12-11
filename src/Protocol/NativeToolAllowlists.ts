@@ -166,7 +166,9 @@ const expandBuiltinMap = (
 	mapping: Readonly<Record<string, ReadonlyArray<string>>>,
 ): ReadonlySet<string> => {
 	const result = new Set<string>()
-	if (disabledBuiltins === undefined) return result
+	if (disabledBuiltins === undefined) {
+		return result
+	}
 	for (const builtin of disabledBuiltins) {
 		for (const tool of mapping[builtin] ?? []) {
 			result.add(tool)
@@ -175,7 +177,7 @@ const expandBuiltinMap = (
 	return result
 }
 
-const CLAUDE_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
+const CLAUDE_BUILTIN_MAP = {
 	bash: ["Bash", "BashOutput", "KillShell"],
 	read: ["Read"],
 	write: ["Write"],
@@ -183,18 +185,18 @@ const CLAUDE_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
 	find: ["Glob"],
 	grep: ["Grep"],
 	ls: ["LS"],
-}
+} satisfies Readonly<Record<string, ReadonlyArray<string>>>
 
-const CODEX_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
+const CODEX_BUILTIN_MAP = {
 	bash: ["exec_command", "local_shell", "shell", "shell_command", "write_stdin"],
 	read: ["read_file"],
 	write: ["apply_patch"],
 	edit: ["apply_patch"],
 	grep: ["grep_files"],
 	ls: ["list_dir"],
-}
+} satisfies Readonly<Record<string, ReadonlyArray<string>>>
 
-const GROK_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
+const GROK_BUILTIN_MAP = {
 	bash: ["Bash", "Shell", "Execute", "RunCommand", "ExecuteShell", "bash", "shell", "run_command"],
 	read: ["Read", "ReadFile", "ViewFile", "ViewImage", "view_file", "view_image", "read_file"],
 	write: ["Write", "WriteFile", "CreateFile", "write_file", "create_file"],
@@ -214,9 +216,9 @@ const GROK_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
 	find: ["Glob", "GlobSearch", "FindFiles", "SearchFiles", "glob", "search_files", "find_files"],
 	grep: ["Grep", "GrepSearch", "grep"],
 	ls: ["LS", "ListDir", "ListDirectory", "list_dir"],
-}
+} satisfies Readonly<Record<string, ReadonlyArray<string>>>
 
-const ANTIGRAVITY_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> = {
+const ANTIGRAVITY_BUILTIN_MAP = {
 	bash: ["run_command", "command_status", "send_command_input", "read_terminal", "bash", "shell"],
 	read: ["view_file", "view_file_outline", "view_code_item", "read_file"],
 	write: ["create_file", "write_to_file", "write_file"],
@@ -225,7 +227,7 @@ const ANTIGRAVITY_BUILTIN_MAP: Readonly<Record<string, ReadonlyArray<string>>> =
 	find: ["find_by_name", "find_file", "glob"],
 	grep: ["grep_search", "search_directory", "grep"],
 	ls: ["list_dir", "list_directory"],
-}
+} satisfies Readonly<Record<string, ReadonlyArray<string>>>
 
 export const claudeDisabledNativeTools = (
 	disabledBuiltins: ReadonlyArray<string> | undefined,

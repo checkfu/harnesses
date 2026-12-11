@@ -95,12 +95,12 @@ it("restores only the matching image error and never forwards private request me
 	}
 	const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
 	const relay = transport(record)
-	const sent: unknown[] = []
+	const sent: Array<unknown> = []
 	const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
 		sent.push(await new Request(input).json())
 		return providerMessage("end_turn")
 	})
-	const send = (messages: unknown[], signal?: AbortSignal) =>
+	const send = (messages: Array<unknown>, signal?: AbortSignal) =>
 		relay.fetch(
 			new Request(endpoint, {
 				method: "POST",

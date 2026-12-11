@@ -71,7 +71,9 @@ export const runManagedStep = async (
 				throw new Error("The engine called an unavailable Checkfu tool.")
 			}
 			const refusal = toolArgumentRefusal(name, arguments_)
-			if (refusal !== undefined) return { text: refusal, isError: true }
+			if (refusal !== undefined) {
+				return { text: refusal, isError: true }
+			}
 			const id = randomUUID()
 			if (inline?.execute !== undefined) {
 				const outcome = await inline.execute(

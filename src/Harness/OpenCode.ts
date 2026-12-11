@@ -48,6 +48,7 @@ import {
 import type { HarnessWorkspaceNative } from "../Workspace/Host.ts"
 
 const isJsonObject = Schema.is(Schema.JsonObject)
+const isList = (value: unknown): value is ReadonlyArray<unknown> => Array.isArray(value)
 
 const PROVIDER = "checkfu"
 const PROVIDER_PACKAGE = "@opencode/ai/providers/anthropic"
@@ -116,12 +117,12 @@ export const openOpenCode = async (options: {
 	const modelID = Model.ID.make(options.first.modelId)
 	const outputLimit = Math.min(
 		harnessCapabilities.opencode.outputCap.maximumTokens,
-		options.modelMaxTokens ?? 8_192,
+		options.modelMaxTokens ?? 8192,
 	)
 	const nativeEnabled = options.native !== undefined && options.first.repliesOnly !== true
 	const observed = openObservedTools(options.ctx.storage)
 	const decodeSkillInfo = Schema.decodeUnknownSync(Skill.Info)
-	const nativeTools = nativeEnabled ? createOpenCodeNativeToolDefinitions(options.native!) : []
+	const nativeTools = nativeEnabled ? createOpenCodeNativeToolDefinitions(options.native) : []
 	const checkfuToolNames = new Set<string>()
 	const pauses = openCodeToolPauses(options.ctx.storage, options.tools)
 	let resumeStartup: (() => Promise<void>) | undefined
@@ -152,8 +153,9 @@ export const openOpenCode = async (options: {
 			operation === undefined ||
 			boundary === undefined ||
 			!pauses.ownsRequest(operation, boundary)
-		)
+		) {
 			return undefined
+		}
 		const signal = new AbortController().signal
 		return recoverOpenCodeTools(request, boundary, pauses.messageOwner, async (source, call) => {
 			const id = openCodeOperationOf(source)
@@ -378,8 +380,12 @@ export const openOpenCode = async (options: {
 							}
 							if (nativeEnabled) {
 								await context.tool.hook("execute.after", async (event) => {
-									if (event.sessionID !== ROOT_SESSION) return
-									if (checkfuToolNames.has(event.tool)) return
+									if (event.sessionID !== ROOT_SESSION) {
+										return
+									}
+									if (checkfuToolNames.has(event.tool)) {
+										return
+									}
 									const activeOp = pauses.active() ?? options.first.operationId
 									const activeTurn = options.readRequest(activeOp)?.turn ?? options.first.turn
 									const rawId = `${event.messageID}:${event.id}`
@@ -405,7 +411,7 @@ export const openOpenCode = async (options: {
 									const resultText =
 										typeof content === "string"
 											? content
-											: Array.isArray(content)
+											: isList(content)
 												? content
 														.map((part) => {
 															if (

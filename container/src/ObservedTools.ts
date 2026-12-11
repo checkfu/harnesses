@@ -5,8 +5,12 @@ import { reportObservedTool } from "./HarnessEnv.ts"
 const isJsonObject = Schema.is(Schema.JsonObject)
 
 export const serializeToolOutput = (value: unknown): string => {
-	if (typeof value === "string") return value
-	if (value === undefined || value === null) return ""
+	if (typeof value === "string") {
+		return value
+	}
+	if (value === undefined || value === null) {
+		return ""
+	}
 	try {
 		return JSON.stringify(value) ?? ""
 	} catch {
@@ -15,7 +19,9 @@ export const serializeToolOutput = (value: unknown): string => {
 }
 
 export const toObservedToolInput = (value: unknown, fallbackWrap = false): Schema.JsonObject => {
-	if (isJsonObject(value)) return value
+	if (isJsonObject(value)) {
+		return value
+	}
 	return fallbackWrap ? { value: String(value ?? "") } : {}
 }
 

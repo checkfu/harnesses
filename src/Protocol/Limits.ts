@@ -7,11 +7,13 @@ export const MAX_QUERY_INTEGER = 999_999_999_999_999
 
 const encoder = new TextEncoder()
 
-export const toolDeclarationsExceedBudget = (declarations: readonly unknown[]): boolean => {
+export const toolDeclarationsExceedBudget = (declarations: ReadonlyArray<unknown>): boolean => {
 	let bytes = 2
 	for (const declaration of declarations) {
 		bytes += encoder.encode(JSON.stringify(declaration)).byteLength + 1
-		if (bytes > 32 * 1024) return true
+		if (bytes > 32 * 1024) {
+			return true
+		}
 	}
 	return false
 }

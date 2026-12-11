@@ -21,8 +21,12 @@ const sleepWithSignal = (ms: number, signal?: AbortSignal): Promise<void> =>
 	})
 
 const defaultRetryableError = (error: unknown, signal?: AbortSignal): boolean => {
-	if (signal?.aborted === true) return false
-	if (error instanceof Error && error.name === "AbortError") return false
+	if (signal?.aborted === true) {
+		return false
+	}
+	if (error instanceof Error && error.name === "AbortError") {
+		return false
+	}
 	return true
 }
 

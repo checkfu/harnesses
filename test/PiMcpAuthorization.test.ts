@@ -125,7 +125,7 @@ it("gives a relayed call a few seconds past the Connection's own deadline", asyn
 		const vaults = vaultsOver(
 			() => ({
 				mcpList: async () => ({ ok: true }),
-				mcpCall: () => new Promise(() => undefined),
+				mcpCall: () => new Promise(() => {}),
 				mcpCancel: async () => {
 					cancelled++
 				},

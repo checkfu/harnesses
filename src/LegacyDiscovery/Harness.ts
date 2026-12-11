@@ -240,7 +240,7 @@ export const nonLegacyToolResultIds = (
 	results: ReadonlyArray<{ readonly id: string; readonly name: string }>,
 ): ReadonlyArray<string> => {
 	const legacy = legacyConnectorDeclarations(tools)
-	return results.filter(({ name }) => !legacy.has(name)).map(({ id }) => id)
+	return results.flatMap(({ id, name }) => (legacy.has(name) ? [] : [id]))
 }
 
 interface LegacyActionRowView {

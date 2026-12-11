@@ -102,7 +102,9 @@ const isToolCallParams = Schema.is(
 )
 
 const isSafeRelativePath = (path: string): boolean => {
-	if (path === "" || path.startsWith("/") || path.includes("\0")) return false
+	if (path === "" || path.startsWith("/") || path.includes("\0")) {
+		return false
+	}
 	return !path.split("/").some((segment) => segment === "..")
 }
 
@@ -215,9 +217,13 @@ const handleMemoryCall = async (
 ): Promise<HarnessToolResult | undefined> => {
 	if (name === "memory_read") {
 		const key = typeof args["key"] === "string" ? args["key"].trim() : ""
-		if (key === "") return textResult("memory_read requires a non-empty 'key'.", true)
+		if (key === "") {
+			return textResult("memory_read requires a non-empty 'key'.", true)
+		}
 		const entry = await memory.read(key, signal)
-		if (entry === undefined) return textResult(`Memory key not found: ${key}`, true)
+		if (entry === undefined) {
+			return textResult(`Memory key not found: ${key}`, true)
+		}
 		return textResult(JSON.stringify(entry))
 	}
 	if (name === "memory_write") {
@@ -236,7 +242,9 @@ const handleMemoryCall = async (
 	}
 	if (name === "memory_delete") {
 		const key = typeof args["key"] === "string" ? args["key"].trim() : ""
-		if (key === "") return textResult("memory_delete requires a non-empty 'key'.", true)
+		if (key === "") {
+			return textResult("memory_delete requires a non-empty 'key'.", true)
+		}
 		const deleted = await memory.delete(key, signal)
 		return textResult(JSON.stringify({ key, deleted }))
 	}
@@ -274,7 +282,9 @@ const handleFilesCall = async (
 	}
 	if (name === "read_artifact") {
 		const id = typeof args["id"] === "string" ? args["id"].trim() : ""
-		if (id === "") return textResult("read_artifact requires a non-empty 'id'.", true)
+		if (id === "") {
+			return textResult("read_artifact requires a non-empty 'id'.", true)
+		}
 		const offset = clampByteBound(args["offset"])
 		const limitBytes = clampByteBound(args["limit_bytes"]) ?? MAX_TOOL_RESULT_TEXT_LENGTH
 		const read = await files.readArtifact(
@@ -308,10 +318,11 @@ const toMcpContent = (result: HarnessToolResult, truncated?: true) =>
 			: { type: "image" as const, data: part.data, mimeType: part.mimeType },
 	)
 
+const empty = (status: number) => new Response(null, { status })
+
 export const createCheckfuMcpHandler = (options: CheckfuMcpOptions) => {
 	const excludeBuiltins = options.excludeNativeBuiltins !== false
 	const excludedBuiltins = options.excludedBuiltins ?? NATIVE_BUILTIN_WORKSPACE_TOOLS
-	const empty = (status: number) => new Response(null, { status })
 
 	const listAllTools = async (
 		signal: AbortSignal,
@@ -320,8 +331,12 @@ export const createCheckfuMcpHandler = (options: CheckfuMcpOptions) => {
 		const seen = new Set<string>()
 		const merged: Array<HarnessToolDeclaration> = []
 		for (const tool of hostTools) {
-			if (excludeBuiltins && excludedBuiltins.has(tool.name)) continue
-			if (seen.has(tool.name)) continue
+			if (excludeBuiltins && excludedBuiltins.has(tool.name)) {
+				continue
+			}
+			if (seen.has(tool.name)) {
+				continue
+			}
 			seen.add(tool.name)
 			merged.push(tool)
 		}
@@ -357,7 +372,9 @@ export const createCheckfuMcpHandler = (options: CheckfuMcpOptions) => {
 			let parsedBody: Schema.JsonObject
 			try {
 				const raw = await readNativeBody(request, signal, options.maxBodyBytes)
-				if (raw === null) return empty(413)
+				if (raw === null) {
+					return empty(413)
+				}
 				parsedBody = decodeMcpBody(raw)
 			} catch {
 				return empty(400)

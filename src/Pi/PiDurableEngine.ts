@@ -35,7 +35,6 @@ import type {
 	SignalResult,
 	SignalToken,
 	TaskId,
-	ToolRegistration,
 	UserInput,
 } from "@earendil-works/pi-durable"
 import * as Context from "effect/Context"
@@ -44,6 +43,7 @@ import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
 import { checkCatalogProviderCredentials } from "./PiCatalog.ts"
 import { PI_HARNESS_SETTINGS } from "./PiContextBudget.ts"
 import { deliverAnswer, parkedActions, waitedOnAnAnswer } from "./PiActions.ts"
@@ -56,6 +56,7 @@ import {
 import { ActiveUsage, OperationTurn, SessionSystemContext } from "./PiDocRegistry.ts"
 import { MCP_UNCONFIRMED_KEY, publishedIn } from "./PiMcpTypes.ts"
 import { detailsWereCut } from "./PiResultBounds.ts"
+import { filteredTool } from "./PiBrands.ts"
 import { disabledBuiltinTools } from "../Protocol/BuiltinTools.ts"
 import { rejectionIn } from "./PiRejection.ts"
 import {
@@ -322,7 +323,9 @@ export const readTurnToolEvents = async (
 	const delegatedBy = new Set<TaskId>()
 	// The event reader must not reserve execution slots for old transcripts or policy refusals.
 	const projected = turnCalls()
-	for (const taskId of calls?.admitted() ?? []) projected.admit(taskId)
+	for (const taskId of calls?.admitted() ?? []) {
+		projected.admit(taskId)
+	}
 	const bounds = boundToolEvents(turn, (name) => scoped(name), projected)
 	const visitAll = async (
 		entries: AsyncIterable<EntryRecord>,
@@ -743,9 +746,11 @@ export const answerPiDurableCall = (
 		Effect.promise(async () => {
 			const pi = await backend.pi()
 			const refused = await answerImageRefusal(backend, pi, answer)
-			return refused ?? (await deliverAnswer(pi, backend.signal, tool_use_id, answer))
+			return refused === undefined
+				? Result.succeed(await deliverAnswer(pi, backend.signal, tool_use_id, answer))
+				: Result.fail(refused)
 		}),
-		(outcome) => (typeof outcome === "string" ? Effect.succeed(outcome) : Effect.fail(outcome)),
+		Effect.fromResult,
 	)
 
 export const AbortGrace = Context.Reference<Duration.Input>("@checkfu/api/AbortGrace", {
@@ -817,11 +822,8 @@ const admitPiTurn = (
 			),
 	)
 
-// Pi stores the filter by name and reads nothing else of a registration.
 const toolFilter = (names: ReadonlyArray<string>): NonNullable<AgentChange["tools"]> | null =>
-	names.length === 0
-		? null
-		: { remove: names.map((name) => ({ name }) as unknown as ToolRegistration) }
+	names.length === 0 ? null : { remove: names.map(filteredTool) }
 
 const admitPiTurnUnderWay = (
 	backend: PiDurableBackend,

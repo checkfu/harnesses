@@ -14,9 +14,10 @@ export const scriptOutputSchema = (
 	if (allowsText !== true) {
 		return schema
 	}
+	const fields: Readonly<Record<string, Schema.Json>> = schema
 	// The typed branch is a schema resource so its local references keep resolving within it.
 	return {
-		anyOf: [{ $id: "https://schema.checkfu.invalid/openapi-output", ...schema }, TEXT_OUTPUT],
+		anyOf: [{ $id: "https://schema.checkfu.invalid/openapi-output", ...fields }, TEXT_OUTPUT],
 	}
 }
 

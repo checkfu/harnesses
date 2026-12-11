@@ -109,7 +109,7 @@ export const MCP_CREDENTIAL_EMPTY =
 	"The credential for this MCP server holds no secret. Send its token again with an update to the credential."
 
 export const MCP_CALL_TIMEOUT_MS = 300_000
-export const MCP_RELAY_TIMEOUT_MS = MCP_CALL_TIMEOUT_MS + 5_000
+export const MCP_RELAY_TIMEOUT_MS = MCP_CALL_TIMEOUT_MS + 5000
 export const MCP_LIST_TIMEOUT_MS = 10_000
 
 export const mcpTimedOut = (ms: number): McpFailure => ({

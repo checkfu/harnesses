@@ -60,7 +60,7 @@ const RUNTIME_CA_ENV_KEYS = [
  * from the daemon environment so Node and Python tools inside the sandbox trust
  * intercepted HTTPS egress without allowing step.env to override them.
  */
-export const runtimeCaEnv = (source: NodeJS.ProcessEnv = process.env): Record<string, string> => {
+export const runtimeCaEnv = (source: NodeJS.ProcessEnv = process.env) => {
 	const caEnv: Record<string, string> = {}
 	for (const key of RUNTIME_CA_ENV_KEYS) {
 		const value = source[key]
@@ -77,13 +77,11 @@ export const runtimeCaEnv = (source: NodeJS.ProcessEnv = process.env): Record<st
  * keys. Never reads ambient `process.env`, so additions, updates, and revocations
  * take effect immediately across consecutive turns on a warm container.
  */
-export const forwardedHarnessEnv = (
-	stepEnv?: Readonly<Record<string, string>>,
-): Record<string, string> => {
-	if (stepEnv === undefined) {
-		return {}
-	}
+export const forwardedHarnessEnv = (stepEnv?: Readonly<Record<string, string>>) => {
 	const forwarded: Record<string, string> = {}
+	if (stepEnv === undefined) {
+		return forwarded
+	}
 	for (const [key, value] of Object.entries(stepEnv)) {
 		if (!ENV_NAME_PATTERN.test(key) || RESERVED_ENV_KEYS.has(key)) {
 			continue
@@ -116,7 +114,7 @@ export const linkHarnessSkills = async (sourceDir: string, targetDir: string): P
 	}
 }
 
-const OBSERVED_TOOL_TIMEOUT_MS = 2_000
+const OBSERVED_TOOL_TIMEOUT_MS = 2000
 
 /**
  * Best-effort immediate reporting of completed native tools to the Checkfu relay
