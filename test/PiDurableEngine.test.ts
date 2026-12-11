@@ -1,4 +1,5 @@
 import { MAX_MESSAGE_TEXT_LENGTH } from "../src/Protocol/Limits.ts"
+import type { ReadonlyRecord } from "effect/Record"
 import { MAX_THINKING_TEXT_LENGTH, ProviderCredentialId } from "@checkfu/sdk/Schemas"
 import type { AssistantMessage, TranscriptContext } from "@earendil-works/pi-ai"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
@@ -2050,7 +2051,7 @@ describe("turn engine", () => {
 		const warnLogs: Array<{
 			readonly level: string
 			readonly message: unknown
-			readonly annotations: Readonly<Record<string, unknown>>
+			readonly annotations: ReadonlyRecord<string, unknown>
 		}> = []
 		try {
 			const result = await failingTurn(

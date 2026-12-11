@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest"
-import * as Schema from "effect/Schema"
+import type * as Schema from "effect/Schema"
 import { DatabaseSync } from "node:sqlite"
-import { CLAUDE_NATIVE_TOOL_NAMES, makeNativeModel } from "../src/Harness/Native/NativeModel.ts"
+import {
+	CLAUDE_NATIVE_TOOL_NAMES,
+	makeNativeModel,
+	CODEX_NATIVE_TOOL_NAMES,
+} from "../src/Harness/Native/NativeModel.ts"
 import {
 	CLAUDE_NATIVE_TOOL_NAMES as PROTOCOL_CLAUDE_NATIVE_TOOL_NAMES,
 	CODEX_NATIVE_TOOL_NAMES as PROTOCOL_CODEX_NATIVE_TOOL_NAMES,
 } from "../src/Protocol/NativeToolAllowlists.ts"
-import { CODEX_NATIVE_TOOL_NAMES } from "../src/Harness/Native/NativeModel.ts"
 import { makeNativeRelay } from "../src/Harness/Native/NativeRelay.ts"
 import { openNativeHarness } from "../src/Harness/Native/NativeHarness.ts"
 import {
@@ -228,7 +231,7 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 			tools,
 			relay,
 			history: () => [],
-			restoreWorkspace: async () => true,
+			restoreWorkspace: () => true,
 			g2Native: {
 				enabled: true,
 				workspaceDir: "/workspace",
@@ -362,7 +365,7 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 			tools,
 			relay,
 			history: () => [],
-			restoreWorkspace: async () => true,
+			restoreWorkspace: () => true,
 			g2Native: {
 				enabled: true,
 				workspaceDir: "/workspace",
@@ -522,7 +525,7 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 			tools,
 			relay,
 			history: () => [],
-			restoreWorkspace: async () => true,
+			restoreWorkspace: () => true,
 			g2Native: { enabled: true, workspaceDir: "/workspace", allowWebSearch: false },
 			send: async (step) => {
 				sentSteps.push(step)
@@ -635,7 +638,7 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 			tools,
 			relay,
 			history: () => [],
-			restoreWorkspace: async () => true,
+			restoreWorkspace: () => true,
 			send: async () => ({ type: "tool_call", id: "call_1", name: "deploy", arguments: {} }),
 		})
 		const signal = new AbortController().signal

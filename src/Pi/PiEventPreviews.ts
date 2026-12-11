@@ -1,8 +1,5 @@
-import {
-	makePreviewEvents,
-	type PreviewPacket,
-	type PreviewRequest,
-} from "../Protocol/PreviewEvents.ts"
+import { makePreviewEvents } from "../Protocol/PreviewEvents.ts"
+import type { PreviewPacket, PreviewRequest } from "../Protocol/PreviewEvents.ts"
 import type { AssistantMessageEventStream } from "@earendil-works/pi-ai"
 import type { MutableModels } from "@earendil-works/pi-ai/models"
 
@@ -26,6 +23,8 @@ export const observeSessionPreviews = (
 				case "text_delta":
 					events.start("agent.message", event.partial.timestamp)
 					events.text(event.contentIndex, event.delta, event.partial.timestamp)
+					break
+				default:
 					break
 			}
 			yield event

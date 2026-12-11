@@ -1,4 +1,5 @@
-import type { OpenCodeHarness, OpenCodeSessionId } from "agents/harness/opencode"
+import type { OpenCodeHarness } from "agents/harness/opencode"
+import type { SessionRequestOptions } from "@opencode/plugin/promise/session"
 import { describe, expect, it } from "vitest"
 import { watchOpenCodePreviews } from "../src/Harness/OpenCodePreviews.ts"
 import {
@@ -48,39 +49,39 @@ describe("openCodeThinkingOptions", () => {
 
 	it("uses manual budget thinking and omits unsupported output_config.effort on Claude 3.7 and 4.0-4.5 models", () => {
 		expect(openCodeThinkingOptions("claude-sonnet-4-5-20250929", "medium", 32_000)).toEqual({
-			thinking: { type: "enabled", budgetTokens: 8_192 },
+			thinking: { type: "enabled", budgetTokens: 8192 },
 		})
 		expect(openCodeThinkingOptions("claude-haiku-4-5-20251001", "low", 32_000)).toEqual({
-			thinking: { type: "enabled", budgetTokens: 2_048 },
+			thinking: { type: "enabled", budgetTokens: 2048 },
 		})
-		expect(openCodeThinkingOptions("claude-3-7-sonnet-20250219", "high", 8_192)).toEqual({
-			thinking: { type: "enabled", budgetTokens: 8_191 },
+		expect(openCodeThinkingOptions("claude-3-7-sonnet-20250219", "high", 8192)).toEqual({
+			thinking: { type: "enabled", budgetTokens: 8191 },
 		})
 		expect(openCodeThinkingOptions("claude-opus-4-5-20251101", "max", 32_000)).toEqual({
 			thinking: { type: "enabled", budgetTokens: 31_999 },
 			effort: "high",
 		})
-		expect(openCodeThinkingOptions("claude-sonnet-4-5", "high", 1_024)).toEqual({})
+		expect(openCodeThinkingOptions("claude-sonnet-4-5", "high", 1024)).toEqual({})
 	})
 
 	it("omits thinking and effort on pre-3.7 Claude models", () => {
-		expect(openCodeThinkingOptions("claude-3-5-sonnet-20241022", "high", 8_192)).toEqual({})
-		expect(openCodeThinkingOptions("claude-3-opus-20240229", "low", 4_096)).toEqual({})
+		expect(openCodeThinkingOptions("claude-3-5-sonnet-20241022", "high", 8192)).toEqual({})
+		expect(openCodeThinkingOptions("claude-3-opus-20240229", "low", 4096)).toEqual({})
 	})
 
 	it("leaves options unchanged when effort is undefined and strips unsupported keys when effort is set", () => {
-		const options: Record<string, unknown> = {}
+		const options: SessionRequestOptions = {}
 		applyOpenCodeThinkingOptions(options, "claude-sonnet-4-6", undefined, 32_000)
 		expect(options).toEqual({})
 
-		const stale: Record<string, unknown> = {
+		const stale: SessionRequestOptions = {
 			thinking: { type: "adaptive" },
 			effort: "xhigh",
 		}
-		applyOpenCodeThinkingOptions(stale, "claude-3-5-sonnet-20241022", "high", 8_192)
+		applyOpenCodeThinkingOptions(stale, "claude-3-5-sonnet-20241022", "high", 8192)
 		expect(stale).toEqual({})
 
-		const manual: Record<string, unknown> = { effort: "xhigh" }
+		const manual: SessionRequestOptions = { effort: "xhigh" }
 		applyOpenCodeThinkingOptions(manual, "claude-sonnet-4-5-20250929", "high", 32_000)
 		expect(manual).toEqual({ thinking: { type: "enabled", budgetTokens: 16_384 } })
 	})
@@ -151,7 +152,7 @@ describe("watchOpenCodePreviews", () => {
 		try {
 			await watchOpenCodePreviews(
 				harnessLike,
-				sessionID as unknown as OpenCodeSessionId,
+				sessionID,
 				inputId,
 				(timestamp) => previews.response("turn:1", timestamp),
 				controller.signal,

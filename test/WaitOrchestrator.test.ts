@@ -41,7 +41,7 @@ describe("WaitOrchestrator", () => {
 
 		const orchestrator = makeWaitOrchestrator({
 			storage,
-			warmWindowMs: 2_000,
+			warmWindowMs: 2000,
 			onPause: (action) => {
 				paused.push(action.tool_use_id)
 			},

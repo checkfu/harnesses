@@ -345,7 +345,7 @@ it.each([
 		const first = await initial.run(deepSeek)
 		expect(first).toMatchObject({ ...paused, mcp_errors: [mcpError] })
 		const { tool_events: _fixtureEvents, ...reported } = first as Paused
-		expect(Schema.decodeUnknownSync(HarnessTurnOutcome)(reported)).toEqual(reported)
+		expect(Schema.decodeSync(HarnessTurnOutcome)(reported)).toEqual(reported)
 		const restarted = fixture(open, data, actions, stop).turns
 		const beforeProbe = [...data]
 		expect(restarted.pendingToolResultImages(pendingCall.tool_use_id)).toEqual({ maxImages: 8 })

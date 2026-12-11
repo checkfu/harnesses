@@ -56,13 +56,11 @@ export const allHarnesses = [...durableHarnesses, ...steppedHarnesses]
 /** @param {string} name */
 export const conformanceSessionOf = (name) => {
 	const [harness, scenario] = name.slice(sessionPrefix.length).split(".")
+	/** @type {"tools" | "approvals" | "limits"} */
+	const suite =
+		scenario === undefined ? "tools" : scenario.startsWith("limit-") ? "limits" : "approvals"
 	return name.startsWith(sessionPrefix) && harness !== undefined && allHarnesses.includes(harness)
-		? {
-				harness: /** @type {keyof typeof endpoints} */ (harness),
-				suite: /** @type {"tools" | "approvals" | "limits"} */ (
-					scenario === undefined ? "tools" : scenario.startsWith("limit-") ? "limits" : "approvals"
-				),
-			}
+		? { harness: /** @type {keyof typeof endpoints} */ (harness), suite }
 		: undefined
 }
 
@@ -76,9 +74,15 @@ export const conformanceModelOrigin = ({ harness, suite }) => endpoints[harness]
 /** @param {string} origin */
 export const conformanceModelRoute = (origin) => {
 	for (const [harness, suites] of Object.entries(endpoints)) {
-		if (suites.tools === origin) return { harness, suite: "tools" }
-		if (suites.approvals === origin) return { harness, suite: "approvals" }
-		if (suites.limits === origin) return { harness, suite: "limits" }
+		if (suites.tools === origin) {
+			return { harness, suite: "tools" }
+		}
+		if (suites.approvals === origin) {
+			return { harness, suite: "approvals" }
+		}
+		if (suites.limits === origin) {
+			return { harness, suite: "limits" }
+		}
 	}
 	return undefined
 }
@@ -120,7 +124,7 @@ export const conformanceWorkspace = (storage, workspace) => {
 			}
 			const { note } = args
 			if (record("started", note) === 0) {
-				const timer = setTimeout(() => bothStarted.resolve(undefined), 1_000)
+				const timer = setTimeout(() => bothStarted.resolve(undefined), 1000)
 				try {
 					await bothStarted.promise
 				} finally {

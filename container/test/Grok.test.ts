@@ -40,14 +40,16 @@ await it(
 		const token = "private-checkfu-relay-token"
 		const receipt = hostNoteResult("42")
 		const task = "Look up order 42."
-		const failures: unknown[] = []
+		const failures: Array<unknown> = []
 		let taskRequests = 0
 		let titleRequests = 0
 		let committed: ReturnType<typeof managedHostNote> | undefined
 		const ambientRequests: Array<string> = []
 		const gateway = createServer((request, response) => {
 			void (async () => {
-				if (request.url === "/unadmitted") ambientRequests.push(request.url)
+				if (request.url === "/unadmitted") {
+					ambientRequests.push(request.url)
+				}
 				// Match the native relay's refusal of model discovery. Only completions enter the scenario.
 				if (request.method === "GET" && request.url === "/v1/models") {
 					response.writeHead(request.headers.authorization === `Bearer ${token}` ? 405 : 404).end()
@@ -175,7 +177,9 @@ await it(
 			assert.deepEqual(ambientRequests, [])
 			assert.deepEqual(failures, [])
 		} catch (error) {
-			if (failures.length === 0) throw error
+			if (failures.length === 0) {
+				throw error
+			}
 			throw new AggregateError(failures, "Grok Build did not follow the host tool scenario.", {
 				cause: error,
 			})

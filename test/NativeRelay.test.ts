@@ -354,7 +354,7 @@ it("forwards lazy Antigravity declarations only for a large catalog and rejects 
 			observed: () => {},
 		})
 		try {
-			const dispatch = (names: readonly string[]) =>
+			const dispatch = (names: ReadonlyArray<string>) =>
 				relay.fetch(
 					new Request(`${NATIVE_RELAY_ORIGIN}/model/${lease.token}/v1/chat/completions`, {
 						method: "POST",
@@ -371,12 +371,17 @@ it("forwards lazy Antigravity declarations only for a large catalog and rejects 
 				)
 			const lazy = await dispatch(["read_resource", "call_mcp_tool", "view_file", "list_resources"])
 			expect(lazy.status).toBe(200)
-			const body = JSON.parse(String(binding.fetch.mock.calls[0]?.[1]?.body))
-			expect(
-				body.tools?.map(({ function: tool }: { function: { name: string } }) => tool.name),
-			).toEqual(large ? ["read_resource", "call_mcp_tool"] : undefined)
-			if (large) await expect(lazy.text()).resolves.toBe(wire)
-			else await expect(lazy.text()).rejects.toThrow("unavailable tool")
+			const body = JSON.parse(String(binding.fetch.mock.calls[0]?.[1]?.body)) as {
+				readonly tools?: ReadonlyArray<{ readonly function: { readonly name: string } }>
+			}
+			expect(body.tools?.map(({ function: tool }) => tool.name)).toEqual(
+				large ? ["read_resource", "call_mcp_tool"] : undefined,
+			)
+			if (large) {
+				await expect(lazy.text()).resolves.toBe(wire)
+			} else {
+				await expect(lazy.text()).rejects.toThrow("unavailable tool")
+			}
 
 			const eager = await dispatch(["mcp_checkfu_read"])
 			expect(eager.status).toBe(200)
@@ -1008,9 +1013,9 @@ it("streams an ordered transcript snapshot and preserves scope, retries and clea
 			const result = action()
 			database.exec("COMMIT")
 			return result
-		} catch (cause) {
+		} catch (error) {
 			database.exec("ROLLBACK")
-			throw cause
+			throw error
 		}
 	}
 	const relay = makeNativeRelay({
@@ -1556,7 +1561,7 @@ it("accumulates non-refusal thinking across multiple model rounds in one native 
 			endpoint: new URL(providerEndpoint),
 			headers: {},
 			fetch: async () =>
-				new Response(wires[index++]!, { headers: { "content-type": "text/event-stream" } }),
+				new Response(wires[index++], { headers: { "content-type": "text/event-stream" } }),
 		},
 		pricing: providerModelPrice("openrouter", model),
 		signal,
@@ -1618,7 +1623,7 @@ it("accumulates non-refusal thinking across multiple model rounds in one native 
 			endpoint: new URL(providerEndpoint),
 			headers: {},
 			fetch: async () =>
-				new Response(refusalWires[refusalIndex++]!, {
+				new Response(refusalWires[refusalIndex++], {
 					headers: { "content-type": "text/event-stream" },
 				}),
 		},
@@ -1676,7 +1681,7 @@ it("accumulates non-refusal thinking across multiple model rounds in one native 
 			endpoint: new URL(providerEndpoint),
 			headers: {},
 			fetch: async () =>
-				new Response(boundedWires[boundedIndex++]!, {
+				new Response(boundedWires[boundedIndex++], {
 					headers: { "content-type": "text/event-stream" },
 				}),
 		},

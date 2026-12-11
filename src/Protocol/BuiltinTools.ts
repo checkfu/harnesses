@@ -49,7 +49,9 @@ export const builtinPermission = (
 	config: BuiltinTools | undefined,
 	name: string,
 ): BuiltinPermission | null => {
-	if (config === undefined || !isBuiltinToolName(name)) return "allow"
+	if (config === undefined || !isBuiltinToolName(name)) {
+		return "allow"
+	}
 	const named = config.tools?.[name]
 	if ((named?.enabled ?? config.default?.enabled) === false) {
 		return null

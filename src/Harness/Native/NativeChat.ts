@@ -14,6 +14,7 @@ import { makeNativeDispatch } from "./NativeModel.ts"
 import type { NativeModelScope } from "./NativeModel.ts"
 import { NATIVE_HARNESS_SPECS, resolveNativeChatHarness } from "./NativeSpecs.ts"
 import type { NativeChatAllowlist } from "./NativeSpecs.ts"
+import { logWarning } from "../../Log.ts"
 
 export interface NativeChatBinding extends ProviderTransport {
 	readonly format: "chat-completions"
@@ -47,10 +48,18 @@ const isAllowedNativeChatTool = (
 	>,
 	allowlist: NativeChatAllowlist,
 ): boolean => {
-	if (scope.names.has(name)) return true
-	if (scope.allowNativeTools !== true) return false
-	if (scope.disabledNativeTools?.has(name) === true) return false
-	if (allowlist.nativeTools.has(name)) return true
+	if (scope.names.has(name)) {
+		return true
+	}
+	if (scope.allowNativeTools !== true) {
+		return false
+	}
+	if (scope.disabledNativeTools?.has(name) === true) {
+		return false
+	}
+	if (allowlist.nativeTools.has(name)) {
+		return true
+	}
 	return scope.allowWebSearch === true && allowlist.webSearchTools.has(name)
 }
 
@@ -157,27 +166,39 @@ const withToolContent = (
 
 const chatReasoningDelta = (delta: Schema.JsonObject): string | undefined => {
 	const reasoning = delta["reasoning"]
-	if (typeof reasoning === "string" && reasoning !== "") return reasoning
+	if (typeof reasoning === "string" && reasoning !== "") {
+		return reasoning
+	}
 	const alias = delta["reasoning_content"]
-	if (typeof alias === "string" && alias !== "") return alias
+	if (typeof alias === "string" && alias !== "") {
+		return alias
+	}
 	const details = delta["reasoning_details"]
-	if (!isArray(details)) return undefined
+	if (!isArray(details)) {
+		return undefined
+	}
 	let text = ""
 	for (const detail of details) {
-		if (!isObject(detail) || detail["type"] === "reasoning.encrypted") continue
+		if (!isObject(detail) || detail["type"] === "reasoning.encrypted") {
+			continue
+		}
 		const part =
 			typeof detail["text"] === "string" && detail["text"] !== ""
 				? detail["text"]
 				: typeof detail["summary"] === "string" && detail["summary"] !== ""
 					? detail["summary"]
 					: undefined
-		if (part !== undefined) text += part
+		if (part !== undefined) {
+			text += part
+		}
 	}
 	return text === "" ? undefined : text
 }
 
 const chatReasoning = (binding: NativeChatBinding, effort: AgentEffort | undefined) => {
-	if (effort === undefined) return {}
+	if (effort === undefined) {
+		return {}
+	}
 	const format = chatGatewayEffortFormat(binding.provider, binding.endpoint.origin)
 	if (format === "reasoning") {
 		return { reasoning: { effort } }
@@ -185,7 +206,7 @@ const chatReasoning = (binding: NativeChatBinding, effort: AgentEffort | undefin
 	if (format === "reasoning_effort") {
 		return { reasoning_effort: effort === "xhigh" || effort === "max" ? "high" : effort }
 	}
-	console.warn(
+	logWarning(
 		`Reasoning effort "${effort}" is not supported on chat gateway ${binding.provider} (${binding.endpoint.origin}); omitting effort from request.`,
 	)
 	return {}
@@ -207,7 +228,9 @@ export const makeNativeChat = (
 		if (raw === null) {
 			return new Response(null, { status: 413 })
 		}
-		if (scope.inputImages?.rejected() === true) return new Response(null, { status: 422 })
+		if (scope.inputImages?.rejected() === true) {
+			return new Response(null, { status: 422 })
+		}
 		const { model, messages, tools, max_completion_tokens, max_tokens } = decode(raw)
 		if (model !== scope.model) {
 			return new Response(null, { status: 403 })
@@ -230,7 +253,9 @@ export const makeNativeChat = (
 			scope.active,
 			signal,
 		)
-		if (rejectedImage !== undefined) return rejectedImage
+		if (rejectedImage !== undefined) {
+			return rejectedImage
+		}
 		const names = new Set<string>()
 		const allowedTools = tools?.filter((tool) => {
 			const fn = tool["function"]
@@ -242,8 +267,9 @@ export const makeNativeChat = (
 					? isAllowedNativeChatTool(fn["name"], scope, allowlist)
 					: scope.names.has(fn["name"])) ||
 				!isObject(fn["parameters"])
-			)
+			) {
 				return false
+			}
 			names.add(fn["name"])
 			return true
 		})
@@ -310,7 +336,9 @@ export const makeNativeChat = (
 							const first: unknown = Array.isArray(choices) ? choices[0] : undefined
 							const delta = isObject(first) ? first["delta"] : undefined
 							if (isObject(delta)) {
-								if (typeof delta["content"] === "string") preview?.text(0, delta["content"])
+								if (typeof delta["content"] === "string") {
+									preview?.text(0, delta["content"])
+								}
 								const reasoning = chatReasoningDelta(delta)
 								if (reasoning !== undefined) {
 									preview?.thinking()

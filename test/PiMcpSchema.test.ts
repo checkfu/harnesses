@@ -144,9 +144,11 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 			{} as never,
 		)
 		const page = result.output?.[0]
-		if (page?.type !== "text") throw new Error("Expected a connector search page.")
+		if (page?.type !== "text") {
+			throw new Error("Expected a connector search page.")
+		}
 		expect(result.control).toBeUndefined()
-		return JSON.parse(page.text)
+		return JSON.parse(page.text) as Schema.Json
 	}
 	expect(await readPage()).toMatchObject({ items: [{ name }], nextOffset: null })
 	const call: ToolCall = {
@@ -240,7 +242,7 @@ it("keeps exact schema lookup for an admitted large catalog from before the disc
 it("keeps later catalogs available for model lookup when scripts reach their catalog budget", async () => {
 	const tools = Array.from({ length: 28 }, (_, i) => ({
 		name: `entry${i}`,
-		description: "A".repeat(8_000),
+		description: "A".repeat(8000),
 		inputSchema: { type: "object" },
 	}))
 	const sources = Array.from({ length: 6 }, (_, i) => {
@@ -497,7 +499,7 @@ it.for([
 		undefined,
 		3,
 	)
-	expect(Schema.decodeUnknownSync(ApiAnswer)(refused)).toMatchObject({
+	expect(Schema.decodeSync(ApiAnswer)(refused)).toMatchObject({
 		ok: false,
 		too_large: true,
 		message: expect.stringContaining("The operation may have taken effect."),

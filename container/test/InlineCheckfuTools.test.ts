@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import type * as Schema from "effect/Schema"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import { describe, it } from "node:test"
@@ -6,25 +7,30 @@ import { executeInlineCheckfuTool } from "../src/InlineTool.ts"
 import { directManagedPrompt, runManagedStep } from "../src/ManagedStep.ts"
 
 const startMockRelay = async (
-	handler: (call: { id: string; name: string; arguments: Record<string, unknown> }) => unknown,
+	handler: (call: { id: string; name: string; arguments: Schema.JsonObject }) => Schema.Json,
 ) => {
-	const received: Array<{ id: string; name: string; arguments: Record<string, unknown> }> = []
-	const server = createServer(async (request, response) => {
-		if (request.url === "/checkfu-tool" && request.method === "POST") {
-			const chunks: Array<Buffer> = []
-			for await (const chunk of request) chunks.push(Buffer.from(chunk))
-			const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-				id: string
-				name: string
-				arguments: Record<string, unknown>
-			}
-			received.push(body)
-			response.writeHead(200, { "content-type": "application/json" })
-			response.end(JSON.stringify(handler(body)))
-			return
-		}
-		response.writeHead(404).end()
-	})
+	const received: Array<{ id: string; name: string; arguments: Schema.JsonObject }> = []
+	const server = createServer(
+		(request, response) =>
+			void (async () => {
+				if (request.url === "/checkfu-tool" && request.method === "POST") {
+					const chunks: Array<Buffer> = []
+					for await (const chunk of request) {
+						chunks.push(Buffer.from(chunk))
+					}
+					const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+						id: string
+						name: string
+						arguments: Schema.JsonObject
+					}
+					received.push(body)
+					response.writeHead(200, { "content-type": "application/json" })
+					response.end(JSON.stringify(handler(body)))
+					return
+				}
+				response.writeHead(404).end()
+			})(),
+	)
 	server.listen(0, "127.0.0.1")
 	await once(server, "listening")
 	const address = server.address()
@@ -76,8 +82,8 @@ const callMcp = async (
 	}
 }
 
-describe("inline Checkfu tools in container runner", () => {
-	it("retains the wrapped prompt for images regardless of native session reuse", () => {
+await describe("inline Checkfu tools in container runner", async () => {
+	await it("retains the wrapped prompt for images regardless of native session reuse", () => {
 		const step = {
 			instructions: "Use the image.",
 			input: "Read the attached image.",
@@ -98,7 +104,7 @@ describe("inline Checkfu tools in container runner", () => {
 		}
 	})
 
-	it("executes multiple auto-approved Checkfu MCP tools inline in one engine invocation", async () => {
+	await it("executes multiple auto-approved Checkfu MCP tools inline in one engine invocation", async () => {
 		const relay = await startMockRelay((call) => ({
 			kind: "result",
 			text: `inline:${call.name}:${String(call.arguments["text"] ?? "")}`,
@@ -162,7 +168,7 @@ describe("inline Checkfu tools in container runner", () => {
 		}
 	})
 
-	it("exits with tool_call using the exact preflight call id when Checkfu returns paused", async () => {
+	await it("exits with tool_call using the exact preflight call id when Checkfu returns paused", async () => {
 		const relay = await startMockRelay(() => ({ kind: "paused" }))
 		try {
 			const outcome = await runManagedStep(
@@ -200,24 +206,27 @@ describe("inline Checkfu tools in container runner", () => {
 		}
 	})
 
-	it("routes inline Checkfu tool calls through HTTP_PROXY with Basic auth and respects NO_PROXY", async () => {
+	await it("routes inline Checkfu tool calls through HTTP_PROXY with Basic auth and respects NO_PROXY", async () => {
 		const proxiedRequests: Array<{
 			url: string
 			proxyAuth: string | undefined
 			host: string | undefined
 		}> = []
-		const proxy = createServer(async (request, response) => {
-			proxiedRequests.push({
-				url: request.url ?? "",
-				proxyAuth: request.headers["proxy-authorization"],
-				host: request.headers.host,
-			})
-			for await (const _chunk of request) {
-				// Drain request body
-			}
-			response.writeHead(200, { "content-type": "application/json" })
-			response.end(JSON.stringify({ kind: "result", text: "via-proxy", isError: false }))
-		})
+		const proxy = createServer(
+			(request, response) =>
+				void (async () => {
+					proxiedRequests.push({
+						url: request.url ?? "",
+						proxyAuth: request.headers["proxy-authorization"],
+						host: request.headers.host,
+					})
+					for await (const _chunk of request) {
+						// Drain request body
+					}
+					response.writeHead(200, { "content-type": "application/json" })
+					response.end(JSON.stringify({ kind: "result", text: "via-proxy", isError: false }))
+				})(),
+		)
 		proxy.listen(0, "127.0.0.1")
 		await once(proxy, "listening")
 		const address = proxy.address()

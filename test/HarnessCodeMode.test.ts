@@ -412,7 +412,7 @@ it("keeps a custom harness cursor bounded while recovering an exact connector ca
 it("ends a stepped turn when a nested Code Mode call exhausts the shared tool budget", async () => {
 	runScript.mockImplementation(executeGeneratedModule)
 	const { call, data, execute, host, toolLimitReached } = makeFixture(output("Read."))
-	const signal = AbortSignal.timeout(5_000)
+	const signal = AbortSignal.timeout(5000)
 	for (let index = 1; index < MAX_TOOL_CALLS_PER_TURN; index++) {
 		await call(request, { id: `read-${index}`, name: report.name, arguments: {} }, signal)
 	}

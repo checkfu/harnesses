@@ -3,7 +3,7 @@
 /**
  * @param {Request} request
  * @param {string | ((payload: unknown) => string | ToolCall | ReadonlyArray<ToolCall>)} answer
- * @param {string | undefined} [thinking]
+ * @param {string  } [thinking]
  */
 export const modelResponse = async (request, answer, thinking) => {
 	if (new URL(request.url).pathname !== "/v1/messages" || request.method !== "POST") {

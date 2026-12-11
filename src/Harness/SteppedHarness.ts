@@ -28,6 +28,7 @@ import {
 	stepAttemptKey,
 	textOnlyStepHistory,
 } from "./CustomStepHistory.ts"
+import { logInfo } from "../Log.ts"
 
 const RECOVERY_ALARM_DELAY_MS = 5000
 // Leave room in the SQLite value for the cursor envelope and a bounded completion receipt.
@@ -215,6 +216,11 @@ const combineThinking = (previous: string | undefined, next: string | null | und
 const carriedThinking = (thinking: string | undefined) =>
 	thinking === undefined ? {} : { thinking }
 
+interface InlineStatus {
+	state: "idle" | "paused" | "tool_limit"
+	call: ToolCall | undefined
+}
+
 const requestOf = ({ prompt, results }: StepProgress): StepRequest => ({
 	...prompt,
 	step: results.length + 1,
@@ -242,6 +248,9 @@ export const openSteppedHarness = (
 	}
 	const { storage } = ctx
 	const alarm = () => storage.setAlarm(Date.now() + RECOVERY_ALARM_DELAY_MS)
+	const fits = (progress: StepProgress) =>
+		encoder.encode(JSON.stringify(progress)).byteLength <= MAX_CURSOR_BYTES &&
+		transport.fits(requestOf(progress), progress.protocol)
 	const projectStep = async (
 		progress: StepProgress,
 		turn: HarnessTurnRequest,
@@ -281,7 +290,9 @@ export const openSteppedHarness = (
 				step?: StepRequest,
 			): HarnessTurnOutcome => {
 				const current = read()
-				if (current?.status === "settled") return current.outcome
+				if (current?.status === "settled") {
+					return current.outcome
+				}
 				if (
 					outcome.ok === true &&
 					outcome.reply.stop_reason.type !== "refusal" &&
@@ -302,9 +313,6 @@ export const openSteppedHarness = (
 					throw new Error("The harness turn has settled.")
 				}
 			}
-			const fits = (progress: StepProgress) =>
-				encoder.encode(JSON.stringify(progress)).byteLength <= MAX_CURSOR_BYTES &&
-				transport.fits(requestOf(progress), progress.protocol)
 			const ready = (progress: StepProgress, thinking?: string): Cursor => {
 				if (!fits(progress)) {
 					const history = textOnlyStepHistory(progress.prompt.history)
@@ -331,7 +339,9 @@ export const openSteppedHarness = (
 				saved?.status === "started" && isCustomStepV2Cursor(saved) ? saved.v2 : saved
 			try {
 				assertActive()
-				if (toolLimitReached()) return finish(toolLimitFailure())
+				if (toolLimitReached()) {
+					return finish(toolLimitFailure())
+				}
 				if (
 					cursor !== undefined &&
 					"progress" in cursor &&
@@ -456,10 +466,7 @@ export const openSteppedHarness = (
 								const initialResultCount = liveProgress.results.length
 								const dispatchedToolResults = new Set<string>()
 								let inlineChain: Promise<unknown> = Promise.resolve()
-								const inlineStatus: {
-									state: "idle" | "paused" | "tool_limit"
-									call: ToolCall | undefined
-								} = { state: "idle", call: undefined }
+								const inlineStatus: InlineStatus = { state: "idle", call: undefined }
 								const inlineTool: InlineStepToolExecutor | undefined =
 									stepId === undefined
 										? undefined
@@ -637,7 +644,7 @@ export const openSteppedHarness = (
 							if (cursor.status === "sending") {
 								if (cursor.nativeReceipt?.result !== undefined) {
 									response = cursor.nativeReceipt.result
-									console.info("Recovered a recorded native step completion.")
+									logInfo("Recovered a recorded native step completion.")
 								} else if (
 									transport.reattach !== undefined &&
 									cursor.nativeReceipt?.id !== undefined
@@ -671,7 +678,7 @@ export const openSteppedHarness = (
 											afterInline.nativeReceipt?.result !== undefined
 										) {
 											response = afterInline.nativeReceipt.result
-											console.info("Recovered a recorded native step completion.")
+											logInfo("Recovered a recorded native step completion.")
 										} else if (
 											execution.inlineStatus.state === "tool_limit" ||
 											toolLimitReached()
@@ -694,7 +701,9 @@ export const openSteppedHarness = (
 									} else {
 										const handled = execution.resolveUnavailable(reattached)
 										if (handled !== undefined) {
-											if ("ok" in handled) return handled
+											if ("ok" in handled) {
+												return handled
+											}
 											cursor = handled
 											break
 										}
@@ -740,13 +749,17 @@ export const openSteppedHarness = (
 								}
 								const handled = execution.resolveUnavailable(response)
 								if (handled !== undefined) {
-									if ("ok" in handled) return handled
+									if ("ok" in handled) {
+										return handled
+									}
 									cursor = handled
 									break
 								}
 							}
 							assertActive()
-							if (toolLimitReached()) return finish(toolLimitFailure())
+							if (toolLimitReached()) {
+								return finish(toolLimitFailure())
+							}
 							if ("ok" in response) {
 								const scope = liveProgress.protocol?.historyScopeDigest
 								if (
@@ -806,7 +819,9 @@ export const openSteppedHarness = (
 								signal,
 							)
 							assertActive()
-							if (toolLimitReached()) return finish(toolLimitFailure())
+							if (toolLimitReached()) {
+								return finish(toolLimitFailure())
+							}
 							if (resolution.kind === "paused") {
 								const action = cursor.status === "paused" ? cursor.action : resolution.action
 								if (

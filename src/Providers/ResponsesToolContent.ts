@@ -1,18 +1,24 @@
 import type { StreamOptions, TranscriptContext } from "@earendil-works/pi-ai"
 import { sanitizeSurrogates } from "@earendil-works/pi-ai/utils/sanitize-unicode"
+import * as Predicate from "effect/Predicate"
 
 type ToolResult = Extract<TranscriptContext["messages"][number], { role: "toolResult" }>
 type PayloadHook = NonNullable<StreamOptions["onPayload"]>
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: unknown): value is object =>
 	typeof value === "object" && value !== null && !Array.isArray(value)
+
+const isList = (value: unknown): value is ReadonlyArray<unknown> => Array.isArray(value)
 
 const restoreToolContent = (item: unknown, results: ReadonlyMap<string, ToolResult | null>) => {
 	if (
 		!isRecord(item) ||
+		!Predicate.hasProperty(item, "type") ||
 		(item.type !== "function_call_output" && item.type !== "custom_tool_call_output") ||
+		!Predicate.hasProperty(item, "call_id") ||
 		typeof item.call_id !== "string" ||
-		!Array.isArray(item.output)
+		!Predicate.hasProperty(item, "output") ||
+		!isList(item.output)
 	) {
 		return item
 	}
@@ -31,17 +37,19 @@ const restoreToolContent = (item: unknown, results: ReadonlyMap<string, ToolResu
 
 	// The Responses adapter groups all captions in a leading block. Verify the exact
 	// same result before restoring its order, and retain the SDK's image descriptors.
-	const [caption, ...images]: ReadonlyArray<unknown> = item.output
+	const [caption, ...images] = item.output
 	if (
-		!isRecord(caption) ||
+		!Predicate.hasProperty(caption, "type") ||
 		caption.type !== "input_text" ||
+		!Predicate.hasProperty(caption, "text") ||
 		caption.text !== sanitizeSurrogates(text) ||
 		sourceImages.length !== images.length ||
 		sourceImages.some(({ mimeType, data }, index) => {
 			const actual = images[index]
 			return (
-				!isRecord(actual) ||
+				!Predicate.hasProperty(actual, "type") ||
 				actual.type !== "input_image" ||
+				!Predicate.hasProperty(actual, "image_url") ||
 				actual.image_url !== `data:${mimeType};base64,${data}`
 			)
 		})
@@ -79,9 +87,9 @@ export const orderedResponsesToolContent = (
 		return next
 	}
 	return async (payload, model) => {
-		let ordered: Record<string, unknown> | undefined
-		if (isRecord(payload) && Array.isArray(payload.input)) {
-			const input: ReadonlyArray<unknown> = payload.input
+		let ordered: object | undefined
+		if (isRecord(payload) && Predicate.hasProperty(payload, "input") && isList(payload.input)) {
+			const input = payload.input
 			const restored = input.map((item) => restoreToolContent(item, results))
 			if (restored.some((item, index) => item !== input[index])) {
 				ordered = { ...payload, input: restored }

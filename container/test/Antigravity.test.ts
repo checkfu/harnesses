@@ -113,7 +113,7 @@ if (python !== undefined) {
 			const args = { path: { id: "order-42" } }
 			const receipt = hostNoteResult("42")
 			const task = "Look up order 42."
-			const failures: unknown[] = []
+			const failures: Array<unknown> = []
 			let requests = 0
 			let committed: ReturnType<typeof managedHostNote> | undefined
 			const provider = createServer((request, response) => {
@@ -147,7 +147,7 @@ if (python !== undefined) {
 							},
 						},
 					]
-					const chunk = (delta: object, finish_reason: string | null) =>
+					const chunk = (delta: Schema.JsonObject, finish_reason: string | null) =>
 						`data: ${JSON.stringify({
 							id: "chatcmpl_fixture",
 							object: "chat.completion.chunk",
@@ -221,7 +221,9 @@ if (python !== undefined) {
 				assert.equal(requests, 3)
 				assert.deepEqual(failures, [])
 			} catch (error) {
-				if (failures.length === 0) throw error
+				if (failures.length === 0) {
+					throw error
+				}
 				throw new AggregateError(failures, "Antigravity did not follow the host tool scenario.", {
 					cause: error,
 				})

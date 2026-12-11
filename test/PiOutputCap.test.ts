@@ -55,8 +55,8 @@ describe("Pi's default output cap", () => {
 		const decodeBody = Schema.decodeUnknownSync(
 			Schema.fromJsonString(
 				Schema.Struct({
-					max_tokens: Schema.Number,
-					thinking: Schema.Struct({ type: Schema.String, budget_tokens: Schema.Number }),
+					max_tokens: Schema.Finite,
+					thinking: Schema.Struct({ type: Schema.String, budget_tokens: Schema.Finite }),
 				}),
 			),
 		)

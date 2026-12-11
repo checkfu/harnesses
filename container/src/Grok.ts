@@ -45,7 +45,9 @@ const isMcpCall = (input: unknown, title: string) =>
 	input.tool_name === title
 
 const isWebSearchTitle = (title: string | undefined): boolean => {
-	if (title === undefined) return false
+	if (title === undefined) {
+		return false
+	}
 	const lower = title.toLowerCase()
 	return (
 		lower === "websearch" ||

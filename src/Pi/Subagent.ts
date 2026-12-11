@@ -24,10 +24,12 @@ import type {
 import { obj, opt, str } from "@earendil-works/pi-schema"
 import type { Context } from "@earendil-works/chord/context"
 import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { BUILTIN_TOOL_NAMES, builtinPermission, builtinToolOf } from "../Protocol/BuiltinTools.ts"
 import type { BuiltinTools } from "../Protocol/BuiltinTools.ts"
 import { SubagentDoc } from "./PiDocRegistry.ts"
+import { conversationIdOf, filteredTool } from "./PiBrands.ts"
 import { MAX_SUBAGENT_TOOL_ROUNDS, SUBAGENT_TOOL_NAME } from "../Protocol/Subagents.ts"
 import type { SubagentAgent, Subagents } from "../Protocol/Subagents.ts"
 import { toolUseId } from "../Protocol/ToolEventBounds.ts"
@@ -40,14 +42,14 @@ const SUBAGENT_NOTE =
 	"You are a subagent. Another agent delegated the task in the user message to you and reads only your final message, so end with a complete answer."
 
 const SubagentMemo = Schema.Struct({ conversation: Schema.Int })
-const readMemo = Schema.decodeUnknownOption(SubagentMemo)
+const readMemos = Schema.decodeUnknownOption(Schema.Struct({ [SUBAGENT_MEMO]: SubagentMemo }))
 
 /** The child conversation of a subagent call, once the call has created it. */
 export const subagentConversationOf = (memos: unknown): ConversationId | undefined =>
-	typeof memos === "object" && memos !== null
-		? (Option.getOrUndefined(readMemo((memos as Record<string, unknown>)[SUBAGENT_MEMO]))
-				?.conversation as ConversationId | undefined)
-		: undefined
+	Option.match(readMemos(memos), {
+		onNone: () => undefined,
+		onSome: (read) => conversationIdOf(read[SUBAGENT_MEMO].conversation),
+	})
 
 export const subagentRequestId = (taskId: TaskId): string => `subagent:${taskId}`
 
@@ -65,20 +67,23 @@ const failure = (text: string): ToolExecutionResult => ({
 })
 
 const enabledBuiltins = (builtins: BuiltinTools | undefined): Array<ToolRegistration> =>
-	// Pi stores the filter by name and reads nothing else of a registration.
-	BUILTIN_TOOL_NAMES.filter((name) => builtinPermission(builtins, name) !== null).map(
-		(name) => ({ name }) as unknown as ToolRegistration,
-	)
+	BUILTIN_TOOL_NAMES.filter((name) => builtinPermission(builtins, name) !== null).map(filteredTool)
 
 const withNote = (instructions: string | null | undefined) =>
 	instructions === null || instructions === undefined || instructions.length === 0
 		? SUBAGENT_NOTE
 		: `${instructions}\n\n${SUBAGENT_NOTE}`
 
+const isModelCall = (input: unknown): input is Extract<ToolTaskInput, { kind: "model" }> =>
+	Predicate.hasProperty(input, "kind") &&
+	input.kind === "model" &&
+	Predicate.hasProperty(input, "assistant") &&
+	typeof input.assistant === "number"
+
 /** The position of this call among the subagent calls of its model response. */
 const positionInRound = async (tx: Tx, taskId: TaskId, callId: string): Promise<number> => {
-	const input = (await tx.task(taskId))?.input as ToolTaskInput | undefined
-	if (input?.kind !== "model") {
+	const input = (await tx.task(taskId))?.input
+	if (!isModelCall(input)) {
 		return 0
 	}
 	const entry = await tx.entry(input.assistant)

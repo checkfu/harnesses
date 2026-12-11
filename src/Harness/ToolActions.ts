@@ -266,7 +266,9 @@ export const makeHarnessToolActions = (
 		const nextKey = nextTaskKey(request.operationId)
 		const taskId = (readTaskSlot(kv, nextKey) ?? 0) + 1
 		const calls = callsFor(request.turn)
-		if (blocked && taskId > MAX_TOOL_CALLS_PER_TURN) return undefined
+		if (blocked && taskId > MAX_TOOL_CALLS_PER_TURN) {
+			return undefined
+		}
 		if (
 			calls.admitted().includes(taskId) ||
 			action(toolUseId(request.turn, taskId)) !== undefined
@@ -330,7 +332,9 @@ export const makeHarnessToolActions = (
 		validate?: () => HarnessAnswerRefused | undefined,
 	): "delivered" | "gone" | HarnessAnswerRefused => {
 		const row = answerTarget(id, answer.type)
-		if (row === undefined) return "gone"
+		if (row === undefined) {
+			return "gone"
+		}
 		if (row.answer !== undefined) {
 			return JSON.stringify(row.answer) === JSON.stringify(answer) ? "delivered" : "gone"
 		}
@@ -338,7 +342,9 @@ export const makeHarnessToolActions = (
 			return "gone"
 		}
 		const refusal = validate?.()
-		if (refusal !== undefined) return refusal
+		if (refusal !== undefined) {
+			return refusal
+		}
 		save(id, { ...row, answer })
 		return "delivered"
 	}
@@ -352,9 +358,12 @@ export const makeHarnessToolActions = (
 		let room = MAX_HARNESS_TOOL_IMAGE_CHARS
 		for (const task of callsFor(request.turn).admitted()) {
 			const row = action(toolUseId(request.turn, task))
-			if (row?.operation !== request.operationId || row.answer?.type !== "result") continue
-			for (const image of row.answer.images ?? [])
+			if (row?.operation !== request.operationId || row.answer?.type !== "result") {
+				continue
+			}
+			for (const image of row.answer.images ?? []) {
 				room -= image.data.length + TOOL_IMAGE_METADATA_CHARS
+			}
 		}
 		return Math.max(0, room)
 	}
@@ -601,7 +610,9 @@ export const makeHarnessToolActions = (
 				MAX_TOOL_CALLS_PER_TURN,
 			)
 			for (let taskId = 1; taskId <= last; taskId++) {
-				if (tasks.has(taskId)) continue
+				if (tasks.has(taskId)) {
+					continue
+				}
 				const row = action(toolUseId(request.turn, taskId))
 				if (
 					row?.state === "finished" &&
@@ -623,7 +634,9 @@ export const makeHarnessToolActions = (
 			...traced.filter((taskId) => !reported.has(toolUseId(request.turn, taskId))),
 		]
 		const projected = turnCalls()
-		for (const taskId of admitted) projected.admit(taskId)
+		for (const taskId of admitted) {
+			projected.admit(taskId)
+		}
 		const bounds = boundToolEvents(
 			request.turn,
 			(name) => {
@@ -643,15 +656,19 @@ export const makeHarnessToolActions = (
 			},
 			projected,
 		)
-		const refusals: TranscriptToolResult[] = []
+		const refusals: Array<TranscriptToolResult> = []
 		for (const taskId of ordered) {
 			const id = toolUseId(request.turn, taskId)
 			const row = action(id)
-			if (row?.state !== "finished" || row.tool.visibility === "private") continue
+			if (row?.state !== "finished" || row.tool.visibility === "private") {
+				continue
+			}
 			// An unattended rejection has no public request for an owner response.
 			const blocked =
 				row.answer === undefined && unattendedBlock(request, row.tool.awaits) !== undefined
-			if (row.tool.awaits === "result" && !blocked) continue
+			if (row.tool.awaits === "result" && !blocked) {
+				continue
+			}
 			bounds.use({
 				id,
 				name: row.tool.server === "" ? row.tool.name : id,
@@ -683,12 +700,17 @@ export const makeHarnessToolActions = (
 					: {}),
 				...(row.tool.awaits === "confirmation" && !blocked ? { use_published: true } : {}),
 			}
-			if (blocked) refusals.push(result)
-			else bounds.result(result)
+			if (blocked) {
+				refusals.push(result)
+			} else {
+				bounds.result(result)
+			}
 		}
 		// Use slots preserve transcript order. Fill the remaining text budget
 		// after reserving the text of executed tools and their results.
-		for (const refusal of refusals) bounds.result(refusal)
+		for (const refusal of refusals) {
+			bounds.result(refusal)
+		}
 		return bounds.events()
 	}
 	const recoverInterrupted = async (
@@ -702,9 +724,13 @@ export const makeHarnessToolActions = (
 			serialized.length > MAX_TOOL_INPUT_JSON_LENGTH ? await hashInput(serialized) : undefined
 		signal.throwIfAborted()
 		return storage.transactionSync(() => {
-			if (isCancelled(request.operationId)) return undefined
+			if (isCancelled(request.operationId)) {
+				return undefined
+			}
 			const slot = readTaskSlot(kv, reservationKey(request.operationId, call.id))
-			if (slot === undefined) return undefined
+			if (slot === undefined) {
+				return undefined
+			}
 			const id = toolUseId(request.turn, slot)
 			const row = action(id)
 			if (
@@ -715,16 +741,20 @@ export const makeHarnessToolActions = (
 				(row.inputHash === undefined
 					? JSON.stringify(row.input) !== serialized
 					: row.inputHash !== inputHash)
-			)
+			) {
 				return undefined
-			if (row.state === "finished") return toolResult(row.result, row.truncated)
+			}
+			if (row.state === "finished") {
+				return toolResult(row.result, row.truncated)
+			}
 			if (
 				scope === "history" ||
 				row.state !== "running" ||
 				executing.has(id) ||
 				row.tool.resumable === true
-			)
+			) {
 				return undefined
+			}
 			const { result, truncated } = finish(id, row, unknownResult(isMcpTool(row.tool)))
 			return toolResult(result, truncated)
 		})
@@ -736,11 +766,13 @@ export const makeHarnessToolActions = (
 	}
 	const stepToolImages = (request: HarnessTurnRequest, calls: ReadonlyArray<string>) => {
 		type Captured = { readonly id: string; readonly parts: WorkspaceToolResult["content"] }
-		const owner: Captured[] = []
-		const other: Captured[] = []
+		const owner: Array<Captured> = []
+		const other: Array<Captured> = []
 		for (const id of calls.toReversed()) {
 			const row = finishedAction(request, id)
-			if (row === undefined) continue
+			if (row === undefined) {
+				continue
+			}
 			const group = row.answer?.type === "result" ? owner : other
 			group.push({ id, parts: row.result.content })
 		}
@@ -752,7 +784,9 @@ export const makeHarnessToolActions = (
 		let room = MAX_HARNESS_TOOL_IMAGE_CHARS
 		for (const { id, parts } of [...owner, ...other]) {
 			const count = parts.filter(({ type }) => type === "image").length
-			if (count === 0) continue
+			if (count === 0) {
+				continue
+			}
 			const selected = boundedToolImages(parts, room)
 			room = selected.room
 			projected.set(id, {

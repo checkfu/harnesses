@@ -66,7 +66,10 @@ export const useAmbientDiscovery = (home: string, workspace: string) => {
 	process.chdir(workspace)
 	return () => {
 		process.chdir(oldCwd)
-		if (oldHome === undefined) delete process.env["HOME"]
-		else process.env["HOME"] = oldHome
+		if (oldHome === undefined) {
+			delete process.env["HOME"]
+		} else {
+			process.env["HOME"] = oldHome
+		}
 	}
 }

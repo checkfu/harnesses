@@ -30,7 +30,9 @@ const createMemoryFs = (initial: Record<string, string> = {}): HarnessWorkspaceN
 	const hasDir = (dir: string) => {
 		const prefix = dir === "" ? "" : `${dir}/`
 		for (const key of files.keys()) {
-			if (key.startsWith(prefix)) return true
+			if (key.startsWith(prefix)) {
+				return true
+			}
 		}
 		return false
 	}
@@ -38,16 +40,24 @@ const createMemoryFs = (initial: Record<string, string> = {}): HarnessWorkspaceN
 		root: "/workspace",
 		stat: async (raw) => {
 			const rel = raw.replace(/^\/+/u, "").replace(/\/+$/u, "")
-			if (rel === "") return { type: "directory" }
+			if (rel === "") {
+				return { type: "directory" }
+			}
 			const data = files.get(rel)
-			if (data !== undefined) return { type: "file", size: data.byteLength }
-			if (hasDir(rel)) return { type: "directory" }
+			if (data !== undefined) {
+				return { type: "file", size: data.byteLength }
+			}
+			if (hasDir(rel)) {
+				return { type: "directory" }
+			}
 			return undefined
 		},
 		readBytes: async (raw) => {
 			const rel = raw.replace(/^\/+/u, "")
 			const data = files.get(rel)
-			if (data === undefined) throw new Error(`ENOENT: ${rel}`)
+			if (data === undefined) {
+				throw new Error(`ENOENT: ${rel}`)
+			}
 			return data
 		},
 		writeBytes: async (raw, content) => {
@@ -61,14 +71,18 @@ const createMemoryFs = (initial: Record<string, string> = {}): HarnessWorkspaceN
 			const prefix = dir === "" ? "" : `${dir}/`
 			const seen = new Map<string, HarnessWorkspaceNativeFsEntry>()
 			for (const [key, data] of files.entries()) {
-				if (!key.startsWith(prefix)) continue
+				if (!key.startsWith(prefix)) {
+					continue
+				}
 				const rest = key.slice(prefix.length)
 				const slash = rest.indexOf("/")
 				if (slash === -1) {
 					seen.set(rest, { name: rest, type: "file", size: data.byteLength })
 				} else {
 					const name = rest.slice(0, slash)
-					if (!seen.has(name)) seen.set(name, { name, type: "directory" })
+					if (!seen.has(name)) {
+						seen.set(name, { name, type: "directory" })
+					}
 				}
 			}
 			return [...seen.values()]

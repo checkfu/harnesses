@@ -6,9 +6,7 @@ import {
 	NATIVE_RELAY_ORIGIN,
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_STEP_RECEIPT_HEADER,
-	NativeInlineToolContentPart,
 	NativeInlineToolRequest,
-	NativeInlineToolResponse,
 	NativeObservedTool,
 	NativeStepWireResult,
 	NativeTranscriptAppend,
@@ -16,7 +14,12 @@ import {
 	nativeToolAliases,
 	managedStepPrompt,
 } from "../../Protocol/Native.ts"
-import type { NativeStepRequest, NativeStepResult } from "../../Protocol/Native.ts"
+import type {
+	NativeStepRequest,
+	NativeStepResult,
+	NativeInlineToolContentPart,
+	NativeInlineToolResponse,
+} from "../../Protocol/Native.ts"
 import {
 	ProtocolError,
 	ProtocolErrorCode,
@@ -49,7 +52,7 @@ type RelayStorage = ModelReceiptStorage &
 
 const pendingModelReceipt = "native-pending-model-receipt"
 const MAX_STEP_RECEIPT_BYTES = 128 * 1024
-const DEFAULT_REHYDRATE_TIMEOUT_MS = 5_000
+const DEFAULT_REHYDRATE_TIMEOUT_MS = 5000
 export const NATIVE_ACTIVE_LEASE_CURRENT_KEY = "native-active-lease:current"
 export const nativeActiveLeaseKey = (operationId: string) => `native-active-lease:${operationId}`
 
@@ -107,7 +110,9 @@ const tokenEncoder = new TextEncoder()
 const sameSecretToken = (expected: string, supplied: string): boolean => {
 	const left = tokenEncoder.encode(expected)
 	const right = tokenEncoder.encode(supplied)
-	if (left.byteLength !== right.byteLength) return false
+	if (left.byteLength !== right.byteLength) {
+		return false
+	}
 	let diff = 0
 	for (let i = 0; i < left.byteLength; i += 1) {
 		diff |= (left[i] ?? 0) ^ (right[i] ?? 0)
@@ -185,20 +190,20 @@ interface Lease {
 	}
 	readonly checkfuMcp?: ReturnType<typeof createCheckfuMcpHandler>
 	readonly executeTool?: (
-		call: typeof NativeInlineToolRequest.Type,
+		call: NativeInlineToolRequest,
 		signal: AbortSignal,
-	) => Promise<typeof NativeInlineToolResponse.Type>
+	) => Promise<NativeInlineToolResponse>
 	readonly inlineMcpResults: Map<
 		string,
 		{
-			readonly content: ReadonlyArray<typeof NativeInlineToolContentPart.Type>
+			readonly content: ReadonlyArray<NativeInlineToolContentPart>
 			readonly isError: boolean
 		}
 	>
 	readonly noteLatestToolResultId: (id: string) => void
 	readonly noteTranscriptAppended: () => void
 	readonly onInlineContinuationDispatch?: (toolResultId: string) => void
-	readonly recordObservedTool?: (tool: typeof NativeObservedTool.Type) => void
+	readonly recordObservedTool?: (tool: NativeObservedTool) => void
 	readonly tools: ReturnType<typeof nativeToolAliases>
 }
 
@@ -227,9 +232,13 @@ const isCall = Schema.is(
 const empty = (status: number) => new Response(null, { status })
 
 const appendThinking = (previous: string | undefined, next: string): string => {
-	if (previous === undefined) return next
+	if (previous === undefined) {
+		return next
+	}
 	const remaining = MAX_THINKING_TEXT_LENGTH - previous.length - 2
-	if (remaining <= 0) return previous
+	if (remaining <= 0) {
+		return previous
+	}
 	const chunk = truncateText(next, remaining)
 	return chunk === "" ? previous : `${previous}\n\n${chunk}`
 }
@@ -348,7 +357,9 @@ export const makeNativeRelay = (options: {
 		let finishWait: (() => void) | undefined
 		const promise = new Promise<void>((resolve) => {
 			const done = () => {
-				if (resolved) return
+				if (resolved) {
+					return
+				}
 				resolved = true
 				if (timer !== undefined) {
 					clearTimeout(timer)
@@ -608,7 +619,9 @@ export const makeNativeRelay = (options: {
 					let full = false
 					return {
 						reasoning: (delta) => {
-							if (full || response !== started) return
+							if (full || response !== started) {
+								return
+							}
 							const remaining = MAX_THINKING_TEXT_LENGTH - text.length
 							text += truncateText(delta, remaining)
 							full = delta.length >= remaining
@@ -656,8 +669,12 @@ export const makeNativeRelay = (options: {
 					transcriptAppended = true
 				},
 				fetchModel: async (request: Request) => {
-					if (imagesRejected) return new Response(null, { status: 422 })
-					if (ending?.type === "refusal") return stoppedAfterProviderRefusal()
+					if (imagesRejected) {
+						return new Response(null, { status: 422 })
+					}
+					if (ending?.type === "refusal") {
+						return stoppedAfterProviderRefusal()
+					}
 					return fetchModel(request)
 				},
 			} satisfies Lease

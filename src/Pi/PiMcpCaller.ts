@@ -57,7 +57,7 @@ const BUSY: McpFailure = {
 	busy: true,
 }
 
-const requestRejectionCodes = new Set([-32700, -32600, -32601, -32602])
+const requestRejectionCodes = new Set([-32_700, -32_600, -32_601, -32_602])
 
 const failedRequest = (error: McpClientError, scope: McpCallScope): McpFailure => {
 	const reason = error.reason

@@ -58,7 +58,7 @@ export const discoverCustomHarnessCapabilities = async (
 	},
 	signal: AbortSignal,
 ): Promise<(CustomHarnessCapabilities & { readonly toolHistory?: true }) | null> => {
-	const deadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+	const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)])
 	const send = options.send ?? fetch
 	try {
 		const response = await send(options.endpoint, {
@@ -68,9 +68,13 @@ export const discoverCustomHarnessCapabilities = async (
 			signal: deadline,
 		})
 		const { body } = response
-		if (body === null) return null
+		if (body === null) {
+			return null
+		}
 		try {
-			if (!response.ok) return null
+			if (!response.ok) {
+				return null
+			}
 			const value = await readBoundedBody(response, deadline, 16 * 1024)
 			const advertised = value === null ? null : Option.getOrNull(decodeCapabilities(value.text))
 			const features = response.headers.get(CUSTOM_HARNESS_FEATURES_HEADER)
@@ -199,7 +203,9 @@ export const readCustomHarnessRequest = async (request: Request) => {
 			request.signal,
 			MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES,
 		)
-		if (value === null) return { ok: false, status: 413 } as const
+		if (value === null) {
+			return { ok: false, status: 413 } as const
+		}
 		const decoded = decodeRequest(value.text)
 		return decoded.version === 1 && value.bytes > MAX_CUSTOM_HARNESS_REQUEST_BYTES
 			? ({ ok: false, status: 413 } as const)

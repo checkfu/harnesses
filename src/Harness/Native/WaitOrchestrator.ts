@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
-import { HarnessActionAnswer, HarnessParkedCall } from "../TurnContract.ts"
+import type { HarnessActionAnswer } from "../TurnContract.ts"
+import { HarnessParkedCall } from "../TurnContract.ts"
 import type { HarnessToolResult } from "../HarnessTools.ts"
 
 const DEFAULT_WARM_WAIT_WINDOW_MS = 15_000
@@ -184,7 +185,9 @@ export const makeWaitOrchestrator = (options: WaitOrchestratorOptions) => {
 
 			let settled = false
 			const finish = (resolution: WaitResolution) => {
-				if (settled) return
+				if (settled) {
+					return
+				}
 				settled = true
 				clearTimeout(timer)
 				signal.removeEventListener("abort", onAbort)
@@ -192,7 +195,9 @@ export const makeWaitOrchestrator = (options: WaitOrchestratorOptions) => {
 				resolveWarm(resolution)
 			}
 			const fail = (reason: unknown) => {
-				if (settled) return
+				if (settled) {
+					return
+				}
 				settled = true
 				clearTimeout(timer)
 				signal.removeEventListener("abort", onAbort)
@@ -302,14 +307,18 @@ export const makeWaitOrchestrator = (options: WaitOrchestratorOptions) => {
 
 		markDelivered: async (toolUseId: string): Promise<void> => {
 			const record = readRecord(toolUseId)
-			if (record === undefined || record.state === "delivered") return
+			if (record === undefined || record.state === "delivered") {
+				return
+			}
 			await writeRecord({ ...record, state: "delivered" })
 		},
 
 		cancelOperation: async (operationId: string): Promise<void> => {
 			const entries = await storage.list<NativeWaitRecord>({ prefix: WAIT_KEY_PREFIX })
 			for (const [key, record] of entries) {
-				if (record.operationId !== operationId) continue
+				if (record.operationId !== operationId) {
+					continue
+				}
 				const waiter = warmWaiters.get(record.toolUseId)
 				if (waiter !== undefined) {
 					waiter.reject(new DOMException("Turn cancelled", "AbortError"))

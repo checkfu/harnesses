@@ -22,7 +22,9 @@ const imageType = /^image\/[a-z0-9][a-z0-9.+-]*$(?!\s)/i
 const imageDataUrl = /^data:image\/[a-z0-9][a-z0-9.+-]*;base64,/i
 
 const base64Image = (data: unknown): boolean => {
-	if (typeof data !== "string" || !/^[a-z0-9+/]+={0,2}$(?!\s)/i.test(data)) return false
+	if (typeof data !== "string" || !/^[a-z0-9+/]+={0,2}$(?!\s)/i.test(data)) {
+		return false
+	}
 	return data.endsWith("=") ? data.length % 4 === 0 : data.length % 4 !== 1
 }
 
@@ -39,7 +41,9 @@ const inlineImage = (part: Schema.JsonObject, dialect: ImageDialect) => {
 	}
 	const source = part["image_url"]
 	const url = dialect === "chat" && isObject(source) ? source["url"] : source
-	if (typeof url !== "string") return false
+	if (typeof url !== "string") {
+		return false
+	}
 	const header = imageDataUrl.exec(url)?.[0]
 	return header !== undefined && base64Image(url.slice(header.length))
 }
@@ -62,7 +66,9 @@ const matchesPromptText = (
 }
 
 const carriesImages = (request: unknown, guard: NativeInputImageGuard, dialect: ImageDialect) => {
-	if (!isArray(request)) return false
+	if (!isArray(request)) {
+		return false
+	}
 	const shape = partsByDialect[dialect]
 	let currentImages: number | undefined
 	for (const message of request.filter(isObject)) {
@@ -84,7 +90,9 @@ const carriesImages = (request: unknown, guard: NativeInputImageGuard, dialect: 
 				return false
 			}
 		}
-		if (message["role"] !== "user") continue
+		if (message["role"] !== "user") {
+			continue
+		}
 		const hasPrompt =
 			guard.prompt.length === 0
 				? images.length > 0 || !parts.some((part) => part["type"] === "tool_result")
@@ -111,10 +119,18 @@ export const rejectMissingNativeImages = (
 	active: () => boolean,
 	signal: AbortSignal,
 ): Response | undefined => {
-	if (guard === undefined) return undefined
-	if (guard.rejected()) return new Response(null, { status: 422 })
-	if (carriesImages(request, guard, dialect)) return undefined
-	if (!active() || signal.aborted) return new Response(null, { status: 403 })
+	if (guard === undefined) {
+		return undefined
+	}
+	if (guard.rejected()) {
+		return new Response(null, { status: 422 })
+	}
+	if (carriesImages(request, guard, dialect)) {
+		return undefined
+	}
+	if (!active() || signal.aborted) {
+		return new Response(null, { status: 403 })
+	}
 	guard.reject()
 	return new Response(null, { status: 422 })
 }

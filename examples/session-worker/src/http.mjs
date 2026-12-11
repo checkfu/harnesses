@@ -24,7 +24,9 @@ export const makeSessionEndpoint = (approve, isConfigured) => ({
 		if (request.body !== null) {
 			for await (const chunk of request.body.pipeThrough(new TextDecoderStream())) {
 				text += chunk
-				if (text.length > 16_000) return new Response("Prompt is too long.", { status: 413 })
+				if (text.length > 16_000) {
+					return new Response("Prompt is too long.", { status: 413 })
+				}
 			}
 		}
 		const [, name, turn, toolUseId] = route
@@ -36,7 +38,9 @@ export const makeSessionEndpoint = (approve, isConfigured) => ({
 			return approve(env.SESSIONS.getByName(name), Number(turn), toolUseId, answer === "approve")
 		}
 
-		if (!text.trim()) return new Response("Enter a prompt.", { status: 400 })
+		if (!text.trim()) {
+			return new Response("Enter a prompt.", { status: 400 })
+		}
 		const outcome = await env.SESSIONS.getByName(name).reply(Number(turn), text)
 		if (approve !== undefined && outcome.ok === "paused") {
 			return Response.json({

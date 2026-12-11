@@ -49,14 +49,16 @@ class AntigravityProcessError extends Data.TaggedError("AntigravityProcessError"
 const decodeObservedToolLine = Schema.decodeUnknownOption(Schema.fromJsonString(NativeObservedTool))
 const readObservedToolsFile = async (
 	filePath: string,
-): Promise<ReadonlyArray<typeof NativeObservedTool.Type>> => {
+): Promise<ReadonlyArray<NativeObservedTool>> => {
 	try {
 		const raw = await readFile(filePath, "utf8")
 		const seen = new Set<string>()
-		const entries: Array<typeof NativeObservedTool.Type> = []
+		const entries: Array<NativeObservedTool> = []
 		for (const line of raw.split("\n")) {
 			const trimmed = line.trim()
-			if (trimmed === "") continue
+			if (trimmed === "") {
+				continue
+			}
 			const parsed = decodeObservedToolLine(trimmed)
 			if (parsed._tag === "Some" && !seen.has(parsed.value.id)) {
 				seen.add(parsed.value.id)
@@ -245,7 +247,7 @@ export const runAntigravityStep = async (
 		}))
 		const canResume = step.results.length === 0 && conversationId !== undefined
 		let completedConversationId: string | undefined = canResume ? conversationId : undefined
-		let observedTools: ReadonlyArray<typeof NativeObservedTool.Type> = []
+		let observedTools: ReadonlyArray<NativeObservedTool> = []
 		const observedToolsPath = join(persistentState, `.observed-${randomUUID()}.jsonl`)
 		const directPrompt = directManagedPrompt(step, conversationId !== undefined)
 		try {

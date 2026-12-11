@@ -243,7 +243,9 @@ export const makeManagedToolHost = (options: {
 	const listWorkspace = (request: HarnessTurnRequest, includeApprovals: boolean) =>
 		options.workspace.flatMap(({ parallel, ...tool }) => {
 			const permission = builtinPermission(request.builtins, tool.name)
-			if (permission === null || (permission === "ask" && !includeApprovals)) return []
+			if (permission === null || (permission === "ask" && !includeApprovals)) {
+				return []
+			}
 			return [permission === "allow" && parallel === true ? { ...tool, parallel } : tool]
 		})
 

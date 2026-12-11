@@ -17,6 +17,10 @@ import {
 	toObservedToolInput,
 } from "../src/ObservedTools.ts"
 
+interface Cyclic {
+	self?: Cyclic
+}
+
 const scriptDir = fileURLToPath(new URL("../src", import.meta.url))
 
 await it("ObservedTools serializes outputs, normalizes inputs, and flushes relay/callback reports", async () => {
@@ -24,8 +28,8 @@ await it("ObservedTools serializes outputs, normalizes inputs, and flushes relay
 	assert.equal(serializeToolOutput(undefined), "")
 	assert.equal(serializeToolOutput(null), "")
 	assert.equal(serializeToolOutput({ ok: true, count: 2 }), '{"ok":true,"count":2}')
-	const cyclic: Record<string, unknown> = {}
-	cyclic["self"] = cyclic
+	const cyclic: Cyclic = {}
+	cyclic.self = cyclic
 	assert.equal(serializeToolOutput(cyclic), "[object Object]")
 
 	assert.deepEqual(toObservedToolInput({ path: "a.ts" }), { path: "a.ts" })

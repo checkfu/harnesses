@@ -63,9 +63,12 @@ type ObservedToolAdmission =
 	| { readonly allowed: true; readonly taskId: number; readonly toolUseId: string }
 	| { readonly allowed: false; readonly reason: "tool_limit_exceeded" }
 
-const clampInputObject = (
-	input: Schema.JsonObject,
-): { readonly input: Schema.JsonObject; readonly truncated?: true } => {
+interface ClampedInput {
+	readonly input: Schema.JsonObject
+	readonly truncated?: true
+}
+
+const clampInputObject = (input: Schema.JsonObject): ClampedInput => {
 	const serialized = JSON.stringify(input)
 	if (serialized.length <= MAX_TOOL_INPUT_JSON_LENGTH) {
 		return { input }
@@ -149,9 +152,13 @@ export const createObservedToolLedger = (
 		},
 		recordResult: (result) => {
 			const index = byRawId.get(result.rawId)
-			if (index === undefined) return false
+			if (index === undefined) {
+				return false
+			}
 			const existing = records[index]
-			if (existing === undefined) return false
+			if (existing === undefined) {
+				return false
+			}
 			records[index] = {
 				...existing,
 				result: {
@@ -169,7 +176,9 @@ export const createObservedToolLedger = (
 			const index = byRawId.get(rawId)
 			if (index !== undefined) {
 				const existing = records[index]
-				if (existing !== undefined) return toolUseId(turn, existing.taskId)
+				if (existing !== undefined) {
+					return toolUseId(turn, existing.taskId)
+				}
 			}
 			const finished = records.findLast((record) => record.rawId === rawId)
 			return finished === undefined ? undefined : toolUseId(turn, finished.taskId)
@@ -299,7 +308,9 @@ export const openObservedTools = (
 
 	const ensure = (operationId: string, turn: number): ObservedToolLedger => {
 		const existing = ledgers.get(operationId)
-		if (existing !== undefined) return existing
+		if (existing !== undefined) {
+			return existing
+		}
 		const snapshot = readSnapshot(operationId)
 		const restored = snapshot !== undefined && snapshot.turn === turn ? snapshot : undefined
 		const created = createObservedToolLedger(turn, restored, limit, startTaskId)
@@ -309,9 +320,13 @@ export const openObservedTools = (
 
 	const loadExisting = (operationId: string): ObservedToolLedger | undefined => {
 		const existing = ledgers.get(operationId)
-		if (existing !== undefined) return existing
+		if (existing !== undefined) {
+			return existing
+		}
 		const snapshot = readSnapshot(operationId)
-		if (snapshot === undefined) return undefined
+		if (snapshot === undefined) {
+			return undefined
+		}
 		const restored = createObservedToolLedger(snapshot.turn, snapshot, limit, startTaskId)
 		ledgers.set(operationId, restored)
 		return restored

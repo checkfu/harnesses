@@ -31,12 +31,11 @@ const schemaMaps = new Set([
 const isObject = (value: Schema.Json): value is Schema.JsonObject =>
 	value !== null && typeof value === "object" && !Array.isArray(value)
 
+const isList = (value: Schema.Json | undefined): value is ReadonlyArray<Schema.Json> =>
+	Array.isArray(value)
+
 const normalize = (value: Schema.Json): Schema.Json =>
-	isObject(value)
-		? antigravityToolSchema(value)
-		: Array.isArray(value)
-			? value.map(normalize)
-			: value
+	isObject(value) ? antigravityToolSchema(value) : isList(value) ? value.map(normalize) : value
 
 // The Antigravity SDK decodes each type as a string. Offer an equivalent union
 // while preserving the original schema used to validate the tool call.
@@ -54,7 +53,7 @@ export const antigravityToolSchema = (schema: Schema.JsonObject): Schema.JsonObj
 		]),
 	)
 	const { type, ...constraints } = normalized
-	if (!Array.isArray(type)) {
+	if (!isList(type)) {
 		return normalized
 	}
 	const union = { anyOf: type.map((entry) => ({ type: entry })) }
@@ -62,6 +61,6 @@ export const antigravityToolSchema = (schema: Schema.JsonObject): Schema.JsonObj
 		? { ...constraints, ...union }
 		: {
 				...constraints,
-				allOf: [...(Array.isArray(constraints["allOf"]) ? constraints["allOf"] : []), union],
+				allOf: [...(isList(constraints["allOf"]) ? constraints["allOf"] : []), union],
 			}
 }

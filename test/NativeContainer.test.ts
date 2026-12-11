@@ -6,7 +6,8 @@ import * as Schema from "effect/Schema"
 import type * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import { once } from "node:events"
-import { createServer, type Server } from "node:http"
+import { createServer } from "node:http"
+import type { Server } from "node:http"
 import { afterEach, expect, it, vi } from "vitest"
 import { forwardedHarnessEnv } from "../container/src/HarnessEnv.ts"
 import { createNativeStepServer } from "../container/src/StepServer.ts"
@@ -73,13 +74,15 @@ const legacyResult = Schema.decodeUnknownSync(Schema.fromJsonString(NativeStepRe
 	onExcessProperty: "error",
 })
 
-const servers: Server[] = []
+const servers: Array<Server> = []
 const listen = async (server: Server) => {
 	servers.push(server)
 	server.listen(0, "127.0.0.1")
 	await once(server, "listening")
 	const address = server.address()
-	if (address === null || typeof address === "string") throw new Error("No test port.")
+	if (address === null || typeof address === "string") {
+		throw new Error("No test port.")
+	}
 	return `http://127.0.0.1:${address.port}`
 }
 afterEach(async () => {
@@ -155,8 +158,9 @@ it("starts raw Containers with egress and never retries an uncertain step", asyn
 	let token = ""
 	let configured = false
 	const start = vi.fn((options?: ContainerStartupOptions) => {
-		if (options?.env?.CHECKFU_NATIVE_CONTROL_TOKEN === undefined)
+		if (options?.env?.CHECKFU_NATIVE_CONTROL_TOKEN === undefined) {
 			throw new Error("Missing control token.")
+		}
 		token = options.env.CHECKFU_NATIVE_CONTROL_TOKEN
 		running = true
 	})
@@ -267,19 +271,27 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 })
 
 it("uses the exact legacy body when the old container returns 404 to the probe", async () => {
-	const requests: string[] = []
+	const requests: Array<string> = []
 	const origin = await listen(
-		createServer(async (incoming, outgoing) => {
-			if (incoming.headers.authorization !== authorization) return outgoing.writeHead(401).end()
-			if (incoming.method !== "POST" || incoming.url !== "/step")
-				return outgoing.writeHead(404).end()
-			incoming.setEncoding("utf8")
-			let body = ""
-			for await (const chunk of incoming) body += chunk
-			requests.push(body)
-			const step = legacyDecode(body)
-			return outgoing.end(JSON.stringify(step.results.length === 0 ? call : reply))
-		}),
+		createServer(
+			(incoming, outgoing) =>
+				void (async () => {
+					if (incoming.headers.authorization !== authorization) {
+						return outgoing.writeHead(401).end()
+					}
+					if (incoming.method !== "POST" || incoming.url !== "/step") {
+						return outgoing.writeHead(404).end()
+					}
+					incoming.setEncoding("utf8")
+					let body = ""
+					for await (const chunk of incoming) {
+						body += chunk
+					}
+					requests.push(body)
+					const step = legacyDecode(body)
+					return outgoing.end(JSON.stringify(step.results.length === 0 ? call : reply))
+				})(),
+		),
 	)
 	const { native, probe, submit, storage } = await makeWorker(origin)
 	expect(await run(native.step({ ...request, [nativeStepReceiptToken]: receiptToken }))).toEqual(
@@ -358,7 +370,9 @@ it("negotiates once and sends versioned tool steps to the new container", async 
 	expect(new Headers(submit.mock.calls[0]?.[1]?.headers).has(NATIVE_STEP_RECEIPT_HEADER)).toBe(
 		false,
 	)
-	expect(submit.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+	expect(
+		submit.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Schema.Json),
+	).toEqual([
 		{ ...request, protocol: 1 },
 		{ ...resume, protocol: 1 },
 	])
@@ -515,19 +529,24 @@ it.each([
 
 		const bodies: Array<object> = []
 		const old = await listen(
-			createServer(async (incoming, response) => {
-				if (incoming.method === "GET") {
-					response
-						.writeHead(200, { "content-type": "application/json" })
-						.end(JSON.stringify({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] }))
-					return
-				}
-				incoming.setEncoding("utf8")
-				let body = ""
-				for await (const chunk of incoming) body += chunk
-				bodies.push(JSON.parse(body))
-				response.end(JSON.stringify({ ...reply, protocol: 1 }))
-			}),
+			createServer(
+				(incoming, response) =>
+					void (async () => {
+						if (incoming.method === "GET") {
+							response
+								.writeHead(200, { "content-type": "application/json" })
+								.end(JSON.stringify({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] }))
+							return
+						}
+						incoming.setEncoding("utf8")
+						let body = ""
+						for await (const chunk of incoming) {
+							body += chunk
+						}
+						bodies.push(JSON.parse(body))
+						response.end(JSON.stringify({ ...reply, protocol: 1 }))
+					})(),
+			),
 		)
 		const previousWorker = await makeWorker(old)
 		expect(await run(Effect.flip(previousWorker.native.step(imageRequest)))).toMatchObject({

@@ -366,7 +366,12 @@ export const createPiLegacyMcpSupport = (options: {
 			return true
 		}
 		const authorize = options.vaultAuthorization
-		if (vault_id === null || authorize === undefined || authorization == null) {
+		if (
+			vault_id === null ||
+			authorize === undefined ||
+			authorization === null ||
+			authorization === undefined
+		) {
 			return false
 		}
 		const generation = await withMcpDeadline(
@@ -424,7 +429,9 @@ export const createPiLegacyMcpSupport = (options: {
 		(message, call, signal) =>
 			projectSavedConnectorResult(message, call, async (submitted, discovery) => {
 				signal?.throwIfAborted()
-				if (!legacyDiscovery(turn)) return undefined
+				if (!legacyDiscovery(turn)) {
+					return undefined
+				}
 				try {
 					if (discovery === "search") {
 						return (await searchLegacyTool(turn, submitted.arguments, signal))?.text

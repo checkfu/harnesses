@@ -153,7 +153,7 @@ export const harnessCapabilities = {
 		effort: "endpoint",
 		outputCap: {
 			kind: "endpoint",
-			managedModelMaximumTokens: 1_024,
+			managedModelMaximumTokens: 1024,
 			managedModelV2MaximumTokens: MAX_MODEL_OUTPUT_TOKENS,
 		},
 	},

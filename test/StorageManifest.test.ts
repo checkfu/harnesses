@@ -100,9 +100,11 @@ it("round-trips tool receipts and parked custom steps written by Harnesses 0.0.3
 	]
 	for (const { id, stored } of records) {
 		const shape = harnessStorageManifest.find((entry) => entry.id === id)
-		if (shape === undefined) throw new Error(`Missing persisted ${id} schema`)
+		if (shape === undefined) {
+			throw new Error(`Missing persisted ${id} schema`)
+		}
 		const codec = Schema.toCodecJson(shape.schema)
-		const decoded = Schema.decodeUnknownSync(codec, { onExcessProperty: "error" })(stored)
+		const decoded = Schema.decodeSync(codec, { onExcessProperty: "error" })(stored)
 		expect(Schema.encodeUnknownSync(codec)(decoded), id).toEqual(stored)
 	}
 })
@@ -215,7 +217,9 @@ it.each(["pcrd_00000000000000000000000000000001", "provider-key/organization-7"]
 			["turn-request", turn],
 		] as const) {
 			const shape = harnessStorageManifest.find(({ id }) => id === `harness-record:${name}`)
-			if (shape === undefined) throw new Error(`Missing persisted ${name} schema`)
+			if (shape === undefined) {
+				throw new Error(`Missing persisted ${name} schema`)
+			}
 			const decode = Schema.decodeUnknownSync(shape.schema)
 			expect(decode(value)).toEqual(value)
 			expect(() => decode({ ...value, modelCredentialId: "" })).toThrow()

@@ -233,7 +233,9 @@ export const openCodeRequestUsage = (options: {
 				delete payload["metadata"]
 				if (imageErrors.length > 0) {
 					const messages = await restoreOpenCodeImageErrors(payload["messages"], imageErrors)
-					if (messages !== undefined) payload["messages"] = messages
+					if (messages !== undefined) {
+						payload["messages"] = messages
+					}
 					assertActive()
 				}
 				upstreamRequest = new Request(dispatch?.endpoint ?? request.url, {

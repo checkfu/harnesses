@@ -150,14 +150,18 @@ export const makeDurableConformance = () => {
 				assert.ok(messageText(messages, "assistant").includes(completed), harness)
 				const earlier = modelHistory({ messages })
 				const crossTurnToolHistory = earlier.uses.length > 0 || earlier.results.length > 0
-				if (crossTurnToolHistory) checkToolExchange(earlier, harness)
+				if (crossTurnToolHistory) {
+					checkToolExchange(earlier, harness)
+				}
 				const events = actual.get(harness)
 				assert.deepEqual(await post(`${path}/conformance-tool-events`, {}), events, harness)
 				const capabilities = { crossTurnToolHistory, parallelTools: events[1].phase === "started" }
 				for (const [capability, supported] of Object.entries(capabilities)) {
 					const key = `${harness}.${capability}`
 					assert.equal(supported, harnessCapabilities[harness][capability], key)
-					if (!supported) gaps.push(key)
+					if (!supported) {
+						gaps.push(key)
+					}
 				}
 				process.stdout.write(`Durable conformance ${harness}: ${JSON.stringify(capabilities)}\n`)
 			}

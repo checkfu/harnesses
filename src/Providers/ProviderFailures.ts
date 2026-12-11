@@ -83,12 +83,12 @@ export const redactProviderErrorText = (errorMessage: string | undefined): strin
 	const text = stripStatusPrefix(errorMessage)
 	const chosen = bodyMessage(text) ?? text
 	const redacted = chosen
-		.replace(/\bbearer\s+[^\s"',;]+/gi, "Bearer [redacted]")
-		.replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{6,}/g, "[redacted]")
-		.replace(/\bAIza[0-9A-Za-z_-]{20,}/g, "[redacted]")
-		.replace(/\b([\w-]*key)=[^&\s"',;]+/gi, "$1=[redacted]")
-		.replace(/\b(https?:\/\/[^\s?#"']+)[?#][^\s"']*/gi, "$1")
-		.replace(/\s+/g, " ")
+		.replaceAll(/\bbearer\s+[^\s"',;]+/gi, "Bearer [redacted]")
+		.replaceAll(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{6,}/g, "[redacted]")
+		.replaceAll(/\bAIza[0-9A-Za-z_-]{20,}/g, "[redacted]")
+		.replaceAll(/\b([\w-]*key)=[^&\s"',;]+/gi, "$1=[redacted]")
+		.replaceAll(/\b(https?:\/\/[^\s?#"']+)[?#][^\s"']*/gi, "$1")
+		.replaceAll(/\s+/g, " ")
 		.trim()
 	return truncateText(redacted, MAX_PROVIDER_FAILURE_TEXT_LENGTH)
 }
@@ -167,15 +167,17 @@ export const withProviderFailure = (message: AssistantMessage, failure: Provider
 const diagnosticDetails = (message: AssistantMessage, type: string) =>
 	message.diagnostics?.findLast((diagnostic) => diagnostic.type === type)?.details
 
+const isFailureType = (value: string): value is ProviderFailureType => FAILURE_TYPES.has(value)
+
 const recordedFailure = (message: AssistantMessage): ProviderFailure | undefined => {
 	const details = diagnosticDetails(message, PROVIDER_FAILURE_DIAGNOSTIC)
 	const { error_type, retryable, message: text } = details ?? {}
 	return typeof error_type === "string" &&
-		FAILURE_TYPES.has(error_type) &&
+		isFailureType(error_type) &&
 		typeof retryable === "boolean" &&
 		typeof text === "string" &&
 		text.length > 0
-		? { error_type: error_type as ProviderFailureType, retryable, message: text }
+		? { error_type, retryable, message: text }
 		: undefined
 }
 

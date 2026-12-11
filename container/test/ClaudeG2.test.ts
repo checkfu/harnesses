@@ -619,7 +619,7 @@ await it(
 								},
 							],
 						},
-					} as unknown as SessionStoreEntry,
+					},
 				],
 			}
 			const recoveredPartial = await runClaudeStep({

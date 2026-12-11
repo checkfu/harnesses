@@ -109,11 +109,15 @@ const hasDeferredToolUse = (
 	entries: ReadonlyArray<SessionStoreEntry> | null,
 	toolUseId: string,
 ): boolean => {
-	if (entries === null || entries.length === 0) return false
+	if (entries === null || entries.length === 0) {
+		return false
+	}
 	let deferred = false
 	for (const entry of entries) {
 		const record: unknown = entry
-		if (!Predicate.isObject(record)) continue
+		if (!Predicate.isObject(record)) {
+			continue
+		}
 		if (record["type"] === "attachment") {
 			const attachment = record["attachment"]
 			if (
@@ -126,9 +130,13 @@ const hasDeferredToolUse = (
 			continue
 		}
 		const message = record["message"]
-		if (!Predicate.isObject(message)) continue
+		if (!Predicate.isObject(message)) {
+			continue
+		}
 		const content = message["content"]
-		if (!Array.isArray(content)) continue
+		if (!Array.isArray(content)) {
+			continue
+		}
 		for (const block of content) {
 			if (
 				Predicate.isObject(block) &&
@@ -170,7 +178,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 	let effectiveInput: ClaudeStepRequest["input"] = request.input
 	if (request.input.type === "tool_result" && resume && request.fallbackPrompt !== undefined) {
 		const resolvedCwd = await realpath(effectiveCwd).catch(() => effectiveCwd)
-		const projectKey = resolvedCwd.replace(/[^a-zA-Z0-9]/g, "-")
+		const projectKey = resolvedCwd.replaceAll(/[^a-zA-Z0-9]/g, "-")
 		const saved = await transcript.load({ projectKey, sessionId })
 		if (!hasDeferredToolUse(saved, request.input.id)) {
 			// A crash mid-inline-tool leaves SessionStore without the hook_deferred_tool
@@ -317,7 +325,9 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "defer" } }
 	}
 	const afterTool: HookCallback = async (input) => {
-		if (!isG2Native) return {}
+		if (!isG2Native) {
+			return {}
+		}
 		if (input.hook_event_name === "PostToolUse" && !input.tool_name.startsWith(toolPrefix)) {
 			await observed.record({
 				id: input.tool_use_id,

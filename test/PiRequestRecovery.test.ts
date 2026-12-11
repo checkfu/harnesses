@@ -25,12 +25,14 @@ it.each(["request", "retry"] as const)(
 			const input = extractLastUserText(context)
 			requests.push(input)
 			const reply = makeAssistantReply(model, null, `Answer to ${input}`, 4, 2)
-			if (requests.length !== 1) return reply
+			if (requests.length !== 1) {
+				return reply
+			}
 			original.resolve()
 			if (phase === "request") {
-				await new Promise<void>((resolve) =>
-					signal?.addEventListener("abort", () => resolve(), { once: true }),
-				)
+				await new Promise<void>((resolve) => {
+					signal?.addEventListener("abort", () => resolve(), { once: true })
+				})
 			}
 			return { ...reply, stopReason: "error", errorMessage: "503 Service Unavailable" }
 		})
@@ -93,9 +95,9 @@ it("interrupts the generation that was waiting for a started compaction", async 
 			requests.push("summary")
 			if (requests.length === 2) {
 				summarizing.resolve()
-				await new Promise<void>((resolve) =>
-					signal?.addEventListener("abort", () => resolve(), { once: true }),
-				)
+				await new Promise<void>((resolve) => {
+					signal?.addEventListener("abort", () => resolve(), { once: true })
+				})
 			}
 			return makeAssistantReply(model, null, "Summary", 12, 3)
 		}

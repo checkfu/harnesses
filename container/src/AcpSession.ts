@@ -75,6 +75,8 @@ const classifyAcpFailure = (
 	return new NativeEngineFailure({ reason })
 }
 
+const isCheckfuMcpTitle = (title: string): boolean => title.startsWith("checkfu__")
+
 export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSessionResult> => {
 	const {
 		process,
@@ -96,7 +98,6 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 	const observed = createObservedToolReporter(
 		onObservedTool === undefined ? {} : { onObserved: onObservedTool },
 	)
-	const isCheckfuMcpTitle = (title: string): boolean => title.startsWith("checkfu__")
 	const app = client()
 		.onRequest("session/request_permission", ({ params }) => {
 			if (params.sessionId !== promptingSession) {

@@ -79,8 +79,8 @@ const postRawAndDisconnect = (
 		})
 	})
 
-describe("StepServer step-reattach", () => {
-	it("does not abort a step with x-checkfu-native-step-id on client disconnect and supports long-poll GET /step/:stepId and idempotent POST /step", async () => {
+await describe("StepServer step-reattach", async () => {
+	await it("does not abort a step with x-checkfu-native-step-id on client disconnect and supports long-poll GET /step/:stepId and idempotent POST /step", async () => {
 		const stepId = crypto.randomUUID()
 		const started = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<NativeStepResult>()
@@ -117,7 +117,9 @@ describe("StepServer step-reattach", () => {
 			await started.promise
 
 			// Wait briefly to confirm socket close did NOT abort the step.
-			await new Promise((r) => setTimeout(r, 40))
+			await new Promise((r) => {
+				setTimeout(r, 40)
+			})
 			assert.equal(observedAborted, false)
 			assert.equal(runCount, 1)
 
@@ -142,7 +144,9 @@ describe("StepServer step-reattach", () => {
 				},
 				body: wireBody,
 			})
-			await new Promise((r) => setTimeout(r, 30))
+			await new Promise((r) => {
+				setTimeout(r, 30)
+			})
 			assert.equal(runCount, 1)
 
 			// Complete the running step; both waiters receive 200 with the exact wire body.
@@ -180,7 +184,7 @@ describe("StepServer step-reattach", () => {
 		}
 	})
 
-	it("preserves legacy disconnect-aborts behavior when x-checkfu-native-step-id is absent", async () => {
+	await it("preserves legacy disconnect-aborts behavior when x-checkfu-native-step-id is absent", async () => {
 		const started = Promise.withResolvers<void>()
 		const aborted = Promise.withResolvers<void>()
 		const server = createNativeStepServer(controlToken, async (_step, signal) => {
@@ -204,16 +208,16 @@ describe("StepServer step-reattach", () => {
 			await started.promise
 			await Promise.race([
 				aborted.promise,
-				new Promise<never>((_, reject) =>
-					setTimeout(() => reject(new Error("Legacy step did not abort on disconnect")), 2_000),
-				),
+				new Promise<never>((_, reject) => {
+					setTimeout(() => reject(new Error("Legacy step did not abort on disconnect")), 2000)
+				}),
 			])
 		} finally {
 			await closeServer(server)
 		}
 	})
 
-	it("retains failures with x-checkfu-native-failure, scopes POST /abort?stepId=..., and bounds retained steps", async () => {
+	await it("retains failures with x-checkfu-native-failure, scopes POST /abort?stepId=..., and bounds retained steps", async () => {
 		const step1 = crypto.randomUUID()
 		const step2 = crypto.randomUUID()
 		const otherId = crypto.randomUUID()
@@ -313,8 +317,8 @@ describe("StepServer step-reattach", () => {
 	})
 })
 
-describe("idempotent callback transient retries", () => {
-	it("retries 502/503 and socket resets for /checkfu-tool, /transcript/*, and /observed-tool", async () => {
+await describe("idempotent callback transient retries", async () => {
+	await it("retries 502/503 and socket resets for /checkfu-tool, /transcript/*, and /observed-tool", async () => {
 		const counts = new Map<string, number>()
 		const server = createServer((req, res) => {
 			req.resume()
@@ -392,7 +396,7 @@ describe("idempotent callback transient retries", () => {
 		}
 	})
 
-	it("does not retry non-transient 404/400 statuses or aborted signals on /checkfu-tool", async () => {
+	await it("does not retry non-transient 404/400 statuses or aborted signals on /checkfu-tool", async () => {
 		let attempts = 0
 		let nextStatus = 404
 		const server = createServer((req, res) => {
@@ -405,7 +409,7 @@ describe("idempotent callback transient retries", () => {
 			const paused = await executeInlineCheckfuTool(
 				{ origin, token: "relay-tok" },
 				{ id: "call-404", name: "lookup", arguments: {} },
-				AbortSignal.timeout(5_000),
+				AbortSignal.timeout(5000),
 			)
 			assert.deepEqual(paused, { kind: "paused" })
 			assert.equal(attempts, 1)
@@ -415,7 +419,7 @@ describe("idempotent callback transient retries", () => {
 				executeInlineCheckfuTool(
 					{ origin, token: "relay-tok" },
 					{ id: "call-400", name: "lookup", arguments: {} },
-					AbortSignal.timeout(5_000),
+					AbortSignal.timeout(5000),
 				),
 				/status 400/,
 			)

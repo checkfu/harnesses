@@ -150,8 +150,11 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		isG2Native && nativeMode.codexHome !== undefined
 			? undefined
 			: await mkdtemp(join(await realpath(tmpdir()), "checkfu-codex-"))
-	const cwd = nativeMode?.workspaceDir ?? tempDir!
-	const codexHome = nativeMode?.codexHome ?? tempDir!
+	const cwd = nativeMode?.workspaceDir ?? tempDir
+	const codexHome = nativeMode?.codexHome ?? tempDir
+	if (cwd === undefined || codexHome === undefined) {
+		throw new Error("Codex needs a workspace directory.")
+	}
 	if (isG2Native) {
 		await mkdir(cwd, { recursive: true })
 		await mkdir(codexHome, { recursive: true })

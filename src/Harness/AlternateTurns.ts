@@ -219,7 +219,9 @@ export const makeAlternateTurns = (
 	const storedPause = (id: string) => readPause(storage.kv, pauseKey(id))
 	const pendingToolResultImages = (id: string): ToolResultImageSupport | null => {
 		const call = toolUseOf(id)
-		if (call === undefined || !actions.awaitsResult(id)) return null
+		if (call === undefined || !actions.awaitsResult(id)) {
+			return null
+		}
 		const operation = turnOperationId(call.turn)
 		const pause = storedPause(operation)
 		if (
@@ -263,7 +265,9 @@ export const makeAlternateTurns = (
 			}
 			const operation = turnOperationId(call.turn)
 			const delivered = actions.answerCall(id, answer, () => {
-				if (answer.type !== "result" || !hasImages(answer.images)) return undefined
+				if (answer.type !== "result" || !hasImages(answer.images)) {
+					return undefined
+				}
 				const admitted = request(operation)
 				const support =
 					admitted === undefined ? undefined : runtime.toolResultImageSupport?.(admitted)

@@ -28,7 +28,8 @@ import * as Ndjson from "effect/encoding/Ndjson"
 import type { WorkspaceToolResult } from "../Workspace/Tools.ts"
 import { failedHarnessTurn, interruptedTurn } from "./HarnessTurn.ts"
 import { hasImages } from "./ImageInput.ts"
-import { interleaveToolImages, type HarnessToolImage } from "./HarnessTools.ts"
+import { interleaveToolImages } from "./HarnessTools.ts"
+import type { HarnessToolImage } from "./HarnessTools.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
 import { nonLegacyToolResultIds } from "../LegacyDiscovery/index.ts"
 import type { makeHarnessToolActions } from "./ToolActions.ts"
@@ -81,6 +82,8 @@ const requestLimit = failedHarnessTurn(
 	"custom_harness_request_limit",
 	"The harness request is too large. Send fewer or smaller attachments.",
 )
+type StepToolContent = NonNullable<StepRequest["tool_results"][number]["content"]>
+
 const requestBody = (request: StepRequest) =>
 	stringifyRequest({ ...request, version: CUSTOM_HARNESS_VERSION })
 
@@ -273,7 +276,9 @@ const projectToolResults = (
 		protocol.images === true && calls.length > 0 ? options.stepToolImages?.(turn, calls) : undefined
 	const toolResults = request.tool_results.map((result) => {
 		const images = projected?.get(result.id)
-		if (images === undefined) return result
+		if (images === undefined) {
+			return result
+		}
 		const retained = images.content.filter(
 			(part): part is HarnessToolImage =>
 				part.type === "image" && supportedImage({ data: part.data, media_type: part.mimeType }),
@@ -284,15 +289,15 @@ const projectToolResults = (
 			retained.length !== images.content.filter(({ type }) => type === "image").length
 		const content =
 			retained.length > 0
-				? interleaveToolImages(images.content, retained, result.text.length).map((part) =>
-						part.type === "text"
-							? part
-							: {
-									type: part.type,
-									data: part.data,
-									// interleaveToolImages emits only images in the validated retained list.
-									media_type: part.mimeType as HarnessImage["media_type"],
-								},
+				? interleaveToolImages(images.content, retained, result.text.length).flatMap(
+						(part): StepToolContent => {
+							if (part.type === "text") {
+								return [part]
+							}
+							// interleaveToolImages emits only images in the validated retained list.
+							const image = { data: part.data, media_type: part.mimeType }
+							return supportedImage(image) ? [{ type: part.type, ...image }] : []
+						},
 					)
 				: undefined
 		return {
@@ -342,9 +347,13 @@ const postStep = async (
 				: MAX_CUSTOM_HARNESS_V2_REQUEST_BYTES
 		if (encoder.encode(body).byteLength > maximum) {
 			const history = textOnlyStepHistory(request.history)
-			if (protocol === undefined || history === request.history) return requestLimit
+			if (protocol === undefined || history === request.history) {
+				return requestLimit
+			}
 			body = requestBodyV2({ ...request, history }, turn, protocol)
-			if (encoder.encode(body).byteLength > maximum) return requestLimit
+			if (encoder.encode(body).byteLength > maximum) {
+				return requestLimit
+			}
 		}
 		const response = await send(options.endpoint, {
 			method: "POST",
@@ -423,11 +432,17 @@ export const openCustomHarness = (options: SteppedHarnessContext & StepHttpEndpo
 				return null
 			}
 			const { historyScopeDigest: previousScope, ...withoutHistory } = protocol
-			if (previousScope === undefined) return protocol
-			if (previousScope !== (await historyScopeDigest(options))) return null
+			if (previousScope === undefined) {
+				return protocol
+			}
+			if (previousScope !== (await historyScopeDigest(options))) {
+				return null
+			}
 
 			const advertised = await discoverCustomHarnessCapabilities(options, signal)
-			if (advertised?.versions.includes(2) !== true) return null
+			if (advertised?.versions.includes(2) !== true) {
+				return null
+			}
 			return advertised.toolHistory === true ? protocol : withoutHistory
 		},
 		projectToolResults: (request, turn, protocol) =>

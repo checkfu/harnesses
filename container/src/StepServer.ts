@@ -33,8 +33,9 @@ import type {
 	NativeStepRequest,
 	NativeStepResult,
 } from "../../src/Protocol/Native.ts"
+import { logError, logWarning } from "./Log.ts"
 
-const RECEIPT_TIMEOUT_MS = 5_000
+const RECEIPT_TIMEOUT_MS = 5000
 const ABORT_WAIT_MS = 10_000
 const STEP_TIMEOUT_MS = 600_000
 const MAX_REATTACH_WAIT_MS = 60_000
@@ -124,7 +125,9 @@ const serveStepEntry = (entry: StepEntry, response: ServerResponse, waitMs: numb
 	response.once("close", onClose)
 	if (waitMs !== undefined) {
 		timer = setTimeout(() => {
-			if (finished) return
+			if (finished) {
+				return
+			}
 			cleanup()
 			if (!response.destroyed && !response.headersSent) {
 				response
@@ -134,7 +137,9 @@ const serveStepEntry = (entry: StepEntry, response: ServerResponse, waitMs: numb
 		}, waitMs)
 	}
 	void entry.done.then((outcome) => {
-		if (finished) return
+		if (finished) {
+			return
+		}
 		cleanup()
 		writeSettledStep(outcome, response)
 	})
@@ -208,9 +213,13 @@ export const createNativeStepServer = (
 				terminalCount += 1
 			}
 		}
-		if (terminalCount <= MAX_RETAINED_STEPS) return
+		if (terminalCount <= MAX_RETAINED_STEPS) {
+			return
+		}
 		for (const [id, entry] of steps) {
-			if (terminalCount <= MAX_RETAINED_STEPS) break
+			if (terminalCount <= MAX_RETAINED_STEPS) {
+				break
+			}
 			if (entry.status !== "running") {
 				steps.delete(id)
 				terminalCount -= 1
@@ -388,7 +397,7 @@ export const createNativeStepServer = (
 						// The receipt helps recovery. A failed callback must not replace a live result.
 						const receiptSignal = AbortSignal.any([signal, AbortSignal.timeout(RECEIPT_TIMEOUT_MS)])
 						await complete(step, encoding.value, receipt, receiptSignal).catch(() => {
-							console.warn("The native step completion receipt was not acknowledged.")
+							logWarning("The native step completion receipt was not acknowledged.")
 						})
 					}
 					signal.throwIfAborted()
@@ -402,7 +411,7 @@ export const createNativeStepServer = (
 			})().catch((error: unknown) => {
 				const reason = failureReasonOf(error)
 				if (!signal.aborted) {
-					console.error(`[checkfu-native-step] reason=${reason}`)
+					logError(`[checkfu-native-step] reason=${reason}`)
 				}
 				if (!response.destroyed && !response.headersSent) {
 					response.writeHead(500, { [NATIVE_FAILURE_HEADER]: reason }).end()
@@ -494,7 +503,7 @@ export const createNativeStepServer = (
 						// The receipt helps recovery. A failed callback must not replace a live result.
 						const receiptSignal = AbortSignal.any([signal, AbortSignal.timeout(RECEIPT_TIMEOUT_MS)])
 						await complete(step, encoding.value, receipt, receiptSignal).catch(() => {
-							console.warn("The native step completion receipt was not acknowledged.")
+							logWarning("The native step completion receipt was not acknowledged.")
 						})
 					}
 					signal.throwIfAborted()
@@ -502,7 +511,7 @@ export const createNativeStepServer = (
 				} catch (error: unknown) {
 					const reason = failureReasonOf(error)
 					if (!signal.aborted) {
-						console.error(`[checkfu-native-step] reason=${reason}`)
+						logError(`[checkfu-native-step] reason=${reason}`)
 					}
 					settled = { status: "failed", reason, finishedAt: Date.now() }
 				} finally {
@@ -521,7 +530,7 @@ export const createNativeStepServer = (
 			})()
 		})().catch((error: unknown) => {
 			const reason = failureReasonOf(error)
-			console.error(`[checkfu-native-step] reason=${reason}`)
+			logError(`[checkfu-native-step] reason=${reason}`)
 			if (!response.destroyed && !response.headersSent) {
 				response.writeHead(500, { [NATIVE_FAILURE_HEADER]: reason }).end()
 			}

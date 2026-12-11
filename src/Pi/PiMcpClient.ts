@@ -2,12 +2,14 @@ import * as McpClient from "effect/ai/McpClient"
 import { McpClientError, UnsupportedError } from "effect/ai/McpClientError"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Base64 from "effect/encoding/Base64"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientError from "effect/http/HttpClientError"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { MAX_MCP_RESPONSE_BYTES, McpCall, McpToolDescriptors } from "./PiMcpTypes.ts"
@@ -65,12 +67,9 @@ const metered = (response: Response, budget: McpCallScope["budget"]): Response =
 	})
 }
 
-class Refused {
-	readonly kind: McpFailureKind
-	constructor(kind: McpFailureKind) {
-		this.kind = kind
-	}
-}
+class Refused extends Data.TaggedClass("McpRefused")<{ readonly kind: McpFailureKind }> {}
+
+const isRefused = (cause: unknown): cause is Refused => Predicate.isTagged(cause, "McpRefused")
 
 const leaving = (target: string, exit: McpExit, fetchFn: typeof fetch): HttpClient.HttpClient =>
 	HttpClient.make((request, url, interrupted) =>
@@ -81,7 +80,7 @@ const leaving = (target: string, exit: McpExit, fetchFn: typeof fetch): HttpClie
 					reason: new HttpClientError.TransportError({
 						request,
 						description,
-						cause: new Refused(kind),
+						cause: new Refused({ kind }),
 					}),
 				})
 			if (url.href !== target) {
@@ -328,7 +327,7 @@ export const mcpFailureKind = (error: McpClientError): McpFailureKind => {
 		return reason.status === 401 ? "authentication" : "connection"
 	}
 	const refused = refusalOf(error)?.reason.cause
-	return refused instanceof Refused ? refused.kind : "connection"
+	return isRefused(refused) ? refused.kind : "connection"
 }
 
 export const describeMcpFailure = (error: McpClientError, credentialed: boolean): string => {

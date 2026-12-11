@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs"
+import type * as Schema from "effect/Schema"
 import { dirname, posix, relative, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
+import oxlint from "../oxlint.config.ts"
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+const root = resolve(import.meta.dirname, "..")
 const LEGACY_DIR = "src/LegacyDiscovery/"
 const LEGACY_FACADE = "src/LegacyDiscovery/index.ts"
 
@@ -24,7 +25,9 @@ const walkFiles = (dir: string): Array<string> => {
 	for (const entry of readdirSync(resolve(root, dir), { withFileTypes: true })) {
 		const path = posix.join(dir, entry.name)
 		if (entry.isDirectory()) {
-			if (entry.name === "node_modules" || entry.name === "dist") continue
+			if (entry.name === "node_modules" || entry.name === "dist") {
+				continue
+			}
 			results.push(...walkFiles(path))
 		} else if (/\.(?:ts|mts|js|mjs)$/u.test(entry.name)) {
 			results.push(path)
@@ -42,14 +45,18 @@ const moduleSpecifiers = (source: string): Array<string> => {
 	for (const pattern of [FROM_SPECIFIER, SIDE_EFFECT_IMPORT, DYNAMIC_IMPORT]) {
 		for (const match of source.matchAll(pattern)) {
 			const specifier = match[1]
-			if (specifier !== undefined) specifiers.push(specifier)
+			if (specifier !== undefined) {
+				specifiers.push(specifier)
+			}
 		}
 	}
 	return specifiers
 }
 
 const resolveRelative = (fromFile: string, specifier: string): string | undefined => {
-	if (!specifier.startsWith(".")) return undefined
+	if (!specifier.startsWith(".")) {
+		return undefined
+	}
 	return relative(root, resolve(root, dirname(fromFile), specifier))
 		.split("\\")
 		.join("/")
@@ -62,11 +69,15 @@ describe("Legacy connector discovery confinement", () => {
 		const internalImports: Array<string> = []
 
 		for (const file of srcFiles) {
-			if (file.startsWith(LEGACY_DIR)) continue
+			if (file.startsWith(LEGACY_DIR)) {
+				continue
+			}
 			const source = readFileSync(resolve(root, file), "utf8")
 			for (const specifier of moduleSpecifiers(source)) {
 				const target = resolveRelative(file, specifier)
-				if (target === undefined) continue
+				if (target === undefined) {
+					continue
+				}
 				if (target === LEGACY_FACADE) {
 					facadeCallers.push(file)
 				} else if (target === "src/LegacyDiscovery" || target.startsWith(LEGACY_DIR)) {
@@ -100,7 +111,9 @@ describe("Legacy connector discovery confinement", () => {
 	it("keeps legacy-only tool names out of active source modules", () => {
 		const offenders: Array<string> = []
 		for (const file of [...walkFiles("src"), ...walkFiles("container/src")]) {
-			if (file.startsWith(LEGACY_DIR)) continue
+			if (file.startsWith(LEGACY_DIR)) {
+				continue
+			}
 			const source = readFileSync(resolve(root, file), "utf8")
 			if (/["'`]mcp__describe_tool["'`]/u.test(source)) {
 				offenders.push(file)
@@ -111,7 +124,7 @@ describe("Legacy connector discovery confinement", () => {
 
 	it("does not expose LegacyDiscovery in package exports or files", () => {
 		const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as {
-			readonly exports?: Record<string, unknown>
+			readonly exports?: Schema.JsonObject
 			readonly files?: ReadonlyArray<string>
 		}
 		expect(JSON.stringify(pkg.exports ?? {})).not.toContain("LegacyDiscovery")
@@ -119,9 +132,6 @@ describe("Legacy connector discovery confinement", () => {
 	})
 
 	it("keeps the oxlint allowlist synchronized with the approved compatibility seams", () => {
-		const oxlint = JSON.parse(readFileSync(resolve(root, ".oxlintrc.json"), "utf8")) as {
-			readonly overrides?: ReadonlyArray<{ readonly files?: ReadonlyArray<string> }>
-		}
 		const seamOverride = oxlint.overrides?.find((entry) =>
 			entry.files?.includes("src/Pi/PiMcpSession.ts"),
 		)

@@ -1,17 +1,14 @@
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../../Protocol/Limits.ts"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
-import {
-	nativeStepId,
-	nativeStepReceiptToken,
-	NativeStepImagesUnsupported,
-} from "../../Protocol/Native.ts"
+import { nativeStepId, nativeStepReceiptToken } from "../../Protocol/Native.ts"
 import type {
 	NativeInlineToolContentPart,
 	NativeInlineToolRequest,
 	NativeInlineToolResponse,
 	NativeObservedTool,
 	NativeStepDispatch,
+	NativeStepImagesUnsupported,
 	NativeStepRequest,
 	NativeStepResult,
 } from "../../Protocol/Native.ts"
@@ -47,7 +44,10 @@ import {
 } from "./NativeSpecs.ts"
 import { openObservedTools } from "./ObservedTools.ts"
 
-const NATIVE_OBSERVED_TOOL_LIMIT = 1_000
+const isImagesUnsupported = (error: unknown): error is NativeStepImagesUnsupported =>
+	error instanceof Error && error.name === "NativeStepImagesUnsupported"
+
+const NATIVE_OBSERVED_TOOL_LIMIT = 1000
 
 type RawObject = WorkerObjectState
 type NativeLease = ReturnType<ReturnType<typeof makeNativeRelay>["open"]>
@@ -153,7 +153,9 @@ export const openNativeHarness = (options: {
 		const content = new Map<string, WorkspaceToolResult>()
 		for (const result of results) {
 			const projected = images?.get(result.id)
-			if (projected === undefined) continue
+			if (projected === undefined) {
+				continue
+			}
 			const output = { content: projected.content, isError: result.is_error }
 			content.set(result.id, {
 				...output,
@@ -175,9 +177,13 @@ export const openNativeHarness = (options: {
 		}
 	}
 	const promoteRetainedSession = async (operation: string) => {
-		if (!g2Enabled || !spec.clearsRelayTranscript) return
+		if (!g2Enabled || !spec.clearsRelayTranscript) {
+			return
+		}
 		const session = retainedSession(operation)
-		if (session === undefined) return
+		if (session === undefined) {
+			return
+		}
 		storage.kv.put(spec.persistentSessionKey, session)
 		storage.kv.delete(sessionKey(operation))
 		await storage.sync()
@@ -282,7 +288,9 @@ export const openNativeHarness = (options: {
 			observed.ensure(turn.operationId, turn.turn)
 		}
 		const recordObservedTool = (tool: NativeObservedTool) => {
-			if (!g2Enabled) return
+			if (!g2Enabled) {
+				return
+			}
 			observed.record(turn.operationId, turn.turn, {
 				rawId: tool.id,
 				name: tool.name,
@@ -414,11 +422,15 @@ export const openNativeHarness = (options: {
 			const rawResponse =
 				mode.kind === "reattach"
 					? await mode.run(mode.stepId, step, signal).catch((error: unknown) => {
-							if (error instanceof NativeStepImagesUnsupported) throw error
+							if (isImagesUnsupported(error)) {
+								throw error
+							}
 							return undefined
 						})
 					: await options.send(step, signal).catch((error: unknown) => {
-							if (error instanceof NativeStepImagesUnsupported) throw error
+							if (isImagesUnsupported(error)) {
+								throw error
+							}
 							return undefined
 						})
 			signal.throwIfAborted()
@@ -446,7 +458,7 @@ export const openNativeHarness = (options: {
 				? completion
 				: outcomeOf(response, lease)
 		} catch (error) {
-			if (error instanceof NativeStepImagesUnsupported && !signal.aborted) {
+			if (isImagesUnsupported(error) && !signal.aborted) {
 				return failedHarnessTurn(
 					"native_harness_feature_unavailable",
 					"The harness container needs to be updated to accept images.",

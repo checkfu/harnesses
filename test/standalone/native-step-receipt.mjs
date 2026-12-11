@@ -115,7 +115,7 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 			const callbacks = []
 			if (mode === "native-receipt" || toolMode) {
 				const result = toolMode ? tool : { type: "reply", text: "Engine placeholder." }
-				/** @param {string | undefined} [token] */
+				/** @param {string  } [token] */
 				const confirm = async (token) =>
 					(
 						await relay(
@@ -132,7 +132,9 @@ export function nativeReceiptFixture(ctx, mode, relay) {
 					).status
 				callbacks.push(await confirm(), await confirm(crypto.randomUUID()))
 				const token = step[nativeStepReceiptToken]
-				if (token === undefined) throw new Error("The fixture did not receive a completion token.")
+				if (token === undefined) {
+					throw new Error("The fixture did not receive a completion token.")
+				}
 				callbacks.push(await confirm(token), await confirm(token))
 			}
 			storage.kv.put("native-fixture", { ...fixture(), callbacks })

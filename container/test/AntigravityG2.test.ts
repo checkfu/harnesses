@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import type * as Schema from "effect/Schema"
 import { once } from "node:events"
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
@@ -54,7 +55,7 @@ await it(
 					`Every built-in Antigravity tool must be admitted by ANTIGRAVITY_NATIVE_TOOL_NAMES: ${unlisted.join(",")}`,
 				)
 				const replyText = requests === 1 ? "antigravity-g2-turn-1" : "antigravity-g2-turn-2"
-				const chunk = (delta: object, finish_reason: string | null) =>
+				const chunk = (delta: Schema.JsonObject, finish_reason: string | null) =>
 					`data: ${JSON.stringify({
 						id: "chatcmpl_ag_g2",
 						object: "chat.completion.chunk",
@@ -131,9 +132,11 @@ await it(
 			assert.equal(turn2.text, "antigravity-g2-turn-2")
 			assert.equal(requests, 2)
 			assert.deepEqual(failures, [])
-			console.log("antigravity-g2-advertised-tools:", advertisedTools[0]?.join(","))
+			process.stdout.write(`antigravity-g2-advertised-tools: ${advertisedTools[0]?.join(",")}\n`)
 		} catch (error) {
-			if (failures.length === 0) throw error
+			if (failures.length === 0) {
+				throw error
+			}
 			throw new AggregateError(failures, "Antigravity G2 did not follow the native scenario.", {
 				cause: error,
 			})

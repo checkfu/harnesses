@@ -38,10 +38,14 @@ export const makePreviewEvents = (
 		start,
 		hasText: () => size > 0,
 		text: (part: number, delta: string, timestamp: number) => {
-			if (delta.length === 0 || size === MAX_MESSAGE_TEXT_LENGTH) return
+			if (delta.length === 0 || size === MAX_MESSAGE_TEXT_LENGTH) {
+				return
+			}
 			const text = truncateText(delta, MAX_MESSAGE_TEXT_LENGTH - size)
 			size = text.length < delta.length ? MAX_MESSAGE_TEXT_LENGTH : size + text.length
-			if (text.length === 0) return
+			if (text.length === 0) {
+				return
+			}
 
 			const id = start("agent.message", timestamp)
 			const index = indexes.get(part) ?? indexes.size

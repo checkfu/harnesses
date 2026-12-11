@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import * as Schema from "effect/Schema"
+import type * as Schema from "effect/Schema"
 import { DatabaseSync } from "node:sqlite"
 import { GROK_NATIVE_TOOL_NAMES, makeNativeChat } from "../src/Harness/Native/NativeChat.ts"
 import { makeNativeRelay } from "../src/Harness/Native/NativeRelay.ts"
@@ -229,7 +229,7 @@ describe("Grok Build G2 model allowlist, C15 web_search gate, and persistent ses
 			tools,
 			relay,
 			history: () => [],
-			restoreWorkspace: async () => true,
+			restoreWorkspace: () => true,
 			g2Native: {
 				enabled: true,
 				workspaceDir: "/workspace",
@@ -339,7 +339,7 @@ describe("Grok Build G2 model allowlist, C15 web_search gate, and persistent ses
 			tools,
 			relay,
 			history: () => [],
-			restoreWorkspace: async () => true,
+			restoreWorkspace: () => true,
 			g2Native: { enabled: true, workspaceDir: "/workspace", allowWebSearch: false },
 			send: async (step) => {
 				sentSteps.push(step)

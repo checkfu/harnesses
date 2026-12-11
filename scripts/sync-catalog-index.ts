@@ -33,13 +33,14 @@ import {
 	OPENROUTER_IMAGE_MODELS,
 	OPENROUTER_MODELS,
 } from "@earendil-works/pi-ai/providers/openrouter.models"
+import * as Schema from "effect/Schema"
 import type { CostTierTuple, CostTuple } from "../src/Providers/CatalogCapabilities.generated.ts"
 import type { WireFormat } from "../src/Providers/Types.ts"
 
 const ROOT_DIR = resolve(import.meta.dirname, "..")
-const catalogPackage: { readonly name: string; readonly version: string } = JSON.parse(
-	readFileSync(new URL("../package.json", import.meta.resolve("@earendil-works/pi-ai")), "utf8"),
-)
+const catalogPackage = Schema.decodeSync(
+	Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String })),
+)(readFileSync(new URL("../package.json", import.meta.resolve("@earendil-works/pi-ai")), "utf8"))
 
 const formatInt = (value: number): string => {
 	const raw = String(value)

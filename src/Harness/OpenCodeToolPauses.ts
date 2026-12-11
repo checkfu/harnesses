@@ -112,15 +112,21 @@ export const recoverOpenCodeTools = async (
 		} else if (message.role === "assistant") {
 			assistant = message
 		} else if (message.role === "tool" && owner !== undefined && assistant?.id !== undefined) {
-			if (owner === boundary) lastToolAssistant = assistant.id
+			if (owner === boundary) {
+				lastToolAssistant = assistant.id
+			}
 			for (const part of message.content) {
-				if (!interruptedResult(part.result)) continue
+				if (!interruptedResult(part.result)) {
+					continue
+				}
 				const calls = assistant.content.filter(
 					(entry) => entry.type === "tool-call" && entry.id === part.id && entry.name === part.name,
 				)
 				const call = calls[0]
 				if (calls.length !== 1 || call?.type !== "tool-call" || !hasToolInput(call.input)) {
-					if (owner !== boundary) continue
+					if (owner !== boundary) {
+						continue
+					}
 					throw new Error("OpenCode could not identify the interrupted tool call.")
 				}
 				const outcome = await recover(owner, {
@@ -129,15 +135,21 @@ export const recoverOpenCodeTools = async (
 					arguments: call.input,
 				})
 				if (outcome === undefined) {
-					if (owner !== boundary) continue
+					if (owner !== boundary) {
+						continue
+					}
 					throw new Error("OpenCode could not recover the interrupted tool receipt.")
 				}
 				recovered.set(part, outcome)
-				if (owner === boundary) activeRecoveries.add(assistant.id)
+				if (owner === boundary) {
+					activeRecoveries.add(assistant.id)
+				}
 			}
 		}
 	}
-	if (recovered.size === 0) return undefined
+	if (recovered.size === 0) {
+		return undefined
+	}
 	return {
 		recovered,
 		...(lastToolAssistant !== undefined && activeRecoveries.has(lastToolAssistant)
@@ -221,7 +233,9 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 					return part
 				}
 				const result = repair?.result ?? saved?.result
-				if (result === undefined) return part
+				if (result === undefined) {
+					return part
+				}
 				const content = openCodeToolContent(result, repair?.truncated)
 				const restored: OpenCodeToolResult = {
 					...part,
@@ -230,7 +244,9 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 							? { type: result.isError ? "error" : "text", value: content }
 							: { type: "content", value: content },
 				}
-				if (typeof content !== "string" && result.isError) imageErrors.add(restored)
+				if (typeof content !== "string" && result.isError) {
+					imageErrors.add(restored)
+				}
 				return restored
 			})
 			return [Object.assign(message, { content })]
@@ -241,26 +257,36 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 		}
 		// Media and error are exclusive in the pinned OpenCode result type. Carry
 		// the error separately from the transcript, including through compaction.
-		if (imageErrors.size === 0) return undefined
-		const errors: string[] = []
+		if (imageErrors.size === 0) {
+			return undefined
+		}
+		const errors: Array<string> = []
 		const ids = new Set([...imageErrors].map((part) => openCodeProviderToolId(part.id)))
 		const seen = new Map<string, boolean>()
 		for (const message of request.messages) {
-			if (message.role !== "tool") continue
+			if (message.role !== "tool") {
+				continue
+			}
 			for (const part of message.content) {
 				const id = openCodeProviderToolId(part.id)
-				if (part.result.type !== "content" || !ids.has(id)) continue
+				if (part.result.type !== "content" || !ids.has(id)) {
+					continue
+				}
 				const key = await openCodeImageFingerprint(id, part.result.value)
 				const isError = imageErrors.has(part)
 				if (key === undefined) {
-					if (isError) throw new Error("OpenCode could not identify an image tool result.")
+					if (isError) {
+						throw new Error("OpenCode could not identify an image tool result.")
+					}
 					continue
 				}
 				if (seen.has(key) && (isError || seen.get(key))) {
 					throw new Error("OpenCode found ambiguous image tool results.")
 				}
 				seen.set(key, isError)
-				if (isError) errors.push(key)
+				if (isError) {
+					errors.push(key)
+				}
 			}
 		}
 		return errors

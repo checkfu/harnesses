@@ -40,6 +40,7 @@ import { withRepliesOnly } from "./HarnessTools.ts"
 import { MAX_HARNESS_TOOL_IMAGE_CHARS } from "../Protocol/ImageInput.ts"
 import { failedHarnessTurn, failedDriver } from "./HarnessTurn.ts"
 import { makeHarnessUsageReceipts } from "./HarnessUsageReceipts.ts"
+import type { withHarnessCodeMode } from "./HarnessCodeMode.ts"
 import { makeManagedToolHost } from "./ManagedToolHost.ts"
 import type { ManagedConnectorSession } from "./ManagedToolHost.ts"
 import { makeNativeRelay, readCurrentNativeActiveLease } from "./Native/NativeRelay.ts"
@@ -158,7 +159,9 @@ export const makeAlternateSession = (
 			) {
 				return hasVisionModel(request) ? smallToolImageBudget : undefined
 			}
-			if (!isExternalCustomV2(request) || customDigest === undefined) return undefined
+			if (!isExternalCustomV2(request) || customDigest === undefined) {
+				return undefined
+			}
 			const protocol = readCustomStepProtocol(storage.kv, request.operationId)
 			return protocol?.endpointDigest === customDigest && protocol.images === true
 				? smallToolImageBudget
@@ -203,7 +206,9 @@ export const makeAlternateSession = (
 				: {
 						onMissingLease: async () => {
 							const persisted = readCurrentNativeActiveLease(storage.kv)
-							if (persisted === undefined) return
+							if (persisted === undefined) {
+								return
+							}
 							if (fence.isCancelled(persisted.operationId)) {
 								relay.deleteLease(persisted.operationId, persisted.stepId)
 								return
@@ -224,9 +229,7 @@ export const makeAlternateSession = (
 			(request) => toolLimit.mark(request.operationId),
 		)
 		let managedHost: ReturnType<typeof makeManagedToolHost> | undefined
-		let codeModeHost:
-			| ReturnType<typeof import("./HarnessCodeMode.ts").withHarnessCodeMode>
-			| undefined
+		let codeModeHost: ReturnType<typeof withHarnessCodeMode> | undefined
 		const recoverTool = async (
 			request: HarnessTurnRequest,
 			call: WorkspaceToolCall,
@@ -561,11 +564,10 @@ export const makeAlternateSession = (
 			pauseUsage: (operation: string, pause: string, segment?: number) =>
 				Effect.sync(() => alternate.pauseUsage(operation, pause, segment)),
 			answerCall: (toolUseId: string, answer: typeof HarnessActionAnswer.Type) =>
-				Effect.flatMap(
-					Effect.sync(() => alternate.answerCall(toolUseId, answer)),
-					(outcome) =>
-						typeof outcome === "string" ? Effect.succeed(outcome) : Effect.fail(outcome),
-				),
+				Effect.suspend(() => {
+					const outcome = alternate.answerCall(toolUseId, answer)
+					return typeof outcome === "string" ? Effect.succeed(outcome) : Effect.fail(outcome)
+				}),
 			pendingToolResultImages: (toolUseId) =>
 				Effect.sync(() => alternate.pendingToolResultImages(toolUseId)),
 			closeUnsubmittedTurn: (operation: string) =>

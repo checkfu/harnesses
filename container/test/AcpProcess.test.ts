@@ -1,7 +1,7 @@
 import { client, PROTOCOL_VERSION } from "@agentclientprotocol/sdk"
 import * as Schema from "effect/Schema"
 import assert from "node:assert/strict"
-import { it } from "node:test"
+import { it, mock } from "node:test"
 import { isNativeEngineFailure } from "../../src/Protocol/Native.ts"
 import { runAcpProcess } from "../src/AcpProcess.ts"
 import { runAcpSession } from "../src/AcpSession.ts"
@@ -285,10 +285,9 @@ const sessionFailureFixture = `
 await it("classifies ACP failures into closed-set reasons without exposing stderr or vendor error text", async () => {
 	const sentinel = "BASIC_SECRET_TOKEN_DO_NOT_LEAK_94827"
 	const logged: Array<string> = []
-	const originalConsoleError = console.error
-	console.error = (...args: ReadonlyArray<unknown>) => {
-		logged.push(args.map((arg) => String(arg)).join(" "))
-	}
+	const consoleError = mock.method(console, "error", (...args: ReadonlyArray<unknown>) => {
+		logged.push(args.map(String).join(" "))
+	})
 	try {
 		const cases = [
 			{
@@ -337,6 +336,6 @@ await it("classifies ACP failures into closed-set reasons without exposing stder
 		}
 		assert.equal(logged.join("\n").includes(sentinel), false)
 	} finally {
-		console.error = originalConsoleError
+		consoleError.mock.restore()
 	}
 })
