@@ -28,6 +28,12 @@ export const makeCloudflareNativeContainer = (options: {
 		request: NativeStepDispatch,
 		signal?: WorkerdAbortSignal,
 	) => Promise<NativeStepResult>
+	readonly reattach: (
+		stepId: string,
+		request: NativeStepDispatch,
+		signal?: WorkerdAbortSignal,
+	) => Promise<NativeStepResult | "missing">
+	readonly abort: (stepId?: string, signal?: WorkerdAbortSignal) => Promise<void>
 } => {
 	const { storage, container, egress, image, instance } = options
 	const platformFailure = () => new NativeContainerUnavailable({ reason: "startup_failed" })
@@ -80,6 +86,16 @@ export const makeCloudflareNativeContainer = (options: {
 		step: async (request, signal) =>
 			Effect.runPromise(
 				(await transport).step(request),
+				signal === undefined ? {} : { signal: signal as unknown as AbortSignal },
+			),
+		reattach: async (stepId, request, signal) =>
+			Effect.runPromise(
+				(await transport).reattach(stepId, request),
+				signal === undefined ? {} : { signal: signal as unknown as AbortSignal },
+			),
+		abort: async (stepId, signal) =>
+			Effect.runPromise(
+				(await transport).abort(stepId),
 				signal === undefined ? {} : { signal: signal as unknown as AbortSignal },
 			),
 	}

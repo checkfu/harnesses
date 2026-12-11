@@ -18,9 +18,11 @@ describe("harnessCapabilities", () => {
 			if (harness === "custom") {
 				expect(caps.host).toBe("endpoint")
 				expect(caps.native.tools).toBe(false)
+				expect(caps.stepReattach).toBe(false)
 			} else {
 				expect(caps.native.tools).toBe(true)
 				expect(caps.crossTurnToolHistory).toBe(true)
+				expect(caps.stepReattach).toBe(caps.host === "sandbox" ? true : "not-applicable")
 				expect(caps.outputCap).toEqual({
 					kind: "model",
 					maximumTokens: MAX_MODEL_OUTPUT_TOKENS,

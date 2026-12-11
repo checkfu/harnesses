@@ -4,6 +4,8 @@ import json
 import os
 import signal
 import sys
+import time
+import urllib.error
 import urllib.request
 
 from google.antigravity import Agent, LocalOpenAIAgentConfig, types
@@ -84,21 +86,29 @@ def _report_observed_tool(request, entry):
     token = request.get("observed_tool_token")
     if not url or not token:
         return
-    try:
-        data = json.dumps(entry, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=data,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=2):
-            pass
-    except Exception:
-        pass
+    data = json.dumps(entry, ensure_ascii=False).encode("utf-8")
+    delays = (0.25, 0.75)
+    for attempt in range(len(delays) + 1):
+        try:
+            req = urllib.request.Request(
+                url,
+                data=data,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=2):
+                return
+        except urllib.error.HTTPError as err:
+            if err.code not in (502, 503) or attempt >= len(delays):
+                return
+            time.sleep(delays[attempt])
+        except Exception:
+            if attempt >= len(delays):
+                return
+            time.sleep(delays[attempt])
 
 
 def _valid_disabled_tools(candidates):

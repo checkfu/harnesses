@@ -5,6 +5,7 @@ import {
 	NativeTranscriptKey,
 	NativeTranscriptLoad,
 } from "../../src/Protocol/Native.ts"
+import { fetchIdempotentCallback } from "./RelayRetry.ts"
 
 const encodeAppend = Schema.encodeSync(Schema.fromJsonString(NativeTranscriptAppend))
 const encodeKey = Schema.encodeSync(Schema.fromJsonString(NativeTranscriptKey))
@@ -24,13 +25,16 @@ export const remoteTranscript = (
 	signal: AbortSignal,
 ): SessionStore => {
 	const request = async (path: string, body: string) => {
-		const response = await fetch(new URL(path, origin), {
-			method: "POST",
-			headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-			body,
+		const response = await fetchIdempotentCallback(
+			new URL(path, origin),
+			{
+				method: "POST",
+				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+				body,
+				redirect: "error",
+			},
 			signal,
-			redirect: "error",
-		})
+		)
 		if (!response.ok) {
 			await response.body?.cancel()
 			throw new Error("The Checkfu transcript store refused the request.")

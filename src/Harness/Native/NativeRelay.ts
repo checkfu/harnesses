@@ -29,6 +29,7 @@ import { makeModelReceiptCheckpoint } from "../ModelReceiptCheckpoint.ts"
 import type { ModelReceiptStorage } from "../ModelReceiptCheckpoint.ts"
 import { stoppedAfterProviderRefusal } from "../ProviderModelUsage.ts"
 import type { MeteredReplyEnding } from "../ProviderModelUsage.ts"
+import { readHarnessRecord } from "../StoredHarnessRecord.ts"
 import type { createCheckfuMcpHandler } from "./CheckfuMcp.ts"
 import { makeNativeModel } from "./NativeModel.ts"
 import type { NativeModelBinding, NativeModelScope } from "./NativeModel.ts"
@@ -48,6 +49,116 @@ type RelayStorage = ModelReceiptStorage &
 
 const pendingModelReceipt = "native-pending-model-receipt"
 const MAX_STEP_RECEIPT_BYTES = 128 * 1024
+const DEFAULT_REHYDRATE_TIMEOUT_MS = 5_000
+export const NATIVE_ACTIVE_LEASE_CURRENT_KEY = "native-active-lease:current"
+export const nativeActiveLeaseKey = (operationId: string) => `native-active-lease:${operationId}`
+
+const NonEmpty = Schema.String.check(Schema.isMinLength(1))
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+
+const NativeLeaseEnding = Schema.Union([
+	Schema.Struct({ type: Schema.Literals(["normal", "output_limit"]) }),
+	Schema.Struct({
+		type: Schema.Literal("refusal"),
+		text: Schema.String,
+		truncated: Schema.optionalKey(Schema.Literal(true)),
+	}),
+])
+
+export const NativeActiveLease = Schema.Struct({
+	stepId: Schema.String.check(Schema.isUUID()),
+	operationId: NonEmpty,
+	segment: PositiveInt,
+	turn: PositiveInt,
+	relayToken: NonEmpty,
+	receiptToken: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+	ending: Schema.optionalKey(NativeLeaseEnding),
+	thinking: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_THINKING_TEXT_LENGTH))),
+	credentialRejected: Schema.optionalKey(Schema.Boolean),
+	imagesRejected: Schema.optionalKey(Schema.Boolean),
+})
+export type NativeActiveLease = typeof NativeActiveLease.Type
+
+export interface NativeLeaseState {
+	readonly ending?: MeteredReplyEnding | undefined
+	readonly thinking?: string | undefined
+	readonly credentialRejected?: boolean | undefined
+	readonly imagesRejected?: boolean | undefined
+}
+
+const readStoredLease = readHarnessRecord(NativeActiveLease)
+const readNativeActiveLease = (
+	kv: Pick<ObjectStorage["kv"], "get">,
+	operationId: string,
+): NativeActiveLease | undefined => readStoredLease(kv, nativeActiveLeaseKey(operationId))
+
+export const readCurrentNativeActiveLease = (
+	kv: Pick<ObjectStorage["kv"], "get">,
+): NativeActiveLease | undefined => {
+	const current = kv.get<unknown>(NATIVE_ACTIVE_LEASE_CURRENT_KEY)
+	if (typeof current !== "string" || current.length === 0) {
+		return undefined
+	}
+	const lease = readNativeActiveLease(kv, current)
+	return lease?.operationId === current ? lease : undefined
+}
+
+const tokenEncoder = new TextEncoder()
+const sameSecretToken = (expected: string, supplied: string): boolean => {
+	const left = tokenEncoder.encode(expected)
+	const right = tokenEncoder.encode(supplied)
+	if (left.byteLength !== right.byteLength) return false
+	let diff = 0
+	for (let i = 0; i < left.byteLength; i += 1) {
+		diff |= (left[i] ?? 0) ^ (right[i] ?? 0)
+	}
+	return diff === 0
+}
+
+const extractBearerToken = (request: Request): string | undefined => {
+	const auth = request.headers.get("authorization")
+	if (auth === null || !auth.startsWith("Bearer ")) {
+		return undefined
+	}
+	const token = auth.slice("Bearer ".length)
+	return token.length > 0 ? token : undefined
+}
+
+const extractCandidateTokens = (request: Request, url: URL): ReadonlyArray<string> => {
+	const tokens: Array<string> = []
+	const match = /^\/model\/([^/]+)\/v1\/chat\/completions$/u.exec(url.pathname)
+	if (match?.[1] !== undefined) {
+		try {
+			const decoded = decodeURIComponent(match[1])
+			if (decoded.length > 0) {
+				tokens.push(decoded)
+			}
+		} catch {
+			// Ignore malformed percent-encoding.
+		}
+	}
+	const bearer = extractBearerToken(request)
+	if (bearer !== undefined && !tokens.includes(bearer)) {
+		tokens.push(bearer)
+	}
+	return tokens
+}
+
+const raceAbort = (promise: Promise<void>, signal: AbortSignal): Promise<void> => {
+	if (signal.aborted) {
+		return Promise.resolve()
+	}
+	return new Promise<void>((resolve) => {
+		const onAbort = () => {
+			resolve()
+		}
+		signal.addEventListener("abort", onAbort, { once: true })
+		void promise.finally(() => {
+			signal.removeEventListener("abort", onAbort)
+			resolve()
+		})
+	})
+}
 
 type LeaseStep = Omit<NativeStepRequest, "relayToken"> & {
 	readonly nativeTools?: boolean
@@ -217,10 +328,89 @@ export const makeNativeRelay = (options: {
 	readonly session: string
 	readonly storage: RelayStorage
 	readonly record: ModelUsageRecorder
+	readonly onMissingLease?: (token: string) => Promise<void>
+	readonly rehydrateTimeoutMs?: number
 }) => {
 	const { storage, session, record } = options
+	const rehydrateTimeoutMs = options.rehydrateTimeoutMs ?? DEFAULT_REHYDRATE_TIMEOUT_MS
 	let admitted: Lease | undefined
 	let tableReady = false
+	let rehydrating: { readonly token: string; readonly promise: Promise<void> } | undefined
+	const leaseWaiters = new Set<() => void>()
+	const notifyLeaseWaiters = () => {
+		for (const wake of leaseWaiters) {
+			wake()
+		}
+	}
+	const waitForAdmitted = (token: string, timeoutMs: number) => {
+		let resolved = false
+		let timer: ReturnType<typeof setTimeout> | undefined
+		let finishWait: (() => void) | undefined
+		const promise = new Promise<void>((resolve) => {
+			const done = () => {
+				if (resolved) return
+				resolved = true
+				if (timer !== undefined) {
+					clearTimeout(timer)
+					timer = undefined
+				}
+				leaseWaiters.delete(check)
+				resolve()
+			}
+			const check = () => {
+				if (admitted !== undefined && sameSecretToken(admitted.token, token)) {
+					done()
+					return
+				}
+				const persisted = readCurrentNativeActiveLease(storage.kv)
+				if (persisted === undefined || !sameSecretToken(persisted.relayToken, token)) {
+					done()
+				}
+			}
+			finishWait = done
+			if (admitted !== undefined && sameSecretToken(admitted.token, token)) {
+				done()
+				return
+			}
+			leaseWaiters.add(check)
+			timer = setTimeout(done, timeoutMs)
+		})
+		return {
+			promise,
+			cancel: () => {
+				finishWait?.()
+			},
+		}
+	}
+	const ensureLease = async (token: string, signal: AbortSignal): Promise<Lease | undefined> => {
+		if (admitted !== undefined) {
+			return admitted
+		}
+		const onMissingLease = options.onMissingLease
+		if (onMissingLease === undefined) {
+			return undefined
+		}
+		if (rehydrating === undefined || !sameSecretToken(rehydrating.token, token)) {
+			const trigger = async () => {
+				const waiter = waitForAdmitted(token, rehydrateTimeoutMs)
+				try {
+					await onMissingLease(token)
+				} catch {
+					waiter.cancel()
+					return
+				}
+				await waiter.promise
+			}
+			const promise = trigger().finally(() => {
+				if (rehydrating?.promise === promise) {
+					rehydrating = undefined
+				}
+			})
+			rehydrating = { token, promise }
+		}
+		await raceAbort(rehydrating.promise, signal)
+		return admitted
+	}
 	const receipts = makeModelReceiptCheckpoint(storage, pendingModelReceipt, record)
 	const ensureTable = () => {
 		if (tableReady) {
@@ -242,6 +432,48 @@ export const makeNativeRelay = (options: {
 		key.sessionId === lease.storedSession && key.subpath === undefined
 
 	return {
+		readLease: (operationId: string): NativeActiveLease | undefined =>
+			readNativeActiveLease(storage.kv, operationId),
+		writeLease: (lease: NativeActiveLease) => {
+			storage.transactionSync(() => {
+				storage.kv.put(nativeActiveLeaseKey(lease.operationId), lease)
+				storage.kv.put(NATIVE_ACTIVE_LEASE_CURRENT_KEY, lease.operationId)
+			})
+		},
+		updateLeaseState: (operationId: string, stepId: string, state: NativeLeaseState) => {
+			storage.transactionSync(() => {
+				const existing = readNativeActiveLease(storage.kv, operationId)
+				if (existing === undefined || existing.stepId !== stepId) {
+					return
+				}
+				const next: NativeActiveLease = {
+					stepId: existing.stepId,
+					operationId: existing.operationId,
+					segment: existing.segment,
+					turn: existing.turn,
+					relayToken: existing.relayToken,
+					...(existing.receiptToken === undefined ? {} : { receiptToken: existing.receiptToken }),
+					...(state.ending === undefined ? {} : { ending: state.ending }),
+					...(state.thinking === undefined ? {} : { thinking: state.thinking }),
+					...(state.credentialRejected === true ? { credentialRejected: true } : {}),
+					...(state.imagesRejected === true ? { imagesRejected: true } : {}),
+				}
+				storage.kv.put(nativeActiveLeaseKey(operationId), next)
+			})
+		},
+		deleteLease: (operationId: string, stepId?: string) => {
+			storage.transactionSync(() => {
+				const existing = readNativeActiveLease(storage.kv, operationId)
+				if (stepId !== undefined && existing !== undefined && existing.stepId !== stepId) {
+					return
+				}
+				storage.kv.delete(nativeActiveLeaseKey(operationId))
+				if (storage.kv.get<unknown>(NATIVE_ACTIVE_LEASE_CURRENT_KEY) === operationId) {
+					storage.kv.delete(NATIVE_ACTIVE_LEASE_CURRENT_KEY)
+				}
+			})
+			notifyLeaseWaiters()
+		},
 		recoverUsage: async () => {
 			if (admitted === undefined) {
 				await receipts.recover()
@@ -256,7 +488,11 @@ export const makeNativeRelay = (options: {
 				| "inlineMcpResults"
 				| "noteLatestToolResultId"
 				| "noteTranscriptAppended"
-			>,
+			> & {
+				readonly token?: string
+				readonly initialState?: NativeLeaseState
+				readonly onStateChange?: (state: NativeLeaseState) => void | Promise<void>
+			},
 		) => {
 			if (admitted !== undefined) {
 				throw new Error("The native engine already has an admitted step.")
@@ -265,14 +501,21 @@ export const makeNativeRelay = (options: {
 			const tools = nativeToolAliases(lease.step.tools)
 			const offered = spec.offeredToolNames(lease.step.tools, tools)
 			const names = new Set(lease.step.tools.length === 0 ? [] : offered)
-			const token = crypto.randomUUID()
+			const token = lease.token ?? crypto.randomUUID()
 			let completed: RuntimeResponsePreview | undefined
 			let response: symbol | undefined
-			let ending: MeteredReplyEnding | undefined
-			let thinking: string | undefined
-			let credentialRejected = false
-			let imagesRejected = false
+			let ending: MeteredReplyEnding | undefined = lease.initialState?.ending
+			let thinking: string | undefined = lease.initialState?.thinking
+			let credentialRejected = lease.initialState?.credentialRejected === true
+			let imagesRejected = lease.initialState?.imagesRejected === true
 			let transcriptAppended = false
+			const snapshotState = (): NativeLeaseState => ({
+				...(ending === undefined ? {} : { ending }),
+				...(thinking === undefined ? {} : { thinking }),
+				...(credentialRejected ? { credentialRejected: true } : {}),
+				...(imagesRejected ? { imagesRejected: true } : {}),
+			})
+			const notifyState = () => lease.onStateChange?.(snapshotState())
 			const g2Native = lease.step.nativeTools === true
 			const disabledNativeTools =
 				g2Native &&
@@ -334,6 +577,7 @@ export const makeNativeRelay = (options: {
 								rejected: () => imagesRejected,
 								reject: () => {
 									imagesRejected = true
+									void Promise.resolve(notifyState()).catch(() => undefined)
 								},
 							},
 						}),
@@ -353,11 +597,13 @@ export const makeNativeRelay = (options: {
 				observed: lease.observed,
 				rejectedCredential: () => {
 					credentialRejected = true
+					void Promise.resolve(notifyState()).catch(() => undefined)
 				},
 				startResponse: () => {
 					const started = Symbol()
 					response = started
 					ending = undefined
+					void Promise.resolve(notifyState()).catch(() => undefined)
 					let text = ""
 					let full = false
 					return {
@@ -375,7 +621,9 @@ export const makeNativeRelay = (options: {
 								} else if (text !== "") {
 									thinking = appendThinking(thinking, text)
 								}
+								return notifyState()
 							}
+							return undefined
 						},
 					}
 				},
@@ -414,6 +662,7 @@ export const makeNativeRelay = (options: {
 				},
 			} satisfies Lease
 			admitted = current
+			notifyLeaseWaiters()
 			return {
 				token: current.token,
 				ending: () => ending,
@@ -426,22 +675,40 @@ export const makeNativeRelay = (options: {
 				close: () => {
 					if (admitted === current) {
 						admitted = undefined
+						notifyLeaseWaiters()
 					}
 				},
 			}
 		},
 		fetch: async (request: Request): Promise<Response> => {
-			const lease = admitted
 			const url = new URL(request.url)
+			if (url.origin !== NATIVE_RELAY_ORIGIN) {
+				return empty(404)
+			}
+			let lease = admitted
+			if (lease === undefined && options.onMissingLease !== undefined) {
+				const candidates = extractCandidateTokens(request, url)
+				if (candidates.length > 0) {
+					const persisted = readCurrentNativeActiveLease(storage.kv)
+					const matched =
+						persisted === undefined
+							? undefined
+							: candidates.find((candidate) => sameSecretToken(persisted.relayToken, candidate))
+					if (matched !== undefined) {
+						lease = await ensureLease(matched, request.signal)
+					}
+				}
+			}
 			const privateAntigravityPath =
 				lease?.step.harness === "antigravity" &&
 				url.pathname === `/model/${lease.token}/v1/chat/completions`
+			const bearer = extractBearerToken(request)
+			const bearerAuthorized =
+				lease !== undefined && bearer !== undefined && sameSecretToken(lease.token, bearer)
 			if (
-				url.origin !== NATIVE_RELAY_ORIGIN ||
 				lease === undefined ||
 				lease.signal.aborted ||
-				(!privateAntigravityPath &&
-					request.headers.get("authorization") !== `Bearer ${lease.token}`)
+				(!privateAntigravityPath && !bearerAuthorized)
 			) {
 				return empty(404)
 			}

@@ -34,6 +34,7 @@ export class Session extends DurableObject {
 				baseUrlOverrides: { openai: this.env.OPENAI_BASE_URL },
 			},
 			nativeStep: this.#native.step,
+			reattachNativeStep: this.#native.reattach,
 			...replyOnlyPorts,
 			...(this.#reportEnabled ? { workspace: reportWorkspace } : {}),
 		}),

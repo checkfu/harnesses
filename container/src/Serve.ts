@@ -14,6 +14,7 @@ import {
 	NATIVE_HARNESS_PORT,
 	NATIVE_RELAY_ORIGIN,
 } from "../../src/Protocol/NativeControl.ts"
+import { fetchIdempotentCallback } from "./RelayRetry.ts"
 import { createNativeStepServer } from "./StepServer.ts"
 import { remoteTranscript } from "./Transcript.ts"
 
@@ -161,17 +162,21 @@ const runStep = (
 }
 
 createNativeStepServer(controlToken, runStep, async (step, body, token, signal) => {
-	const receipt = await fetch(new URL("/step-receipt", NATIVE_RELAY_ORIGIN), {
-		method: "POST",
-		headers: {
-			authorization: `Bearer ${step.relayToken}`,
-			"content-type": "application/json",
-			[NATIVE_STEP_RECEIPT_HEADER]: token,
+	const receipt = await fetchIdempotentCallback(
+		new URL("/step-receipt", NATIVE_RELAY_ORIGIN),
+		{
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${step.relayToken}`,
+				"content-type": "application/json",
+				[NATIVE_STEP_RECEIPT_HEADER]: token,
+			},
+			body,
+			redirect: "error",
 		},
-		body,
-		redirect: "error",
 		signal,
-	})
+	)
+	await receipt.body?.cancel().catch(() => undefined)
 	if (receipt.status !== 204) {
 		throw new NativeEngineFailure({ reason: "engine_failure" })
 	}

@@ -13,6 +13,9 @@ export const NATIVE_STEP_PROTOCOL = 1
 export const NATIVE_FAILURE_HEADER = "x-checkfu-native-failure"
 export const NATIVE_STEP_RECEIPT_HEADER = "x-checkfu-native-step-receipt"
 export const NATIVE_STEP_RECEIPTS = "step-receipts"
+export const NATIVE_STEP_REATTACH = "step-reattach"
+export const NATIVE_STEP_ID_HEADER = "x-checkfu-native-step-id"
+export const NATIVE_REATTACH_HEADER = "x-checkfu-native-reattach"
 export const NATIVE_ANTIGRAVITY_LAZY_TOOLS = "antigravity-lazy-tools"
 export const NATIVE_ANTIGRAVITY_LAZY_HEADER = "x-checkfu-native-antigravity-lazy-tools"
 export const NATIVE_CODEX_USER_IMAGES = "codex-user-images"
@@ -30,6 +33,10 @@ export const NATIVE_USER_IMAGE_FEATURE = {
 } as const
 export const nativeStepReceiptToken = Symbol("native-step-receipt")
 export const isNativeStepReceiptToken = Schema.is(Schema.String.check(Schema.isUUID()))
+export const nativeStepId = Symbol("native-step-id")
+export const isNativeStepId = Schema.is(
+	Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u)),
+)
 
 export const NativeFailureReason = Schema.Literals([
 	"invalid_step",
@@ -207,6 +214,7 @@ export const NativeStepRequest = Schema.Union([
 export type NativeStepRequest = typeof NativeStepRequest.Type
 export type NativeStepDispatch = NativeStepRequest & {
 	readonly [nativeStepReceiptToken]?: string
+	readonly [nativeStepId]?: string
 }
 
 export const managedStepPrompt = (step: Pick<VendorStepRequest, "history" | "input" | "results">) =>

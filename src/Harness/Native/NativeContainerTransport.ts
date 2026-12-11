@@ -10,6 +10,8 @@ import {
 	NATIVE_ANTIGRAVITY_LAZY_HEADER,
 	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 	NATIVE_FAILURE_HEADER,
+	NATIVE_STEP_ID_HEADER,
+	NATIVE_STEP_REATTACH,
 	NATIVE_STEP_RECEIPT_HEADER,
 	NATIVE_STEP_RECEIPTS,
 	NATIVE_STEP_PROTOCOL,
@@ -20,6 +22,8 @@ import {
 	NativeStepRequest,
 	NativeStepWireRequest,
 	NativeStepWireResult,
+	isNativeStepId,
+	nativeStepId,
 	nativeStepReceiptToken,
 } from "../../Protocol/Native.ts"
 import type { NativeStepDispatch, NativeStepResult } from "../../Protocol/Native.ts"
@@ -45,6 +49,8 @@ export class NativeContainerUnavailable extends Data.TaggedError("NativeContaine
 const machineTokenKey = "native-machine-token"
 const machineIdleMs = 30_000
 const activeIdleMs = 180_000
+const reattachPollWaitMs = 60_000
+const abortRequestTimeoutMs = 5_000
 const limit = new TextEncoder()
 const encodeStep = Schema.encodeSync(Schema.fromJsonString(NativeStepRequest))
 const encodeWireStep = Schema.encodeSync(Schema.fromJsonString(NativeStepWireRequest))
@@ -61,6 +67,11 @@ export interface NativeContainer<E, R> {
 		NativeContainerUnavailable | NativeStepImagesUnsupported | E,
 		R
 	>
+	readonly reattach: (
+		stepId: string,
+		request: NativeStepDispatch,
+	) => Effect.Effect<NativeStepResult | "missing", NativeContainerUnavailable | E, R>
+	readonly abort: (stepId?: string) => Effect.Effect<void, E, R>
 }
 
 interface NativeMachine<E, R> {
@@ -108,39 +119,104 @@ export const makeNativeTransport = <E, R>(
 			return token
 		})
 
+		const negotiate = (token: string) =>
+			Effect.gen(function* () {
+				yield* machine.idle(activeIdleMs)
+				if (negotiated?.token === token) return negotiated
+				const response = yield* machine.capabilities(token)
+				if (response.status === 404) {
+					negotiated = { token, protocol: undefined, features: new Set() }
+					return negotiated
+				}
+				if (response.status !== 200) return yield* protocolUnavailable()
+
+				const body = yield* Effect.tryPromise({
+					try: (signal) => readNativeBody(response, signal, MAX_NATIVE_CAPABILITIES_BYTES),
+					catch: protocolUnavailable,
+				})
+				const capabilities = Option.getOrUndefined(decodeCapabilities(body))
+				if (capabilities === undefined) return yield* protocolUnavailable()
+				const [minimum, maximum] = capabilities.protocol
+				if (NATIVE_STEP_PROTOCOL < minimum || NATIVE_STEP_PROTOCOL > maximum) {
+					return yield* protocolUnavailable()
+				}
+				negotiated = {
+					token,
+					protocol: NATIVE_STEP_PROTOCOL,
+					features: new Set(capabilities.features),
+				}
+				return negotiated
+			})
+
 		const ready = Effect.gen(function* () {
 			const token = yield* controlToken
-			yield* machine.idle(activeIdleMs)
-			if (negotiated?.token === token) return negotiated
-			const response = yield* machine.capabilities(token)
-			if (response.status === 404) {
-				negotiated = { token, protocol: undefined, features: new Set() }
-				return negotiated
-			}
-			if (response.status !== 200) return yield* protocolUnavailable()
-
-			const body = yield* Effect.tryPromise({
-				try: (signal) => readNativeBody(response, signal, MAX_NATIVE_CAPABILITIES_BYTES),
-				catch: protocolUnavailable,
-			})
-			const capabilities = Option.getOrUndefined(decodeCapabilities(body))
-			if (capabilities === undefined) return yield* protocolUnavailable()
-			const [minimum, maximum] = capabilities.protocol
-			if (NATIVE_STEP_PROTOCOL < minimum || NATIVE_STEP_PROTOCOL > maximum) {
-				return yield* protocolUnavailable()
-			}
-			negotiated = {
-				token,
-				protocol: NATIVE_STEP_PROTOCOL,
-				features: new Set(capabilities.features),
-			}
-			return negotiated
+			return yield* negotiate(token)
 		}).pipe(Semaphore.withPermits(startup, 1))
 
-		const stop = Effect.sync(() => storage.kv.delete(machineTokenKey)).pipe(
-			Effect.andThen(machine.destroy()),
-			Semaphore.withPermits(startup, 1),
-		)
+		const readyExisting = Effect.gen(function* () {
+			const retained = storage.kv.get<string>(machineTokenKey)
+			const running = yield* machine.running
+			if (!running || retained === undefined) {
+				return undefined
+			}
+			return yield* negotiate(retained)
+		}).pipe(Semaphore.withPermits(startup, 1))
+
+		const notifyAbort = (stepId?: string) =>
+			Effect.gen(function* () {
+				const retained = storage.kv.get<string>(machineTokenKey)
+				const container = machine.container()
+				if (retained === undefined || container === undefined) {
+					return
+				}
+				const url =
+					stepId === undefined || !isNativeStepId(stepId)
+						? "http://engine/abort"
+						: `http://engine/abort?stepId=${encodeURIComponent(stepId)}`
+				yield* Effect.tryPromise({
+					try: async () => {
+						const res = (await container.getTcpPort(NATIVE_HARNESS_PORT).fetch(url, {
+							method: "POST",
+							headers: { authorization: `Bearer ${retained}` },
+							redirect: "manual",
+							signal: AbortSignal.timeout(abortRequestTimeoutMs) as unknown as WorkerdAbortSignal,
+						})) as unknown as Response
+						await res.body?.cancel().catch(() => undefined)
+					},
+					catch: () => undefined,
+				}).pipe(Effect.ignore)
+			})
+
+		const stop = (stepId?: string) =>
+			Effect.gen(function* () {
+				const running = yield* machine.running
+				if (running) {
+					yield* Effect.ignore(notifyAbort(stepId))
+				}
+				negotiated = undefined
+				storage.kv.delete(machineTokenKey)
+				if (running) {
+					yield* machine.destroy()
+				}
+			}).pipe(Semaphore.withPermits(startup, 1))
+
+		const decodeResponseResult = (
+			response: Response,
+			protocol: typeof NATIVE_STEP_PROTOCOL | undefined,
+		) =>
+			Effect.gen(function* () {
+				const text = yield* Effect.tryPromise({
+					try: () => response.text(),
+					catch: () => new NativeContainerUnavailable({ reason: "response_invalid" }),
+				})
+				const { protocol: echoedProtocol, ...result } = yield* decodeStep(text).pipe(
+					Effect.mapError(() => new NativeContainerUnavailable({ reason: "response_invalid" })),
+				)
+				if (echoedProtocol !== protocol) {
+					return yield* new NativeContainerUnavailable({ reason: "response_invalid" })
+				}
+				return result
+			})
 
 		return {
 			step: (request: NativeStepDispatch) =>
@@ -158,6 +234,7 @@ export const makeNativeTransport = <E, R>(
 					const receiptToken = features.has(NATIVE_STEP_RECEIPTS)
 						? request[nativeStepReceiptToken]
 						: undefined
+					const stepId = features.has(NATIVE_STEP_REATTACH) ? request[nativeStepId] : undefined
 					const lazyAntigravity =
 						step.harness === "antigravity" &&
 						features.has(NATIVE_ANTIGRAVITY_LAZY_TOOLS) &&
@@ -182,6 +259,7 @@ export const makeNativeTransport = <E, R>(
 									...(receiptToken === undefined
 										? {}
 										: { [NATIVE_STEP_RECEIPT_HEADER]: receiptToken }),
+									...(stepId === undefined ? {} : { [NATIVE_STEP_ID_HEADER]: stepId }),
 									...(lazyAntigravity ? { [NATIVE_ANTIGRAVITY_LAZY_HEADER]: "1" } : {}),
 								},
 								body,
@@ -200,20 +278,70 @@ export const makeNativeTransport = <E, R>(
 						})
 						return yield* new NativeContainerUnavailable({ reason: "step_refused" })
 					}
-					const text = yield* Effect.tryPromise({
-						try: () => response.text(),
-						catch: () => new NativeContainerUnavailable({ reason: "response_invalid" }),
-					})
-					const { protocol: echoedProtocol, ...result } = yield* decodeStep(text).pipe(
-						Effect.mapError(() => new NativeContainerUnavailable({ reason: "response_invalid" })),
-					)
-					if (echoedProtocol !== protocol) {
-						return yield* new NativeContainerUnavailable({ reason: "response_invalid" })
-					}
-					return result
+					return yield* decodeResponseResult(response, protocol)
 				}).pipe(
 					Effect.ensuring(Effect.ignore(machine.idle(machineIdleMs))),
-					Effect.onInterrupt(() => Effect.ignore(stop)),
+					Effect.onInterrupt(() => Effect.ignore(stop(request[nativeStepId]))),
 				),
+			reattach: (stepId: string, request: NativeStepDispatch) =>
+				Effect.gen(function* () {
+					if (!isNativeStepId(stepId)) {
+						return "missing" as const
+					}
+					const existing = yield* readyExisting
+					if (existing === undefined) {
+						return "missing" as const
+					}
+					const { token, protocol, features } = existing
+					if (!features.has(NATIVE_STEP_REATTACH)) {
+						return "missing" as const
+					}
+					const container = machine.container()
+					if (container === undefined) {
+						return "missing" as const
+					}
+					const pollUrl = `http://engine/step/${encodeURIComponent(stepId)}?wait_ms=${reattachPollWaitMs}`
+					return yield* Effect.gen(function* () {
+						for (;;) {
+							yield* Effect.ignore(machine.idle(activeIdleMs))
+							const response = yield* Effect.tryPromise({
+								try: async (signal) =>
+									(await container.getTcpPort(NATIVE_HARNESS_PORT).fetch(pollUrl, {
+										method: "GET",
+										headers: { authorization: `Bearer ${token}` },
+										redirect: "manual",
+										signal: signal as unknown as WorkerdAbortSignal,
+									})) as unknown as Response,
+								catch: () => new NativeContainerUnavailable({ reason: "step_refused" }),
+							})
+							if (response.status === 202) {
+								yield* Effect.tryPromise({
+									try: () => response.body?.cancel() ?? Promise.resolve(),
+									catch: () => undefined,
+								}).pipe(Effect.ignore)
+								continue
+							}
+							if (response.status === 404) {
+								yield* Effect.tryPromise({
+									try: () => response.body?.cancel() ?? Promise.resolve(),
+									catch: () => undefined,
+								}).pipe(Effect.ignore)
+								return "missing" as const
+							}
+							if (response.status !== 200) {
+								const reason = response.headers.get(NATIVE_FAILURE_HEADER)
+								yield* Effect.logWarning("Native engine step reattach failed", {
+									harness: request.harness,
+									step: request.results.length + 1,
+									status: response.status,
+									reason: Schema.is(NativeFailureReason)(reason) ? reason : "transport",
+								})
+								return yield* new NativeContainerUnavailable({ reason: "step_refused" })
+							}
+							return yield* decodeResponseResult(response, protocol)
+						}
+					}).pipe(Effect.ensuring(Effect.ignore(machine.idle(machineIdleMs))))
+				}).pipe(Effect.onInterrupt(() => Effect.ignore(stop(stepId)))),
+			abort: (stepId?: string) => stop(stepId),
 		}
 	}).pipe(Effect.provide(SecureRandom.layerWebCrypto))

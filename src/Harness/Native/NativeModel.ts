@@ -73,7 +73,7 @@ export interface NativeModelScope {
 	readonly rejectedCredential?: () => void
 	readonly startResponse?: () => {
 		readonly reasoning: (text: string) => void
-		readonly complete: (ending: MeteredReplyEnding) => void
+		readonly complete: (ending: MeteredReplyEnding) => void | Promise<void>
 	}
 	readonly startPreview?: () =>
 		| (RuntimeResponsePreview & { readonly complete: () => void })
@@ -945,8 +945,8 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 								}
 							}
 						},
-						complete: (ending) => {
-							response?.complete(ending)
+						complete: async (ending) => {
+							await response?.complete(ending)
 							if (ending.type !== "refusal") {
 								previews?.complete()
 							}

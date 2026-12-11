@@ -6,6 +6,7 @@ import {
 	ReportedTools,
 } from "../Harness/AlternateTurns.ts"
 import { OpenCodeProviderTerminal } from "../Harness/OpenCodeRequestUsage.ts"
+import { NativeActiveLease } from "../Harness/Native/NativeRelay.ts"
 import { ObservedToolLedgerSnapshot } from "../Harness/Native/ObservedTools.ts"
 import { NativeWaitRecord } from "../Harness/Native/WaitOrchestrator.ts"
 import { HarnessActionRow } from "../Harness/ToolActions.ts"
@@ -36,6 +37,8 @@ const harnessRecords = {
 	"mcp-errors": McpTurnErrors,
 	"mcp-turn": McpTurnAdmission,
 	"model-binding": ModelBinding,
+	"native-active-lease": NativeActiveLease,
+	"native-active-lease-current": Schema.String,
 	"native-antigravity-session": Schema.String,
 	"native-claude-session": Schema.String,
 	"native-codex-thread": Schema.String,
