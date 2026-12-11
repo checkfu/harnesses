@@ -11,6 +11,7 @@ export { MAX_HARNESS_TOOL_IMAGE_CHARS } from "../Protocol/ImageInput.ts"
 export type HarnessToolDeclaration = WorkspaceTool & {
 	readonly outputSchema?: Schema.JsonObject
 	readonly structuredOutputOptional?: true
+	readonly readOnlyHint?: boolean
 }
 export type HarnessToolResult = WorkspaceToolResult & { readonly structuredOutput?: Schema.Json }
 

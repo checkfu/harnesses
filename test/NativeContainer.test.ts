@@ -30,6 +30,7 @@ import {
 	NATIVE_MANAGED_USER_IMAGES,
 	NATIVE_CLAUDE_G2,
 	NATIVE_CLAUDE_USER_IMAGES,
+	NATIVE_PARALLEL_TOOL_PAUSES,
 	NativeStepRequest,
 	NativeStepResult,
 	nativeStepId,
@@ -252,6 +253,7 @@ it("lets the strict legacy Worker run a tool and reply on the new container", as
 			NATIVE_CODEX_G2,
 			NATIVE_GROK_G2,
 			NATIVE_ANTIGRAVITY_G2,
+			NATIVE_PARALLEL_TOOL_PAUSES,
 			NATIVE_STEP_REATTACH,
 			NATIVE_STEP_RECEIPTS,
 		],
@@ -786,4 +788,62 @@ it("returns missing on reattach without starting a container when stopped, missi
 	await adapter.abort(stepId)
 	expect(events).toEqual([`POST http://engine/abort?stepId=${stepId}`, "destroy"])
 	expect(storage.has("native-machine-token")).toBe(false)
+})
+
+it("strips readOnlyHint for older containers and collapses batched tool_calls for strict legacy Workers", async () => {
+	const receivedBodies: Array<Schema.JsonObject> = []
+	const oldContainer = await listen(
+		createServer((incoming, outgoing) => {
+			void (async () => {
+				if (incoming.headers.authorization !== authorization) {
+					outgoing.writeHead(401).end()
+					return
+				}
+				if (incoming.method === "GET" && incoming.url === "/capabilities") {
+					outgoing.end(JSON.stringify({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] }))
+					return
+				}
+				if (incoming.method === "POST" && incoming.url === "/step") {
+					incoming.setEncoding("utf8")
+					let body = ""
+					for await (const chunk of incoming) {
+						body += chunk
+					}
+					receivedBodies.push(JSON.parse(body) as Schema.JsonObject)
+					outgoing.end(JSON.stringify({ ...reply, protocol: 1 }))
+					return
+				}
+				outgoing.writeHead(404).end()
+			})()
+		}),
+	)
+	const { native } = await makeWorker(oldContainer)
+	const withReadOnly = {
+		...request,
+		tools: [{ name: "lookup", description: "Find an order.", parameters: {}, readOnlyHint: true }],
+	} satisfies NativeStepRequest
+	expect(await run(native.step(withReadOnly))).toEqual(reply)
+	expect(receivedBodies).toHaveLength(1)
+	expect(receivedBodies[0]?.["tools"]).toEqual([
+		{ name: "lookup", description: "Find an order.", parameters: {} },
+	])
+
+	// Strict legacy Worker (no protocol version header) receives first tool_call from a batched pause.
+	const batchedServer = await listen(
+		createNativeStepServer(controlToken, async () => ({
+			type: "tool_calls",
+			calls: [
+				{ id: "call_1", name: "lookup", arguments: { order: 1 } },
+				{ id: "call_2", name: "lookup", arguments: { order: 2 } },
+			],
+		})),
+	)
+	const legacyResponse = await post(batchedServer, request)
+	expect(legacyResponse.status).toBe(200)
+	expect(legacyResult(await legacyResponse.text())).toEqual({
+		type: "tool_call",
+		id: "call_1",
+		name: "lookup",
+		arguments: { order: 1 },
+	})
 })

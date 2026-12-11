@@ -14,6 +14,7 @@ export const NATIVE_FAILURE_HEADER = "x-checkfu-native-failure"
 export const NATIVE_STEP_RECEIPT_HEADER = "x-checkfu-native-step-receipt"
 export const NATIVE_STEP_RECEIPTS = "step-receipts"
 export const NATIVE_STEP_REATTACH = "step-reattach"
+export const NATIVE_PARALLEL_TOOL_PAUSES = "parallel-tool-pauses"
 export const NATIVE_STEP_ID_HEADER = "x-checkfu-native-step-id"
 export const NATIVE_REATTACH_HEADER = "x-checkfu-native-reattach"
 export const NATIVE_ANTIGRAVITY_LAZY_TOOLS = "antigravity-lazy-tools"
@@ -99,6 +100,7 @@ export const NativeTool = Schema.Struct({
 	name: NonEmpty,
 	description: Schema.String,
 	parameters: Schema.JsonObject,
+	readOnlyHint: Schema.optionalKey(Schema.Boolean),
 })
 
 const ToolIdentifier = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/u))
@@ -230,6 +232,11 @@ export const managedStepPrompt = (step: Pick<VendorStepRequest, "history" | "inp
 		})),
 	})
 
+export const NativeToolCallItem = Schema.Struct({
+	...ToolCallFields,
+})
+export type NativeToolCallItem = typeof NativeToolCallItem.Type
+
 export const NativeToolCall = Schema.Struct({
 	type: Schema.Literal("tool_call"),
 	...ToolCallFields,
@@ -238,6 +245,15 @@ export const NativeToolCall = Schema.Struct({
 	grokSessionId: Schema.optionalKey(NonEmpty),
 	antigravityConversationId: Schema.optionalKey(NonEmpty),
 })
+export const NativeToolCalls = Schema.Struct({
+	type: Schema.Literal("tool_calls"),
+	calls: Schema.Array(NativeToolCallItem).check(Schema.isMinLength(1)),
+	observedTools: Schema.optionalKey(Schema.Array(NativeObservedTool)),
+	codexThreadId: Schema.optionalKey(NonEmpty),
+	grokSessionId: Schema.optionalKey(NonEmpty),
+	antigravityConversationId: Schema.optionalKey(NonEmpty),
+})
+export type NativeToolCalls = typeof NativeToolCalls.Type
 export const NativeStepResult = Schema.Union([
 	Schema.Struct({
 		type: Schema.Literal("reply"),
@@ -248,6 +264,7 @@ export const NativeStepResult = Schema.Union([
 		antigravityConversationId: Schema.optionalKey(NonEmpty),
 	}),
 	NativeToolCall,
+	NativeToolCalls,
 ])
 export type NativeStepResult = typeof NativeStepResult.Type
 

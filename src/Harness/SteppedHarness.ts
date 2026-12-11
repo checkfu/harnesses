@@ -4,7 +4,7 @@ import { CustomHarnessRequestV2, CustomHarnessToolResultV2 } from "../Protocol/C
 import type { CustomHarnessToolResult } from "../Protocol/CustomHarness.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
 import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
-import { NativeToolCall } from "../Protocol/Native.ts"
+import { NativeToolCall, NativeToolCalls } from "../Protocol/Native.ts"
 import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
 import * as Struct from "effect/Struct"
@@ -45,13 +45,22 @@ const ToolCallWithThinking = Schema.Struct({
 	...NativeToolCall.fields,
 	thinking: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_THINKING_TEXT_LENGTH))),
 })
+const ToolCallsWithThinking = Schema.Struct({
+	...NativeToolCalls.fields,
+	thinking: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MAX_THINKING_TEXT_LENGTH))),
+})
+const sameBatchReceipt = Schema.toEquivalence(ToolCallsWithThinking)
 
 export type StepToolResult = CustomHarnessToolResult
 export type StepRequest = Omit<CustomHarnessRequestV2, "version" | "images" | "tool_results"> & {
 	readonly tool_results: CustomHarnessRequestV2["tool_results"]
+	readonly readOnlyTools?: ReadonlyArray<string>
 }
 
-export type StepOutcome = typeof ToolCallWithThinking.Type | HarnessTurnOutcome
+export type StepOutcome =
+	| typeof ToolCallWithThinking.Type
+	| typeof ToolCallsWithThinking.Type
+	| HarnessTurnOutcome
 export const CustomStepProtocol = Schema.Struct({
 	version: Schema.Literal(2),
 	endpointDigest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
@@ -59,14 +68,19 @@ export const CustomStepProtocol = Schema.Struct({
 	historyScopeDigest: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u))),
 })
 export type CustomStepProtocol = typeof CustomStepProtocol.Type
-export const NativeStepReceipt = Schema.Union([ToolCallWithThinking, HarnessSettledTurn])
-export type NativeStepReceipt = typeof NativeStepReceipt.Type
+const NativeStepReceipt = Schema.Union([ToolCallWithThinking, HarnessSettledTurn])
+type NativeStepReceipt = typeof NativeStepReceipt.Type
+export type NativeStepReceiptOutcome = NativeStepReceipt | typeof ToolCallsWithThinking.Type
 const sameReceipt = Schema.toEquivalence(NativeStepReceipt)
 export const NativeStepCheckpoint = Schema.Struct({
 	id: Schema.String.check(Schema.isUUID()),
 	result: Schema.optionalKey(NativeStepReceipt),
 })
 type NativeStepCheckpoint = typeof NativeStepCheckpoint.Type
+interface NativeStepBatchCheckpoint {
+	readonly id: string
+	readonly result: typeof ToolCallsWithThinking.Type
+}
 
 type InlineStepToolOutcome =
 	| {
@@ -102,10 +116,10 @@ interface StepTransport {
 		turn: HarnessTurnRequest,
 		signal: AbortSignal,
 		segment: number,
-		receipt?: (outcome: NativeStepReceipt) => Promise<void>,
+		receipt?: (outcome: NativeStepReceiptOutcome) => Promise<void>,
 		protocol?: CustomStepProtocol,
 		inlineTool?: InlineStepToolExecutor,
-		onInlineContinuationDispatch?: (toolResultId: string) => void,
+		onInlineContinuationDispatch?: (toolResultIds: ReadonlyArray<string>) => void,
 		stepId?: string,
 	) => Promise<StepOutcome>
 	readonly reattach?: (
@@ -114,9 +128,9 @@ interface StepTransport {
 		turn: HarnessTurnRequest,
 		signal: AbortSignal,
 		segment: number,
-		receipt?: (outcome: NativeStepReceipt) => Promise<void>,
+		receipt?: (outcome: NativeStepReceiptOutcome) => Promise<void>,
 		inlineTool?: InlineStepToolExecutor,
-		onInlineContinuationDispatch?: (toolResultId: string) => void,
+		onInlineContinuationDispatch?: (toolResultIds: ReadonlyArray<string>) => void,
 	) => Promise<StepOutcome | "missing">
 	readonly toolResult: (
 		call: ToolCall,
@@ -128,6 +142,7 @@ interface StepTransport {
 
 type RawObject = WorkerObjectState
 type StepStorage = Pick<RawObject["storage"], "setAlarm" | "sync"> & {
+	readonly transactionSync?: RawObject["storage"]["transactionSync"]
 	readonly kv: Pick<RawObject["storage"]["kv"], "get" | "put">
 }
 
@@ -147,13 +162,22 @@ type ActiveCursor = (
 			readonly status: "sending"
 			readonly progress: StepProgress
 			readonly nativeReceipt?: NativeStepCheckpoint
+			readonly nativeBatchReceipt?: NativeStepBatchCheckpoint
+			readonly inFlightTools?: ReadonlyArray<ToolCall>
 	  }
-	| { readonly status: "tool"; readonly progress: StepProgress; readonly call: ToolCall }
+	| {
+			readonly status: "tool"
+			readonly progress: StepProgress
+			readonly call: ToolCall
+			readonly calls?: ReadonlyArray<ToolCall>
+	  }
 	| {
 			readonly status: "paused"
 			readonly progress: StepProgress
 			readonly call: ToolCall
 			readonly action: HarnessParkedCall
+			readonly calls?: ReadonlyArray<ToolCall>
+			readonly actions?: ReadonlyArray<HarnessParkedCall>
 	  }
 ) & { readonly thinking?: string }
 type Cursor = ActiveCursor | { readonly status: "started" } | Settled
@@ -217,8 +241,8 @@ const carriedThinking = (thinking: string | undefined) =>
 	thinking === undefined ? {} : { thinking }
 
 interface InlineStatus {
-	state: "idle" | "paused" | "tool_limit"
-	call: ToolCall | undefined
+	toolLimit: boolean
+	readonly pausedCalls: Array<ToolCall>
 }
 
 const requestOf = ({ prompt, results }: StepProgress): StepRequest => ({
@@ -247,6 +271,8 @@ export const openSteppedHarness = (
 		throw new Error("A session id is required.")
 	}
 	const { storage } = ctx
+	const atomic = <A>(fn: () => A): A =>
+		storage.transactionSync === undefined ? fn() : storage.transactionSync(fn)
 	const alarm = () => storage.setAlarm(Date.now() + RECOVERY_ALARM_DELAY_MS)
 	const fits = (progress: StepProgress) =>
 		encoder.encode(JSON.stringify(progress)).byteLength <= MAX_CURSOR_BYTES &&
@@ -403,6 +429,12 @@ export const openSteppedHarness = (
 					}
 					const declarations = await tools.list(request, signal)
 					assertActive()
+					const readOnlyTools =
+						transport.kind === "native"
+							? declarations
+									.filter((tool) => tool.readOnlyHint === true || tool.parallel === true)
+									.map(({ name }) => name)
+							: []
 					cursor = ready({
 						prompt: {
 							session_id: sessionId,
@@ -425,6 +457,7 @@ export const openSteppedHarness = (
 								description,
 								parameters: decodeJsonObject(parameters),
 							})),
+							...(readOnlyTools.length === 0 ? {} : { readOnlyTools }),
 						},
 						results: [],
 						...(protocol === undefined ? {} : { protocol }),
@@ -442,169 +475,276 @@ export const openSteppedHarness = (
 							const previousThinking: string | undefined = cursor.thinking
 							let response: StepOutcome
 							let outbound: StepRequest | undefined
-							const createStepExecution = (stepId: string | undefined) => {
+							const writeToolCursor = (
+								calls: ReadonlyArray<ToolCall>,
+								thinking: string | undefined,
+							): Cursor => {
+								const firstCall = calls[0]
+								if (firstCall === undefined) {
+									return ready(liveProgress, thinking)
+								}
+								return write({
+									status: "tool",
+									progress: liveProgress,
+									...carriedThinking(thinking),
+									call: firstCall,
+									...(calls.length > 1 ? { calls } : {}),
+								})
+							}
+							const createStepExecution = (
+								stepId: string | undefined,
+								initialInFlight: ReadonlyArray<ToolCall> = [],
+							) => {
+								const inFlightToolsMap = new Map<string, ToolCall>(
+									initialInFlight.map((call) => [call.id, call]),
+								)
+								const persistSendingCursor = () => {
+									if (stepId === undefined) {
+										return
+									}
+									atomic(() => {
+										const current = read()
+										if (current?.status === "settled") {
+											return
+										}
+										const existingReceipt =
+											current?.status === "sending" && current.nativeReceipt?.id === stepId
+												? current.nativeReceipt
+												: { id: stepId }
+										const existingBatch =
+											current?.status === "sending" && current.nativeBatchReceipt?.id === stepId
+												? current.nativeBatchReceipt
+												: undefined
+										const activeInFlight = [...inFlightToolsMap.values()]
+										write({
+											status: "sending",
+											progress: liveProgress,
+											...carriedThinking(previousThinking),
+											nativeReceipt: existingReceipt,
+											...(existingBatch === undefined ? {} : { nativeBatchReceipt: existingBatch }),
+											...(activeInFlight.length === 0 ? {} : { inFlightTools: activeInFlight }),
+										})
+									})
+								}
 								const record =
 									stepId === undefined
 										? undefined
-										: async (receipt: NativeStepReceipt) => {
+										: async (receipt: NativeStepReceiptOutcome) => {
 												assertActive()
-												const current = read()
-												if (current?.status !== "sending" || current.nativeReceipt?.id !== stepId) {
-													throw new Error("The native step lost its saved request.")
-												}
-												if (
-													current.nativeReceipt.result !== undefined &&
-													!sameReceipt(current.nativeReceipt.result, receipt)
-												) {
-													throw new Error("The native step returned a different receipt.")
-												}
-												if (current.nativeReceipt.result === undefined) {
-													write({ ...current, nativeReceipt: { id: stepId, result: receipt } })
-												}
+												atomic(() => {
+													const current = read()
+													if (
+														current?.status !== "sending" ||
+														current.nativeReceipt?.id !== stepId
+													) {
+														throw new Error("The native step lost its saved request.")
+													}
+													if ("type" in receipt && receipt.type === "tool_calls") {
+														if (current.nativeReceipt.result !== undefined) {
+															throw new Error("The native step returned a different receipt.")
+														}
+														if (
+															current.nativeBatchReceipt !== undefined &&
+															!sameBatchReceipt(current.nativeBatchReceipt.result, receipt)
+														) {
+															throw new Error("The native step returned a different receipt.")
+														}
+														if (current.nativeBatchReceipt === undefined) {
+															write({
+																...current,
+																nativeBatchReceipt: { id: stepId, result: receipt },
+															})
+														}
+														return
+													}
+													if (current.nativeBatchReceipt !== undefined) {
+														throw new Error("The native step returned a different receipt.")
+													}
+													if (
+														current.nativeReceipt.result !== undefined &&
+														!sameReceipt(current.nativeReceipt.result, receipt)
+													) {
+														throw new Error("The native step returned a different receipt.")
+													}
+													if (current.nativeReceipt.result === undefined) {
+														write({ ...current, nativeReceipt: { id: stepId, result: receipt } })
+													}
+												})
 												await storage.sync()
 											}
-								const initialResultCount = liveProgress.results.length
+								const inStepResultIds = new Set<string>()
 								const dispatchedToolResults = new Set<string>()
-								let inlineChain: Promise<unknown> = Promise.resolve()
-								const inlineStatus: InlineStatus = { state: "idle", call: undefined }
+								const inFlightInline = new Map<
+									string,
+									{ readonly call: ToolCall; readonly promise: Promise<InlineStepToolOutcome> }
+								>()
+								const inlineStatus: InlineStatus = { toolLimit: false, pausedCalls: [] }
 								const inlineTool: InlineStepToolExecutor | undefined =
 									stepId === undefined
 										? undefined
 										: (call, callSignal) => {
-												const runInline = async (): Promise<InlineStepToolOutcome> => {
-													assertActive()
-													callSignal.throwIfAborted()
-													const existing = liveProgress.results.find(
-														({ wire }) => wire.id === call.id,
+												assertActive()
+												callSignal.throwIfAborted()
+												const existing = liveProgress.results.find(
+													({ wire }) => wire.id === call.id,
+												)
+												if (existing !== undefined) {
+													if (
+														existing.wire.name === call.name &&
+														Equal.equals(existing.wire.arguments, call.arguments)
+													) {
+														return Promise.resolve({
+															kind: "result",
+															wire: existing.wire,
+															result: {
+																content: [{ type: "text", text: existing.wire.text }],
+																isError: existing.wire.is_error,
+															},
+															...(existing.wire.truncated === undefined
+																? {}
+																: { truncated: existing.wire.truncated }),
+														})
+													}
+													return Promise.reject(
+														new Error(
+															"The harness requested an unavailable or repeated tool call.",
+														),
 													)
-													if (existing !== undefined) {
-														if (
-															existing.wire.name === call.name &&
-															Equal.equals(existing.wire.arguments, call.arguments)
-														) {
-															return {
-																kind: "result",
-																wire: existing.wire,
-																result: {
-																	content: [{ type: "text", text: existing.wire.text }],
-																	isError: existing.wire.is_error,
-																},
-																...(existing.wire.truncated === undefined
-																	? {}
-																	: { truncated: existing.wire.truncated }),
+												}
+												const activeCall = inFlightInline.get(call.id)
+												if (activeCall !== undefined) {
+													if (
+														activeCall.call.name === call.name &&
+														Equal.equals(activeCall.call.arguments, call.arguments)
+													) {
+														return activeCall.promise
+													}
+													return Promise.reject(
+														new Error(
+															"The harness requested an unavailable or repeated tool call.",
+														),
+													)
+												}
+												if (
+													toolLimitReached() ||
+													liveProgress.results.length +
+														inFlightInline.size +
+														inlineStatus.pausedCalls.length >=
+														transport.maximumCalls
+												) {
+													inlineStatus.toolLimit = true
+													return Promise.resolve({ kind: "tool_limit" })
+												}
+												if (!liveProgress.prompt.tools.some(({ name }) => name === call.name)) {
+													return Promise.reject(
+														new Error(
+															"The harness requested an unavailable or repeated tool call.",
+														),
+													)
+												}
+												const runInline = async (): Promise<InlineStepToolOutcome> => {
+													try {
+														await alarm()
+														assertActive()
+														inFlightToolsMap.set(call.id, call)
+														persistSendingCursor()
+														await storage.sync()
+														assertActive()
+														const legacyDiscovery = legacyDiscoveryForStepCall(
+															liveProgress.prompt.tools,
+															call.name,
+														)
+														// Pass the turn abort signal (not the container HTTP request signal)
+														// so a transient container disconnect does not abort an in-flight
+														// durable MCP call owned by the Durable Object.
+														const resolution = await tools.call(
+															request,
+															{
+																id: call.id,
+																name: call.name,
+																arguments: call.arguments,
+																...(legacyDiscovery === undefined ? {} : { legacyDiscovery }),
+															},
+															signal,
+														)
+														assertActive()
+														inFlightToolsMap.delete(call.id)
+														if (toolLimitReached()) {
+															inlineStatus.toolLimit = true
+															persistSendingCursor()
+															await storage.sync()
+															return { kind: "tool_limit" }
+														}
+														if (resolution.kind === "paused") {
+															if (!inlineStatus.pausedCalls.some((c) => c.id === call.id)) {
+																inlineStatus.pausedCalls.push(call)
+															}
+															persistSendingCursor()
+															await storage.sync()
+															return { kind: "paused" }
+														}
+														const wire = transport.toolResult(
+															call,
+															resolution.result,
+															resolution.truncated,
+															liveProgress.protocol,
+														)
+														if (!liveProgress.results.some((entry) => entry.wire.id === wire.id)) {
+															liveProgress = {
+																...liveProgress,
+																results: [...liveProgress.results, { wire }],
 															}
 														}
-														throw new Error(
-															"The harness requested an unavailable or repeated tool call.",
-														)
-													}
-													if (
-														toolLimitReached() ||
-														liveProgress.results.length >= transport.maximumCalls
-													) {
-														inlineStatus.state = "tool_limit"
-														return { kind: "tool_limit" }
-													}
-													if (!liveProgress.prompt.tools.some(({ name }) => name === call.name)) {
-														throw new Error(
-															"The harness requested an unavailable or repeated tool call.",
-														)
-													}
-													await alarm()
-													assertActive()
-													inlineStatus.state = "idle"
-													write({
-														status: "tool",
-														progress: liveProgress,
-														...carriedThinking(previousThinking),
-														call,
-													})
-													await storage.sync()
-													assertActive()
-													const legacyDiscovery = legacyDiscoveryForStepCall(
-														liveProgress.prompt.tools,
-														call.name,
-													)
-													// Pass the turn abort signal (not the container HTTP request signal)
-													// so a transient container disconnect does not abort an in-flight
-													// durable MCP call owned by the Durable Object.
-													const resolution = await tools.call(
-														request,
-														{
-															id: call.id,
-															name: call.name,
-															arguments: call.arguments,
-															...(legacyDiscovery === undefined ? {} : { legacyDiscovery }),
-														},
-														signal,
-													)
-													assertActive()
-													if (toolLimitReached()) {
-														inlineStatus.state = "tool_limit"
-														write({
-															status: "sending",
-															progress: liveProgress,
-															...carriedThinking(previousThinking),
-															nativeReceipt: { id: stepId },
-														})
+														inStepResultIds.add(call.id)
+														persistSendingCursor()
 														await storage.sync()
-														return { kind: "tool_limit" }
-													}
-													if (resolution.kind === "paused") {
-														inlineStatus.call = call
-														inlineStatus.state = "paused"
-														write({
-															status: "sending",
-															progress: liveProgress,
-															...carriedThinking(previousThinking),
-															nativeReceipt: { id: stepId },
-														})
-														await storage.sync()
-														return { kind: "paused" }
-													}
-													const wire = transport.toolResult(
-														call,
-														resolution.result,
-														resolution.truncated,
-														liveProgress.protocol,
-													)
-													liveProgress = {
-														...liveProgress,
-														results: [...liveProgress.results, { wire }],
-													}
-													write({
-														status: "sending",
-														progress: liveProgress,
-														...carriedThinking(previousThinking),
-														nativeReceipt: { id: stepId },
-													})
-													await storage.sync()
-													return {
-														kind: "result",
-														wire,
-														result: resolution.result,
-														...(resolution.truncated === undefined
-															? {}
-															: { truncated: resolution.truncated }),
+														return {
+															kind: "result",
+															wire,
+															result: resolution.result,
+															...(resolution.truncated === undefined
+																? {}
+																: { truncated: resolution.truncated }),
+														}
+													} finally {
+														inFlightInline.delete(call.id)
 													}
 												}
-												const next = inlineChain.then(runInline, runInline)
-												inlineChain = next.then(
-													() => undefined,
-													() => undefined,
-												)
-												return next
+												const promise = runInline()
+												inFlightInline.set(call.id, { call, promise })
+												return promise
 											}
+								const pendingCalls = (): ReadonlyArray<ToolCall> => {
+									const seen = new Set(liveProgress.results.map(({ wire }) => wire.id))
+									const merged: Array<ToolCall> = []
+									for (const call of [...inlineStatus.pausedCalls, ...inFlightToolsMap.values()]) {
+										if (seen.has(call.id)) {
+											continue
+										}
+										seen.add(call.id)
+										merged.push(call)
+									}
+									return merged
+								}
 								return {
 									record,
 									inlineTool,
-									onDispatch: (id: string) => {
-										dispatchedToolResults.add(id)
+									onDispatch: (ids: ReadonlyArray<string>) => {
+										for (const id of ids) {
+											dispatchedToolResults.add(id)
+										}
 									},
 									drain: async () => {
-										await inlineChain
+										while (inFlightInline.size > 0) {
+											await Promise.allSettled(
+												[...inFlightInline.values()].map(({ promise }) => promise),
+											)
+										}
 										assertActive()
 									},
+									pendingCalls,
+									hasUndispatchedResult: (): boolean =>
+										[...inStepResultIds].some((id) => !dispatchedToolResults.has(id)),
 									resolveUnavailable: (
 										candidate: StepOutcome,
 									): HarnessTurnOutcome | Cursor | undefined => {
@@ -614,23 +754,15 @@ export const openSteppedHarness = (
 											candidate.error._tag === "TurnFailed" &&
 											candidate.error.error_type === "native_harness_unavailable"
 										) {
-											if (inlineStatus.state === "tool_limit" || toolLimitReached()) {
+											if (inlineStatus.toolLimit || toolLimitReached()) {
 												return finish(toolLimitFailure())
 											}
-											if (inlineStatus.state === "paused" && inlineStatus.call !== undefined) {
-												return write({
-													status: "tool",
-													progress: liveProgress,
-													...carriedThinking(previousThinking),
-													call: inlineStatus.call,
-												})
+											const pending = pendingCalls()
+											if (pending.length > 0) {
+												return writeToolCursor(pending, previousThinking)
 											}
-											if (liveProgress.results.length > initialResultCount) {
-												const latestResult = liveProgress.results.at(-1)
-												if (
-													latestResult !== undefined &&
-													dispatchedToolResults.has(latestResult.wire.id)
-												) {
+											if (inStepResultIds.size > 0) {
+												if (![...inStepResultIds].some((id) => !dispatchedToolResults.has(id))) {
 													return finish(interruptedTurn)
 												}
 												return ready(liveProgress, previousThinking)
@@ -645,6 +777,9 @@ export const openSteppedHarness = (
 								if (cursor.nativeReceipt?.result !== undefined) {
 									response = cursor.nativeReceipt.result
 									logInfo("Recovered a recorded native step completion.")
+								} else if (cursor.nativeBatchReceipt !== undefined) {
+									response = cursor.nativeBatchReceipt.result
+									logInfo("Recovered a recorded native step completion.")
 								} else if (
 									transport.reattach !== undefined &&
 									cursor.nativeReceipt?.id !== undefined
@@ -655,7 +790,7 @@ export const openSteppedHarness = (
 									const step = await projectStep(liveProgress, request, signal)
 									outbound = step
 									assertActive()
-									const execution = createStepExecution(stepId)
+									const execution = createStepExecution(stepId, cursor.inFlightTools ?? [])
 									const reattached = await transport.reattach(
 										stepId,
 										step,
@@ -680,22 +815,23 @@ export const openSteppedHarness = (
 											response = afterInline.nativeReceipt.result
 											logInfo("Recovered a recorded native step completion.")
 										} else if (
-											execution.inlineStatus.state === "tool_limit" ||
-											toolLimitReached()
+											afterInline?.status === "sending" &&
+											afterInline.nativeBatchReceipt !== undefined
 										) {
+											response = afterInline.nativeBatchReceipt.result
+											logInfo("Recovered a recorded native step completion.")
+										} else if (execution.inlineStatus.toolLimit || toolLimitReached()) {
 											return finish(toolLimitFailure())
-										} else if (
-											execution.inlineStatus.state === "paused" &&
-											execution.inlineStatus.call !== undefined
-										) {
-											cursor = write({
-												status: "tool",
-												progress: liveProgress,
-												...carriedThinking(previousThinking),
-												call: execution.inlineStatus.call,
-											})
-											break
 										} else {
+											const pending = execution.pendingCalls()
+											if (pending.length > 0) {
+												cursor = writeToolCursor(pending, previousThinking)
+												break
+											}
+											if (execution.hasUndispatchedResult()) {
+												cursor = ready(liveProgress, previousThinking)
+												break
+											}
 											return finish(interruptedTurn)
 										}
 									} else {
@@ -709,6 +845,15 @@ export const openSteppedHarness = (
 										}
 										response = reattached
 									}
+								} else if (cursor.inFlightTools !== undefined && cursor.inFlightTools.length > 0) {
+									const remaining: ReadonlyArray<ToolCall> = cursor.inFlightTools.filter(
+										(call) => !liveProgress.results.some(({ wire }) => wire.id === call.id),
+									)
+									cursor =
+										remaining.length > 0
+											? writeToolCursor(remaining, previousThinking)
+											: ready(liveProgress, previousThinking)
+									break
 								} else {
 									return finish(interruptedTurn)
 								}
@@ -777,13 +922,24 @@ export const openSteppedHarness = (
 								}
 								return finish(response, scope, outbound)
 							}
-							if (liveProgress.results.length >= transport.maximumCalls) {
-								return finish(toolLimitFailure())
-							}
-							if (
-								!liveProgress.prompt.tools.some(({ name }) => name === response.name) ||
-								liveProgress.results.some(({ wire }) => wire.id === response.id)
-							) {
+							const incomingThinking = response.thinking
+							const rawCalls: ReadonlyArray<ToolCall> =
+								response.type === "tool_calls"
+									? response.calls.map((c) => ({
+											type: "tool_call" as const,
+											id: c.id,
+											name: c.name,
+											arguments: c.arguments,
+										}))
+									: [
+											{
+												type: "tool_call" as const,
+												id: response.id,
+												name: response.name,
+												arguments: response.arguments,
+											},
+										]
+							if (rawCalls.length === 0) {
 								return finish(
 									error(
 										"tool_denied",
@@ -791,71 +947,154 @@ export const openSteppedHarness = (
 									),
 								)
 							}
-							const { thinking, ...call }: typeof ToolCallWithThinking.Type = response
-							cursor = write({
-								status: "tool",
-								progress: liveProgress,
-								...carriedThinking(combineThinking(previousThinking, thinking)),
-								call,
-							})
+							const seenBatchIds = new Set<string>()
+							const pendingCalls: Array<ToolCall> = []
+							for (const call of rawCalls) {
+								if (
+									seenBatchIds.has(call.id) ||
+									!liveProgress.prompt.tools.some(({ name }) => name === call.name)
+								) {
+									return finish(
+										error(
+											"tool_denied",
+											"The harness requested an unavailable or repeated tool call.",
+										),
+									)
+								}
+								seenBatchIds.add(call.id)
+								const existing = liveProgress.results.find(({ wire }) => wire.id === call.id)
+								if (existing !== undefined) {
+									if (
+										response.type === "tool_calls" &&
+										existing.wire.name === call.name &&
+										Equal.equals(existing.wire.arguments, call.arguments)
+									) {
+										continue
+									}
+									return finish(
+										error(
+											"tool_denied",
+											"The harness requested an unavailable or repeated tool call.",
+										),
+									)
+								}
+								pendingCalls.push(call)
+							}
+							const nextThinking = combineThinking(previousThinking, incomingThinking)
+							if (pendingCalls.length === 0) {
+								cursor = ready(liveProgress, nextThinking)
+								break
+							}
+							if (liveProgress.results.length + pendingCalls.length > transport.maximumCalls) {
+								return finish(toolLimitFailure())
+							}
+							cursor = writeToolCursor(pendingCalls, nextThinking)
 							break
 						}
 						case "tool":
 						case "paused": {
-							const { call, progress } = cursor
+							const { progress } = cursor
 							const thinking: string | undefined = cursor.thinking
+							const pendingCalls: ReadonlyArray<ToolCall> =
+								cursor.calls !== undefined && cursor.calls.length > 0 ? cursor.calls : [cursor.call]
+							const priorActions = new Map<string, HarnessParkedCall>()
+							if (cursor.status === "paused") {
+								const savedActions =
+									cursor.actions !== undefined && cursor.actions.length > 0
+										? cursor.actions
+										: [cursor.action]
+								for (const action of savedActions) {
+									priorActions.set(action.tool_use_id, action)
+								}
+							}
 							await alarm()
 							await storage.sync()
 							assertActive()
-							const legacyDiscovery = legacyDiscoveryForStepCall(progress.prompt.tools, call.name)
-							const resolution = await tools.call(
-								request,
-								{
-									id: call.id,
-									name: call.name,
-									arguments: call.arguments,
-									...(legacyDiscovery === undefined ? {} : { legacyDiscovery }),
-								},
-								signal,
+							const outcomes = await Promise.all(
+								pendingCalls.map(async (call) => {
+									const legacyDiscovery = legacyDiscoveryForStepCall(
+										progress.prompt.tools,
+										call.name,
+									)
+									const resolution = await tools.call(
+										request,
+										{
+											id: call.id,
+											name: call.name,
+											arguments: call.arguments,
+											...(legacyDiscovery === undefined ? {} : { legacyDiscovery }),
+										},
+										signal,
+									)
+									return { call, resolution }
+								}),
 							)
 							assertActive()
 							if (toolLimitReached()) {
 								return finish(toolLimitFailure())
 							}
-							if (resolution.kind === "paused") {
-								const action = cursor.status === "paused" ? cursor.action : resolution.action
-								if (
-									action.tool_use_id !== resolution.action.tool_use_id ||
-									action.awaits !== resolution.action.awaits
-								) {
-									return finish(
-										error("action_changed", "The pending tool action could not be recovered."),
-									)
+							const completedResults: Array<{ readonly wire: StepToolResult }> = []
+							const stillPausedCalls: Array<ToolCall> = []
+							const stillPausedActions: Array<HarnessParkedCall> = []
+							for (const { call, resolution } of outcomes) {
+								if (resolution.kind === "paused") {
+									if (cursor.status === "paused") {
+										const prior =
+											priorActions.get(resolution.action.tool_use_id) ??
+											(pendingCalls.length === 1 ? cursor.action : undefined)
+										if (
+											prior === undefined ||
+											prior.tool_use_id !== resolution.action.tool_use_id ||
+											prior.awaits !== resolution.action.awaits
+										) {
+											return finish(
+												error("action_changed", "The pending tool action could not be recovered."),
+											)
+										}
+										stillPausedCalls.push(call)
+										stillPausedActions.push(prior)
+									} else {
+										stillPausedCalls.push(call)
+										stillPausedActions.push(resolution.action)
+									}
+								} else {
+									completedResults.push({
+										wire: transport.toolResult(
+											call,
+											resolution.result,
+											resolution.truncated,
+											progress.protocol,
+										),
+									})
 								}
-								write({ status: "paused", progress, call, action, ...carriedThinking(thinking) })
-								const paused = {
-									ok: "paused" as const,
-									calls: [action],
-								}
-								return paused
 							}
-							cursor = ready(
-								{
-									...progress,
-									results: [
-										...progress.results,
-										{
-											wire: transport.toolResult(
-												call,
-												resolution.result,
-												resolution.truncated,
-												progress.protocol,
-											),
-										},
-									],
-								},
-								thinking,
-							)
+							const nextProgress: StepProgress =
+								completedResults.length === 0
+									? progress
+									: { ...progress, results: [...progress.results, ...completedResults] }
+							const [firstCall] = stillPausedCalls
+							const [firstAction] = stillPausedActions
+							if (
+								stillPausedCalls.length > 0 &&
+								firstCall !== undefined &&
+								firstAction !== undefined
+							) {
+								write({
+									status: "paused",
+									progress: nextProgress,
+									call: firstCall,
+									action: firstAction,
+									...(stillPausedCalls.length > 1
+										? { calls: stillPausedCalls, actions: stillPausedActions }
+										: {}),
+									...carriedThinking(thinking),
+								})
+								return {
+									ok: "paused" as const,
+									calls: stillPausedActions,
+								}
+							}
+							cursor = ready(nextProgress, thinking)
 							break
 						}
 					}

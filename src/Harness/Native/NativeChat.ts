@@ -273,7 +273,7 @@ export const makeNativeChat = (
 			names.add(fn["name"])
 			return true
 		})
-		const allowParallel = scope.allowNativeTools === true
+		const allowParallel = scope.allowParallelTools ?? scope.allowNativeTools === true
 		const legacyLimit = isOutputTokenLimit(max_tokens) ? max_tokens : undefined
 		const outputField =
 			max_completion_tokens !== undefined

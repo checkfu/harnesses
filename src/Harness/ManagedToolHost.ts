@@ -11,6 +11,7 @@ import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import type { McpCallOutcome } from "../Pi/PiMcpTypes.ts"
 import type { HarnessTurnRequest, McpServerError, McpTurn } from "./TurnContract.ts"
 import type { WorkspaceTool } from "../Workspace/Tools.ts"
+import { REPLAY_SAFE_WORKSPACE_TOOLS } from "../Workspace/PiWorkspace.ts"
 import type { HarnessWorkspace } from "../Workspace/Host.ts"
 import type { ToolResultFile } from "../Workspace/ToolResultFiles.ts"
 import type { ConnectorCatalog, ConnectorDiscovery } from "./ConnectorCall.ts"
@@ -74,6 +75,7 @@ interface ManagedConnector extends ToolDisplay {
 	readonly outputSchema: Schema.JsonObject | undefined
 	readonly structuredOutputOptional?: true
 	readonly permission: "allow" | "ask"
+	readonly readOnlyHint?: true
 	readonly authorization?: ToolAuthorization | null
 	readonly scriptDiscoverable?: false
 	readonly execute: (
@@ -170,12 +172,16 @@ export const makeManagedToolHost = (options: {
 				continue
 			}
 			enabledConnectors.add(tool.server)
+			const readOnlyHint =
+				tool.permission === "allow" &&
+				(tool.readOnlyHint === true || tool.annotations?.read_only === true)
 			tools.set(tool.name, {
 				...(tool.scriptDiscoverable === false ? { scriptDiscoverable: false as const } : {}),
 				declaration: {
 					name: tool.name,
 					description: tool.description,
 					parameters: parametersOf(tool.parameters),
+					...(readOnlyHint ? { readOnlyHint: true } : {}),
 					...(tool.outputSchema === undefined
 						? {}
 						: {
@@ -246,7 +252,16 @@ export const makeManagedToolHost = (options: {
 			if (permission === null || (permission === "ask" && !includeApprovals)) {
 				return []
 			}
-			return [permission === "allow" && parallel === true ? { ...tool, parallel } : tool]
+			const readOnly =
+				permission === "allow" &&
+				(parallel === true || REPLAY_SAFE_WORKSPACE_TOOLS.has(tool.name) || tool.name === "glob")
+			return [
+				{
+					...tool,
+					...(permission === "allow" && parallel === true ? { parallel } : {}),
+					...(readOnly ? { readOnlyHint: true as const } : {}),
+				},
+			]
 		})
 
 	const list: HarnessToolHost["list"] = async (request, signal) => [

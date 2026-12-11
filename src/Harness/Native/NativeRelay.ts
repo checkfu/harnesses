@@ -27,6 +27,7 @@ import {
 	WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server"
 import * as Schema from "effect/Schema"
+import { harnessCapabilities } from "../Capabilities.ts"
 import type { ModelUsageRecorder } from "../../Pi/ModelUsageCalls.ts"
 import { makeModelReceiptCheckpoint } from "../ModelReceiptCheckpoint.ts"
 import type { ModelReceiptStorage } from "../ModelReceiptCheckpoint.ts"
@@ -200,9 +201,9 @@ interface Lease {
 			readonly isError: boolean
 		}
 	>
-	readonly noteLatestToolResultId: (id: string) => void
+	readonly noteInStepToolResultId: (id: string) => void
 	readonly noteTranscriptAppended: () => void
-	readonly onInlineContinuationDispatch?: (toolResultId: string) => void
+	readonly onInlineContinuationDispatch?: (toolResultIds: ReadonlyArray<string>) => void
 	readonly recordObservedTool?: (tool: NativeObservedTool) => void
 	readonly tools: ReturnType<typeof nativeToolAliases>
 }
@@ -288,10 +289,11 @@ const mcp = async (request: Request, lease: Lease, current: () => boolean) => {
 	}
 	const server = new Server({ name: "checkfu", version: "1" }, { capabilities: { tools: {} } })
 	server.setRequestHandler("tools/list", () => ({
-		tools: lease.tools.map(({ name, alias, description, parameters }) => ({
+		tools: lease.tools.map(({ name, alias, description, parameters, readOnlyHint }) => ({
 			name: alias,
 			description: `Checkfu tool ${name}. ${description}`,
 			inputSchema: { ...parameters, type: "object" },
+			...(readOnlyHint === true ? { annotations: { readOnlyHint: true } } : {}),
 		})),
 	}))
 	server.setRequestHandler("tools/call", ({ params }) => {
@@ -307,11 +309,10 @@ const mcp = async (request: Request, lease: Lease, current: () => boolean) => {
 				isError: inline.isError,
 			}
 		}
-		const result = lease.step.results.at(-1)
+		const result = lease.step.results.find((entry) => entry.id === callId)
 		if (
 			result === undefined ||
 			!lease.tools.some(({ alias, name }) => alias === params.name && name === result.name) ||
-			callId !== result.id ||
 			!Equal.equals(result.arguments, params.arguments ?? {})
 		) {
 			throw new ProtocolError(ProtocolErrorCode.InvalidParams, "No retained result for this call")
@@ -497,7 +498,7 @@ export const makeNativeRelay = (options: {
 				| "fetchModel"
 				| "tools"
 				| "inlineMcpResults"
-				| "noteLatestToolResultId"
+				| "noteInStepToolResultId"
 				| "noteTranscriptAppended"
 			> & {
 				readonly token?: string
@@ -536,8 +537,14 @@ export const makeNativeRelay = (options: {
 					: undefined
 			const deduplicateResumedHistory =
 				lease.step.harness === "claude-code" && lease.step.resumeNativeSession === true
+			const previousToolResultIds = new Set(lease.step.results.map(({ id }) => id))
 			const previousToolResultId = lease.step.results.at(-1)?.id
-			let latestToolResultId = previousToolResultId
+			let currentBatchResultIds = new Set<string>(
+				previousToolResultId === undefined ? [] : [previousToolResultId],
+			)
+			let batchDispatched = false
+			const allowParallelTools =
+				g2Native || harnessCapabilities[lease.step.harness].parallelTools === true
 			const stepResults =
 				lease.step.harness === "claude-code" && lease.step.results.length > 0
 					? lease.step.results.flatMap((result) => {
@@ -563,8 +570,9 @@ export const makeNativeRelay = (options: {
 				outputTokenLimit: lease.outputTokenLimit,
 				history: lease.step.history,
 				toolContent: lease.toolContent,
-				latestToolResultId: () => latestToolResultId,
+				inStepToolResultIds: () => new Set(currentBatchResultIds),
 				...(stepResults === undefined || stepResults.length === 0 ? {} : { stepResults }),
+				...(allowParallelTools ? { allowParallelTools: true } : {}),
 				...(g2Native
 					? {
 							allowNativeTools: true,
@@ -596,9 +604,11 @@ export const makeNativeRelay = (options: {
 				active: () => admitted?.token === token && !lease.signal.aborted,
 				signal: lease.signal,
 				checkpoint: receipts.checkpoint,
-				onDispatch: (toolResultId) => {
-					if (toolResultId !== undefined && toolResultId !== previousToolResultId) {
-						lease.onInlineContinuationDispatch?.(toolResultId)
+				onDispatchIds: (ids) => {
+					batchDispatched = true
+					const inlineIds = ids.filter((id) => !previousToolResultIds.has(id))
+					if (inlineIds.length > 0) {
+						lease.onInlineContinuationDispatch?.(inlineIds)
 					}
 				},
 				record: {
@@ -662,8 +672,19 @@ export const makeNativeRelay = (options: {
 				token,
 				tools,
 				inlineMcpResults: new Map(),
-				noteLatestToolResultId: (id: string) => {
-					latestToolResultId = id
+				noteInStepToolResultId: (id: string) => {
+					if (batchDispatched) {
+						currentBatchResultIds = new Set([id])
+						batchDispatched = false
+					} else {
+						if (
+							previousToolResultId !== undefined &&
+							currentBatchResultIds.has(previousToolResultId)
+						) {
+							currentBatchResultIds.delete(previousToolResultId)
+						}
+						currentBatchResultIds.add(id)
+					}
 				},
 				noteTranscriptAppended: () => {
 					transcriptAppended = true
@@ -793,7 +814,7 @@ export const makeNativeRelay = (options: {
 						return empty(404)
 					}
 					if (outcome.kind === "result") {
-						lease.noteLatestToolResultId(call.id)
+						lease.noteInStepToolResultId(call.id)
 						if (lease.step.harness === "claude-code") {
 							lease.inlineMcpResults.set(call.id, {
 								content: outcome.content ?? [{ type: "text", text: outcome.text }],

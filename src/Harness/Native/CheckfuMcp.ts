@@ -112,6 +112,7 @@ const memoryToolDeclarations = (): ReadonlyArray<HarnessToolDeclaration> => [
 	{
 		name: "memory_read",
 		description: "Read a live entry from the Agent's persistent Memory Store by key.",
+		readOnlyHint: true,
 		parameters: {
 			type: "object",
 			properties: { key: { type: "string", description: "Memory key to read." } },
@@ -136,6 +137,7 @@ const memoryToolDeclarations = (): ReadonlyArray<HarnessToolDeclaration> => [
 	{
 		name: "memory_list",
 		description: "List keys currently stored in the Agent's persistent Memory Store.",
+		readOnlyHint: true,
 		parameters: {
 			type: "object",
 			properties: {
@@ -160,6 +162,7 @@ const fileToolDeclarations = (): ReadonlyArray<HarnessToolDeclaration> => [
 	{
 		name: "read_upload",
 		description: "Read a bounded text slice from a Session upload.",
+		readOnlyHint: true,
 		parameters: {
 			type: "object",
 			properties: {
@@ -174,6 +177,7 @@ const fileToolDeclarations = (): ReadonlyArray<HarnessToolDeclaration> => [
 	{
 		name: "read_artifact",
 		description: "Read a bounded text slice from a saved Session artifact.",
+		readOnlyHint: true,
 		parameters: {
 			type: "object",
 			properties: {
@@ -391,6 +395,9 @@ export const createCheckfuMcpHandler = (options: CheckfuMcpOptions) => {
 						name: tool.name,
 						description: tool.description,
 						inputSchema: toInputSchema(tool.parameters),
+						...(tool.readOnlyHint === true || tool.parallel === true
+							? { annotations: { readOnlyHint: true } }
+							: {}),
 					})),
 				}
 			})

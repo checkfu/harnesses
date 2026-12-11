@@ -20,7 +20,7 @@ import type { StartRuntimePreview } from "../TurnPreviews.ts"
 import { openSteppedHarness } from "../SteppedHarness.ts"
 import type {
 	InlineStepToolExecutor,
-	NativeStepReceipt,
+	NativeStepReceiptOutcome,
 	StepOutcome,
 	StepRequest,
 	StepToolResult,
@@ -58,7 +58,7 @@ const zeroUsage = { input_tokens: 0, output_tokens: 0 }
 const outcomeOf = (
 	response: NativeStepResult | undefined,
 	lease: NativeLease,
-): NativeStepReceipt => {
+): NativeStepReceiptOutcome => {
 	if (lease.credentialRejected()) {
 		return rejectedModelCredential()
 	}
@@ -200,9 +200,9 @@ export const openNativeHarness = (options: {
 		turn: HarnessTurnRequest,
 		signal: AbortSignal,
 		segment: number,
-		recordReceipt: ((outcome: NativeStepReceipt) => Promise<void>) | undefined,
+		recordReceipt: ((outcome: NativeStepReceiptOutcome) => Promise<void>) | undefined,
 		inlineTool: InlineStepToolExecutor | undefined,
-		onInlineContinuationDispatch: ((toolResultId: string) => void) | undefined,
+		onInlineContinuationDispatch: ((toolResultIds: ReadonlyArray<string>) => void) | undefined,
 		mode:
 			| { readonly kind: "exchange"; readonly stepId: string | undefined }
 			| {
@@ -236,13 +236,18 @@ export const openNativeHarness = (options: {
 						builtinPermission(turn.builtins, name) !== "allow",
 				)
 			: []
-		const offeredTools = g2Enabled
+		const readOnlySet = new Set(prompt.readOnlyTools ?? [])
+		const filteredTools = g2Enabled
 			? prompt.tools.filter(
 					(tool) =>
 						!spec.nativeWorkspaceTools.has(tool.name) ||
 						builtinPermission(turn.builtins, tool.name) === "ask",
 				)
 			: prompt.tools
+		const offeredTools = filteredTools.map((tool) => ({
+			...tool,
+			...(readOnlySet.has(tool.name) ? { readOnlyHint: true } : {}),
+		}))
 		if (prompt.tool_results.length > 0) {
 			mutatedOperations.add(turn.operationId)
 		}
@@ -300,7 +305,7 @@ export const openNativeHarness = (options: {
 			})
 		}
 		signal.throwIfAborted()
-		let completion: NativeStepReceipt | undefined
+		let completion: NativeStepReceiptOutcome | undefined
 		const relayToken = mode.kind === "reattach" ? mode.savedLease.relayToken : crypto.randomUUID()
 		const receiptToken =
 			recordReceipt === undefined
@@ -453,6 +458,20 @@ export const openNativeHarness = (options: {
 				for (const tool of response.observedTools) {
 					recordObservedTool(tool)
 				}
+			}
+			const isBatchedPause =
+				response?.type === "tool_calls" ||
+				(response === undefined &&
+					completion !== undefined &&
+					"type" in completion &&
+					completion.type === "tool_calls")
+			if (options.harness === "claude-code" && isBatchedPause) {
+				// Claude Code's single deferred_tool_use cannot resume 2+ paused calls cleanly.
+				// Rotate the Claude transcript so Step 2 resumes cleanly via fallbackPrompt +
+				// grouped anthropicMessagesWithRecoveredResults without leaving orphaned
+				// hook_deferred_tool attachments in native_transcript for future turns.
+				closeTranscript(turn.operationId, true)
+				await storage.sync()
 			}
 			return response === undefined && completion !== undefined
 				? completion

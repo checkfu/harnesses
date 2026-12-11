@@ -1994,3 +1994,268 @@ it("preserves curated Anthropic context_management and cache_control while dropp
 		send.mockRestore()
 	}
 })
+
+it("projects Codex mcp__checkfu namespace cleanly, strips synthetic helper tools, restores namespace on SSE, and rejects unauthorized calls", async () => {
+	const allowedAlias = "cf0_mcp__orders__lookup"
+	const upstreamBodies: Array<Schema.JsonObject> = []
+	const makeOpenAiSse = (item: Readonly<Record<string, Schema.Json>>) =>
+		[
+			`event: response.created\ndata: ${JSON.stringify({ type: "response.created", response: { id: "resp_ns", status: "in_progress" } })}\n\n`,
+			`event: response.output_item.added\ndata: ${JSON.stringify({ type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress" } })}\n\n`,
+			`event: response.output_item.done\ndata: ${JSON.stringify({ type: "response.output_item.done", output_index: 0, item })}\n\n`,
+			`event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { id: "resp_ns", status: "completed", output: [item], usage: { input_tokens: 10, output_tokens: 5 } } })}\n\n`,
+		].join("")
+
+	const send = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+		upstreamBodies.push(JSON.parse(String(init?.body ?? "{}")) as Schema.JsonObject)
+		if (upstreamBodies.length === 1) {
+			return new Response(
+				makeOpenAiSse({
+					id: "fc_1",
+					type: "function_call",
+					call_id: "call_allowed",
+					name: allowedAlias,
+					arguments: '{"order":"42"}',
+					status: "completed",
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			)
+		}
+		// Second request returns an unauthorized synthetic helper tool -> must be rejected before bytes reach Codex!
+		return new Response(
+			makeOpenAiSse({
+				id: "fc_bad",
+				type: "function_call",
+				call_id: "call_bad",
+				name: "list_mcp_resources",
+				arguments: "{}",
+				status: "completed",
+			}),
+			{ headers: { "content-type": "text/event-stream" } },
+		)
+	})
+	try {
+		const relay = makeNativeModel(
+			{
+				format: "openai-responses",
+				provider: "openai",
+				model: "gpt-5.4",
+				endpoint: new URL("https://api.openai.com/v1/responses"),
+				headers: { authorization: "Bearer test" },
+			},
+			{
+				session: "sess_00000000000000000000000000000003",
+				turn: 1,
+				model: "gpt-5.4",
+				pricing: providerModelPrice("openai", "gpt-5.4"),
+				history: [],
+				names: new Set([allowedAlias]),
+				allowParallelTools: true,
+				active: () => true,
+				signal: AbortSignal.timeout(10_000),
+				record: { begin: async () => {}, settle: async () => {} },
+				checkpoint: async () => {},
+				observed: () => {},
+			},
+		)
+		const requestBody = {
+			model: "gpt-5.4",
+			stream: true,
+			input: [
+				{ role: "user", content: [{ type: "input_text", text: "Look up order 42." }] },
+				{
+					type: "function_call",
+					call_id: "call_prior",
+					namespace: "mcp__checkfu",
+					name: allowedAlias,
+					arguments: '{"order":"41"}',
+				},
+				{ type: "function_call_output", call_id: "call_prior", output: "Order 41 ok" },
+			],
+			tools: [
+				{ type: "function", name: "list_mcp_resources", parameters: { type: "object" } },
+				{ type: "function", name: "list_mcp_resource_templates", parameters: { type: "object" } },
+				{ type: "function", name: "read_mcp_resource", parameters: { type: "object" } },
+				{ type: "function", name: "request_user_input", parameters: { type: "object" } },
+				{ type: "function", name: "get_goal", parameters: { type: "object" } },
+				{ type: "function", name: "create_goal", parameters: { type: "object" } },
+				{ type: "function", name: "update_goal", parameters: { type: "object" } },
+				{
+					type: "namespace",
+					name: "mcp__checkfu",
+					description: "Checkfu MCP tools",
+					tools: [
+						{
+							type: "function",
+							name: allowedAlias,
+							description: "Lookup order",
+							parameters: { type: "object" },
+						},
+						{
+							type: "function",
+							name: "cf99_unadmitted",
+							description: "Should be stripped",
+							parameters: { type: "object" },
+						},
+					],
+				},
+				{
+					type: "namespace",
+					name: "mcp__untrusted",
+					description: "Untrusted server",
+					tools: [{ type: "function", name: allowedAlias, parameters: { type: "object" } }],
+				},
+			],
+		}
+		const first = await relay(
+			new Request("http://checkfu-native.internal/v1/responses", {
+				method: "POST",
+				body: JSON.stringify(requestBody),
+			}),
+		)
+		expect(first.status).toBe(200)
+		const sseText = await first.text()
+		// Outbound request: flattened to admitted top-level function only, synthetic tools & foreign namespace stripped,
+		// parallel_tool_calls not forced to false, and namespace stripped from input history.
+		expect(upstreamBodies[0]?.["parallel_tool_calls"]).toBeUndefined()
+		expect(upstreamBodies[0]?.["tools"]).toEqual([
+			{
+				type: "function",
+				name: allowedAlias,
+				description: "Lookup order",
+				parameters: { type: "object" },
+			},
+		])
+		const sentInput = upstreamBodies[0]?.["input"] as Array<Schema.JsonObject>
+		const sentPriorCall = sentInput.find((item) => item["call_id"] === "call_prior")
+		expect(sentPriorCall).toBeDefined()
+		expect(sentPriorCall?.["namespace"]).toBeUndefined()
+		// Inbound SSE: namespace="mcp__checkfu" restored on added, done, and completed frames.
+		const dataLines = sseText
+			.split("\n")
+			.filter((line) => line.startsWith("data: "))
+			.map((line) => JSON.parse(line.slice(6)) as Schema.JsonObject)
+		const added = dataLines.find((ev) => ev["type"] === "response.output_item.added")
+		const done = dataLines.find((ev) => ev["type"] === "response.output_item.done")
+		const completed = dataLines.find((ev) => ev["type"] === "response.completed")
+		expect((added?.["item"] as Schema.JsonObject)?.["namespace"]).toBe("mcp__checkfu")
+		expect((done?.["item"] as Schema.JsonObject)?.["namespace"]).toBe("mcp__checkfu")
+		expect(
+			(
+				(completed?.["response"] as Schema.JsonObject)?.["output"] as Array<Schema.JsonObject>
+			)?.[0]?.["namespace"],
+		).toBe("mcp__checkfu")
+
+		// Unauthorized tool call in SSE stream must reject the stream before Codex executes it.
+		const second = await relay(
+			new Request("http://checkfu-native.internal/v1/responses", {
+				method: "POST",
+				body: JSON.stringify(requestBody),
+			}),
+		)
+		expect(second.status).toBe(200)
+		await expect(second.text()).rejects.toThrow("outside the admitted tool catalog")
+	} finally {
+		send.mockRestore()
+	}
+})
+
+it("groups multiple recovered Claude stepResults into one assistant tool_use message and one user tool_result message", async () => {
+	const messagesModel = "claude-sonnet-4-6"
+	const received = [
+		'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_grp","type":"message","role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":0}}}\n\n',
+		'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+		'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Recovered both."}}\n\n',
+		'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+		'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n',
+		'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+	].join("")
+	const send = vi
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValueOnce(
+			new Response(received, { headers: { "content-type": "text/event-stream" } }),
+		)
+	try {
+		const relay = makeNativeModel(
+			{
+				format: "anthropic-messages",
+				provider: "anthropic",
+				model: messagesModel,
+				endpoint: new URL("https://api.anthropic.com/v1/messages"),
+				headers: { "x-api-key": "test" },
+			},
+			{
+				session: "sess_00000000000000000000000000000004",
+				turn: 1,
+				model: messagesModel,
+				pricing: providerModelPrice("anthropic", messagesModel),
+				history: [],
+				names: new Set(["mcp__checkfu__cf0_alpha", "mcp__checkfu__cf1_beta"]),
+				stepResults: [
+					{
+						id: "toolu_rec_1",
+						name: "mcp__checkfu__cf0_alpha",
+						arguments: { key: "a" },
+						text: "Result A",
+						isError: false,
+					},
+					{
+						id: "toolu_rec_2",
+						name: "mcp__checkfu__cf1_beta",
+						arguments: { key: "b" },
+						text: "Result B",
+						isError: true,
+					},
+				],
+				active: () => true,
+				signal: AbortSignal.timeout(10_000),
+				record: { begin: async () => {}, settle: async () => {} },
+				checkpoint: async () => {},
+				observed: () => {},
+			},
+		)
+		const reply = await relay(
+			new Request("http://checkfu-native.internal/v1/messages", {
+				method: "POST",
+				body: JSON.stringify({
+					model: messagesModel,
+					stream: true,
+					messages: [{ role: "user", content: "Run both." }],
+				}),
+			}),
+		)
+		expect(reply.status).toBe(200)
+		await reply.text()
+		const sentBody = JSON.parse(String(send.mock.calls[0]?.[1]?.body)) as {
+			messages: Array<{ role: string; content: unknown }>
+		}
+		expect(sentBody.messages).toHaveLength(3)
+		expect(sentBody.messages[0]).toEqual({ role: "user", content: "Run both." })
+		expect(sentBody.messages[1]).toEqual({
+			role: "assistant",
+			content: [
+				{
+					type: "tool_use",
+					id: "toolu_rec_1",
+					name: "mcp__checkfu__cf0_alpha",
+					input: { key: "a" },
+				},
+				{
+					type: "tool_use",
+					id: "toolu_rec_2",
+					name: "mcp__checkfu__cf1_beta",
+					input: { key: "b" },
+				},
+			],
+		})
+		expect(sentBody.messages[2]).toEqual({
+			role: "user",
+			content: [
+				{ type: "tool_result", tool_use_id: "toolu_rec_1", content: "Result A" },
+				{ type: "tool_result", tool_use_id: "toolu_rec_2", content: "Result B", is_error: true },
+			],
+		})
+	} finally {
+		send.mockRestore()
+	}
+})

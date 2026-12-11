@@ -184,13 +184,16 @@ const openAiResponsesSse = (payload, answer, thinking) => {
 			content: [{ type: "output_text", text: answer }],
 		})
 	} else {
-		output.push({
-			type: "function_call",
-			id: `fc_${answer.id}`,
-			call_id: answer.id,
-			name: findDeclaredToolName("codex", payload, answer.name),
-			arguments: JSON.stringify(answer.input),
-		})
+		const calls = Array.isArray(answer) ? answer : [answer]
+		for (const call of calls) {
+			output.push({
+				type: "function_call",
+				id: `fc_${call.id}`,
+				call_id: call.id,
+				name: findDeclaredToolName("codex", payload, call.name),
+				arguments: JSON.stringify(call.input),
+			})
+		}
 	}
 	const frames = [
 		...output.flatMap((item) => [
@@ -286,7 +289,12 @@ const respondForHarness = async (harness, request, decide) => {
 		const formatted =
 			typeof answer === "string"
 				? answer
-				: { ...answer, name: findDeclaredToolName("claude-code", payload, answer.name) }
+				: Array.isArray(answer)
+					? answer.map((call) => ({
+							...call,
+							name: findDeclaredToolName("claude-code", payload, call.name),
+						}))
+					: { ...answer, name: findDeclaredToolName("claude-code", payload, answer.name) }
 		return modelResponse(request, () => formatted, thinking)
 	}
 	const payload = await request.json()
@@ -321,6 +329,26 @@ export const makeSteppedConformance = () => {
 				}
 				if (raw.includes(followUpPrompt)) {
 					return { answer: followUp }
+				}
+				if (
+					harnessCapabilities[harness].parallelTools === true &&
+					!raw.includes(hostNoteResult("Vancouver")) &&
+					!raw.includes(hostNoteResult("Toronto"))
+				) {
+					return {
+						answer: [
+							{
+								id: "call_stepped_vancouver",
+								name: "read_host_note",
+								input: { note: "Vancouver" },
+							},
+							{
+								id: "call_stepped_toronto",
+								name: "read_host_note",
+								input: { note: "Toronto" },
+							},
+						],
+					}
 				}
 				if (!raw.includes(hostNoteResult("Vancouver"))) {
 					return {

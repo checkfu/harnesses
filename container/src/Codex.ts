@@ -1,22 +1,29 @@
 import { CodexAppServerClient } from "@jaminzhou/codex-app-server-client"
-import type { v2 } from "@jaminzhou/codex-app-server-client/protocol"
 import * as Schema from "effect/Schema"
+import { randomUUID } from "node:crypto"
+import { once } from "node:events"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { nativeToolAliases } from "../../src/Protocol/Native.ts"
-import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
+import type { NativeObservedTool, NativeToolCallItem } from "../../src/Protocol/Native.ts"
 import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
 import { forwardedHarnessEnv, linkHarnessSkills, runtimeCaEnv } from "./HarnessEnv.ts"
 import { executeInlineCheckfuTool } from "./InlineTool.ts"
 import { createObservedToolReporter, toObservedToolInput } from "./ObservedTools.ts"
+import { openStepMcp } from "./StepMcp.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const provider = "checkfu"
 const routeToken = "CHECKFU_CODEX_ROUTE_TOKEN"
+const mcpRouteToken = "CHECKFU_CODEX_MCP_TOKEN"
+const codexCheckfuNamespace = "mcp__checkfu"
 const codexVersion = "0.160.1"
+const PAUSE_BATCH_QUIESCE_MS = 50
+const validToolIdentifier = (value: unknown): value is string =>
+	typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/u.test(value)
 const codexPath = fileURLToPath(
 	new URL("./bin/codex.js", import.meta.resolve("@openai/codex/package.json")),
 )
@@ -62,6 +69,7 @@ export interface CodexStepRequest {
 		readonly name: string
 		readonly description: string
 		readonly parameters: Schema.JsonObject
+		readonly readOnlyHint?: boolean
 	}>
 	readonly results: ReadonlyArray<{
 		readonly id: string
@@ -92,6 +100,13 @@ type ToolCall = {
 	readonly codexThreadId?: string
 }
 
+type ToolCalls = {
+	readonly type: "tool_calls"
+	readonly calls: ReadonlyArray<NativeToolCallItem>
+	readonly observedTools?: ReadonlyArray<NativeObservedTool>
+	readonly codexThreadId?: string
+}
+
 export type CodexStepResult =
 	| {
 			readonly type: "reply"
@@ -100,12 +115,68 @@ export type CodexStepResult =
 			readonly codexThreadId?: string
 	  }
 	| ToolCall
+	| ToolCalls
+
+interface CodexPausedMeta {
+	readonly turnId: string
+	readonly injectedCount: number
+	readonly userInjected: boolean
+}
+
+interface CodexThreadMetaEntry {
+	readonly signature: string
+	readonly paused?: CodexPausedMeta
+}
+
+const isPausedMeta = (value: unknown): value is CodexPausedMeta =>
+	typeof value === "object" &&
+	value !== null &&
+	"turnId" in value &&
+	typeof value.turnId === "string" &&
+	value.turnId.length > 0 &&
+	"injectedCount" in value &&
+	typeof value.injectedCount === "number" &&
+	Number.isInteger(value.injectedCount) &&
+	value.injectedCount >= 0 &&
+	"userInjected" in value &&
+	typeof value.userInjected === "boolean"
 
 const modelMessage = (role: "user" | "assistant", text: string) => ({
 	type: "message",
 	role,
 	content: [{ type: role === "user" ? "input_text" : "output_text", text }],
 })
+
+const userMessageItem = (input: string, images?: ReadonlyArray<HarnessImage>) => ({
+	type: "message",
+	role: "user",
+	content: [
+		{ type: "input_text", text: input },
+		...(images ?? []).map((image) => ({ type: "input_image", image_url: imageUrl(image) })),
+	],
+})
+
+const resultItems = (results: CodexStepRequest["results"], aliases: ReadonlyMap<string, string>) =>
+	results.flatMap(({ id, name, arguments: input, text, isError }) => {
+		const alias = aliases.get(name)
+		if (alias === undefined) {
+			throw new Error("A retained Codex result has no admitted tool.")
+		}
+		return [
+			{
+				type: "function_call",
+				call_id: id,
+				namespace: codexCheckfuNamespace,
+				name: alias,
+				arguments: JSON.stringify(input),
+			},
+			{
+				type: "function_call_output",
+				call_id: id,
+				output: isError ? `Tool error: ${text}` : text,
+			},
+		]
+	})
 
 const historyItems = (
 	{ history, input, images, results }: CodexStepRequest,
@@ -115,31 +186,7 @@ const historyItems = (
 	if (results.length === 0) {
 		return earlier
 	}
-	return [
-		...earlier,
-		{
-			type: "message",
-			role: "user",
-			content: [
-				{ type: "input_text", text: input },
-				...(images ?? []).map((image) => ({ type: "input_image", image_url: imageUrl(image) })),
-			],
-		},
-		...results.flatMap(({ id, name, arguments: input, text, isError }) => {
-			const alias = aliases.get(name)
-			if (alias === undefined) {
-				throw new Error("A retained Codex result has no admitted tool.")
-			}
-			return [
-				{ type: "function_call", call_id: id, name: alias, arguments: JSON.stringify(input) },
-				{
-					type: "function_call_output",
-					call_id: id,
-					output: isError ? `Tool error: ${text}` : text,
-				},
-			]
-		}),
-	]
+	return [...earlier, userMessageItem(input, images), ...resultItems(results, aliases)]
 }
 
 export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStepResult> => {
@@ -167,6 +214,205 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 	const catalog = nativeToolAliases(tools)
 	const names = new Map(catalog.map(({ name, alias }) => [alias, name]))
 	const aliases = new Map(catalog.map(({ name, alias }) => [name, alias]))
+	const completion = Promise.withResolvers<CodexStepResult>()
+	const engine = new AbortController()
+	const parked = new AbortController()
+	const activeSignal = AbortSignal.any([engine.signal, signal])
+	let threadId: string | undefined
+	let activeTurnId: string | undefined
+	let requestedTurn: string | undefined
+	let waiting = false
+	let resumedExistingThread = false
+	let currentUserInjected = results.length > 0
+	let currentInjectedCount = results.length
+	const inlineIds = new Set<string>()
+	const pausedCalls: Array<NativeToolCallItem> = []
+	let inFlight = 0
+	let quiesceTimer: ReturnType<typeof setTimeout> | undefined
+	let settlingPaused = false
+	const observed = createObservedToolReporter({ relay, signal })
+	const messages = new Map<
+		string,
+		{ readonly text: string; readonly phase: "commentary" | "final_answer" | undefined }
+	>()
+	const reject = (message: string) => completion.reject(new Error(message))
+	const abort = () => completion.reject(signal.reason)
+	const clearQuiesce = () => {
+		if (quiesceTimer !== undefined) {
+			clearTimeout(quiesceTimer)
+			quiesceTimer = undefined
+		}
+	}
+	const metaPath = join(codexHome, ".checkfu-thread-meta.json")
+	const toolSignature = JSON.stringify(catalog.map(({ name, alias }) => [name, alias]))
+	const readThreadMeta = async (): Promise<Record<string, CodexThreadMetaEntry>> => {
+		try {
+			const raw = await readFile(metaPath, "utf8")
+			const parsed: unknown = JSON.parse(raw)
+			if (Schema.is(Schema.JsonObject)(parsed)) {
+				const entries: Record<string, CodexThreadMetaEntry> = {}
+				for (const [key, value] of Object.entries(parsed)) {
+					if (typeof value === "string") {
+						entries[key] = { signature: value }
+					} else if (Schema.is(Schema.JsonObject)(value)) {
+						const signature = value["signature"]
+						if (typeof signature === "string") {
+							const rawPaused = value["paused"]
+							const paused = isPausedMeta(rawPaused) ? rawPaused : undefined
+							entries[key] = {
+								signature,
+								...(paused === undefined ? {} : { paused }),
+							}
+						}
+					}
+				}
+				return entries
+			}
+		} catch {
+			// Ignore absent or unreadable metadata.
+		}
+		return {}
+	}
+	const writeThreadMeta = async (id: string, paused?: CodexPausedMeta) => {
+		if (!isG2Native) {
+			return
+		}
+		const meta = await readThreadMeta()
+		meta[id] = {
+			signature: toolSignature,
+			...(paused === undefined ? {} : { paused }),
+		}
+		await writeFile(metaPath, JSON.stringify(meta), { mode: 0o600 }).catch(() => undefined)
+	}
+	const flushPaused = async () => {
+		if (settlingPaused || inFlight > 0 || pausedCalls.length === 0) {
+			return
+		}
+		settlingPaused = true
+		waiting = true
+		const pausedTurnId = requestedTurn ?? activeTurnId
+		if (
+			isG2Native &&
+			resumedExistingThread &&
+			threadId !== undefined &&
+			pausedTurnId !== undefined
+		) {
+			await writeThreadMeta(threadId, {
+				turnId: pausedTurnId,
+				injectedCount: currentInjectedCount,
+				userInjected: currentUserInjected,
+			})
+		}
+		const observedTools = observed.list()
+		const [only] = pausedCalls
+		if (pausedCalls.length === 1 && only !== undefined) {
+			completion.resolve({
+				type: "tool_call",
+				id: only.id,
+				name: only.name,
+				arguments: only.arguments,
+				...(observedTools.length === 0 ? {} : { observedTools }),
+			})
+			return
+		}
+		completion.resolve({
+			type: "tool_calls",
+			calls: [...pausedCalls],
+			...(observedTools.length === 0 ? {} : { observedTools }),
+		})
+	}
+	const schedulePauseFlush = () => {
+		clearQuiesce()
+		if (settlingPaused || inFlight > 0 || pausedCalls.length === 0) {
+			return
+		}
+		quiesceTimer = setTimeout(() => {
+			quiesceTimer = undefined
+			void flushPaused()
+		}, PAUSE_BATCH_QUIESCE_MS)
+	}
+	const mcpToken = catalog.length === 0 ? undefined : randomUUID()
+	const mcp =
+		mcpToken === undefined
+			? undefined
+			: await openStepMcp({
+					token: mcpToken,
+					tools: catalog.map(({ name, alias, description, parameters, readOnlyHint }) => ({
+						name: alias,
+						description: `Checkfu tool ${name}. ${description}`,
+						parameters,
+						...(readOnlyHint === true ? { readOnlyHint: true } : {}),
+					})),
+					call: async (alias, arguments_, callSignal, meta) => {
+						activeSignal.throwIfAborted()
+						const name = names.get(alias)
+						const metaThreadId =
+							typeof meta?.["threadId"] === "string" ? meta["threadId"] : undefined
+						const turnMeta = meta?.["x-codex-turn-metadata"]
+						const metaTurnId =
+							typeof turnMeta === "object" &&
+							turnMeta !== null &&
+							"turn_id" in turnMeta &&
+							typeof turnMeta.turn_id === "string"
+								? turnMeta.turn_id
+								: undefined
+						const callId = validToolIdentifier(meta?.["callId"]) ? meta["callId"] : randomUUID()
+						if (
+							waiting ||
+							(metaThreadId !== undefined && threadId !== undefined && metaThreadId !== threadId) ||
+							name === undefined ||
+							inlineIds.has(callId) ||
+							results.some((result) => result.id === callId) ||
+							pausedCalls.some((entry) => entry.id === callId)
+						) {
+							reject("Codex requested an unavailable or repeated tool call.")
+							const waitClose = AbortSignal.any([parked.signal, callSignal])
+							waitClose.throwIfAborted()
+							await once(waitClose, "abort")
+							throw new Error("The Checkfu tool was not settled.")
+						}
+						const decodedArgs = decodeArguments(arguments_)
+						const refusal = toolArgumentRefusal(name, decodedArgs)
+						if (refusal !== undefined) {
+							return { text: refusal, isError: true }
+						}
+						clearQuiesce()
+						inFlight += 1
+						let settledInline = false
+						try {
+							if (isG2Native) {
+								const inline = await executeInlineCheckfuTool(
+									relay,
+									{ id: callId, name, arguments: decodedArgs },
+									AbortSignal.any([activeSignal, callSignal]),
+								)
+								if (inline.kind === "result") {
+									inlineIds.add(callId)
+									settledInline = true
+									return {
+										text: inline.text,
+										isError: inline.isError,
+										...(inline.content === undefined ? {} : { content: inline.content }),
+									}
+								}
+							}
+							requestedTurn = metaTurnId ?? activeTurnId ?? requestedTurn
+							pausedCalls.push({ id: callId, name, arguments: decodedArgs })
+						} finally {
+							inFlight -= 1
+							if (inFlight === 0 && pausedCalls.length > 0) {
+								schedulePauseFlush()
+							}
+						}
+						if (settledInline) {
+							throw new Error("Unreachable inline settlement.")
+						}
+						const waitClose = AbortSignal.any([parked.signal, callSignal])
+						waitClose.throwIfAborted()
+						await once(waitClose, "abort")
+						throw new Error("The Checkfu tool was not settled.")
+					},
+				})
 	// The app-server client merges this override with the daemon's environment.
 	const environment: NodeJS.ProcessEnv = {}
 	for (const name of Object.keys(process.env)) {
@@ -185,6 +431,17 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			// The relay owns admission. Codex must not resend a provider request.
 			`${binding}.request_max_retries=0`,
 			`${binding}.stream_max_retries=0`,
+			...(mcp === undefined
+				? []
+				: [
+						`mcp_servers.checkfu.url=${JSON.stringify(mcp.url)}`,
+						`mcp_servers.checkfu.bearer_token_env_var="${mcpRouteToken}"`,
+						`mcp_servers.checkfu.required=true`,
+						`mcp_servers.checkfu.startup_timeout_sec=30`,
+						`mcp_servers.checkfu.default_tools_approval_mode="approve"`,
+						`mcp_servers.checkfu.supports_parallel_tool_calls=true`,
+						`mcp_servers.checkfu.tool_timeout_sec=360`,
+					]),
 			isG2Native
 				? 'shell_environment_policy.inherit="all"'
 				: 'shell_environment_policy.inherit="core"',
@@ -205,79 +462,21 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			CODEX_HOME: codexHome,
 			CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG: "1",
 			[routeToken]: relay.token,
+			...(mcpToken === undefined ? {} : { [mcpRouteToken]: mcpToken }),
 		},
 	})
-	const completion = Promise.withResolvers<CodexStepResult>()
-	const closeTool = Promise.withResolvers<v2.DynamicToolCallResponse>()
-	let threadId: string | undefined
-	let requestedTurn: string | undefined
-	let waiting = false
-	const inlineIds = new Set<string>()
-	const observed = createObservedToolReporter({ relay, signal })
-	const messages = new Map<
-		string,
-		{ readonly text: string; readonly phase: "commentary" | "final_answer" | undefined }
-	>()
-	const reject = (message: string) => completion.reject(new Error(message))
-	const abort = () => completion.reject(signal.reason)
 	// Install the observer before opening the thread. The engine may emit a request
 	// before the RPC that started the turn resolves.
 	void completion.promise.catch(() => undefined)
 	signal.addEventListener("abort", abort, { once: true })
-	native.onServerRequest((call) => {
-		if (call.method !== "item/tool/call") {
-			reject("Codex requested an action outside the Checkfu tool catalog.")
-		}
-		return closeTool.promise
+	native.onServerRequest(() => {
+		reject("Codex requested an action outside the Checkfu tool catalog.")
+		return new Promise<never>(() => {})
 	})
-	native.onServerRequest("item/tool/call", async (params) => {
-		const name = names.get(params.tool)
-		if (
-			waiting ||
-			params.threadId !== threadId ||
-			params.namespace !== null ||
-			name === undefined ||
-			inlineIds.has(params.callId) ||
-			results.some((result) => result.id === params.callId)
-		) {
-			reject("Codex requested an unavailable or repeated tool call.")
-			return closeTool.promise
+	native.onNotification("turn/started", (params) => {
+		if (params.threadId === threadId) {
+			activeTurnId = params.turn.id
 		}
-		const arguments_ = decodeArguments(params.arguments)
-		const refusal = toolArgumentRefusal(name, arguments_)
-		if (refusal !== undefined) {
-			return { success: false, contentItems: [{ type: "inputText", text: refusal }] }
-		}
-		if (isG2Native) {
-			const inline = await executeInlineCheckfuTool(
-				relay,
-				{ id: params.callId, name, arguments: arguments_ },
-				signal,
-			)
-			if (inline.kind === "result") {
-				inlineIds.add(params.callId)
-				const contentItems: Array<v2.DynamicToolCallOutputContentItem> =
-					inline.content !== undefined && inline.content.length > 0
-						? inline.content.map((part) =>
-								part.type === "image"
-									? { type: "inputImage", imageUrl: `data:${part.mimeType};base64,${part.data}` }
-									: { type: "inputText", text: part.text },
-							)
-						: [{ type: "inputText", text: inline.text }]
-				return { success: !inline.isError, contentItems }
-			}
-		}
-		waiting = true
-		requestedTurn = params.turnId
-		const observedTools = observed.list()
-		completion.resolve({
-			type: "tool_call",
-			id: params.callId,
-			name,
-			arguments: arguments_,
-			...(observedTools.length === 0 ? {} : { observedTools }),
-		})
-		return closeTool.promise
 	})
 	native.onNotification("item/completed", (params) => {
 		const { item } = params
@@ -321,7 +520,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				output: JSON.stringify(item.action ?? {}),
 				isError: false,
 			})
-		} else if (item.type === "mcpToolCall") {
+		} else if (item.type === "mcpToolCall" && item.server !== "checkfu") {
 			void observed.record({
 				id: item.id,
 				name: `${item.server}:${item.tool}`,
@@ -343,13 +542,22 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		const collected = [...messages.values()].filter(({ phase }) => phase !== "commentary")
 		const final = collected.filter(({ phase }) => phase === "final_answer")
 		const observedTools = observed.list()
-		completion.resolve({
-			type: "reply",
-			text: (final.length === 0 ? collected : final)
-				.flatMap(({ text }) => (text === "" ? [] : [text]))
-				.join("\n\n"),
-			...(observedTools.length === 0 ? {} : { observedTools }),
-			...(isG2Native && threadId !== undefined ? { codexThreadId: threadId } : {}),
+		const finishedThreadId = threadId
+		void (
+			isG2Native && finishedThreadId !== undefined
+				? writeThreadMeta(finishedThreadId)
+				: Promise.resolve()
+		).finally(() => {
+			completion.resolve({
+				type: "reply",
+				text: (final.length === 0 ? collected : final)
+					.flatMap(({ text }) => (text === "" ? [] : [text]))
+					.join("\n\n"),
+				...(observedTools.length === 0 ? {} : { observedTools }),
+				...(isG2Native && finishedThreadId !== undefined
+					? { codexThreadId: finishedThreadId }
+					: {}),
+			})
 		})
 	})
 	native.onError((error) => completion.reject(error))
@@ -358,13 +566,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		await native.connect()
 		signal.throwIfAborted()
 		const options = { signal }
-		const dynamicTools = catalog.map(({ name, alias, description, parameters }) => ({
-			type: "function" as const,
-			name: alias,
-			description: `Checkfu tool ${name}. ${description}`,
-			inputSchema: parameters,
-		}))
-		let resumedExistingThread = false
+		let itemsToInject: Array<unknown> = []
 		if (isG2Native) {
 			const disabledBuiltins = new Set(nativeMode.disabledBuiltins ?? [])
 			const shellDisabled = disabledBuiltins.has("bash")
@@ -385,36 +587,21 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 					...(shellDisabled ? { shell_tool: false } : {}),
 				},
 			}
-			const metaPath = join(codexHome, ".checkfu-thread-meta.json")
-			const toolSignature = JSON.stringify(catalog.map(({ name, alias }) => [name, alias]))
-			const readThreadMeta = async (): Promise<Record<string, string>> => {
-				try {
-					const raw = await readFile(metaPath, "utf8")
-					const parsed: unknown = JSON.parse(raw)
-					if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-						return Object.fromEntries(
-							Object.entries(parsed).filter(
-								(entry): entry is [string, string] => typeof entry[1] === "string",
-							),
-						)
-					}
-				} catch {
-					// Ignore absent or unreadable metadata.
-				}
-				return {}
-			}
-			const writeThreadMeta = async (id: string) => {
-				const meta = await readThreadMeta()
-				meta[id] = toolSignature
-				await writeFile(metaPath, JSON.stringify(meta), { mode: 0o600 }).catch(() => undefined)
-			}
 			const threadMeta = await readThreadMeta()
-			const savedSignature =
+			const savedEntry =
 				nativeMode.threadId === undefined ? undefined : threadMeta[nativeMode.threadId]
-			const canResume =
+			const signatureMatches = savedEntry === undefined || savedEntry.signature === toolSignature
+			const canResumeFreshTurn =
 				nativeMode.threadId !== undefined &&
 				results.length === 0 &&
-				(savedSignature === undefined || savedSignature === toolSignature)
+				savedEntry?.paused === undefined &&
+				signatureMatches
+			const canRevertPausedTurn =
+				nativeMode.threadId !== undefined &&
+				results.length > 0 &&
+				savedEntry?.paused !== undefined &&
+				results.length >= savedEntry.paused.injectedCount &&
+				signatureMatches
 			const startNativeThread = async () =>
 				decodeNativeThread(
 					await native.request(
@@ -428,13 +615,55 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 							ephemeral: false,
 							developerInstructions: instructions,
 							config: g2Config,
-							...(dynamicTools.length === 0 ? {} : { dynamicTools }),
 						},
 						options,
 					),
 				)
 			let thread: typeof decodeNativeThread extends (x: unknown) => infer R ? R : never
-			if (canResume && nativeMode.threadId !== undefined) {
+			if (
+				canRevertPausedTurn &&
+				nativeMode.threadId !== undefined &&
+				savedEntry?.paused !== undefined
+			) {
+				try {
+					thread = decodeNativeThread(
+						await native.request(
+							"thread/resume",
+							{
+								threadId: nativeMode.threadId,
+								cwd,
+								model,
+								modelProvider: provider,
+								sandbox,
+								approvalPolicy: "never",
+								developerInstructions: instructions,
+								config: g2Config,
+							},
+							options,
+						),
+					)
+					await native.request(
+						"thread/revert",
+						{ threadId: thread.thread.id, beforeTurnId: savedEntry.paused.turnId },
+						options,
+					)
+					resumedExistingThread = true
+					itemsToInject = [
+						...(savedEntry.paused.userInjected
+							? []
+							: [userMessageItem(request.input, request.images)]),
+						...resultItems(results.slice(savedEntry.paused.injectedCount), aliases),
+					]
+					currentUserInjected = true
+					currentInjectedCount = results.length
+				} catch {
+					thread = await startNativeThread()
+					resumedExistingThread = false
+					itemsToInject = historyItems(request, aliases)
+					currentUserInjected = true
+					currentInjectedCount = results.length
+				}
+			} else if (canResumeFreshTurn && nativeMode.threadId !== undefined) {
 				try {
 					thread = decodeNativeThread(
 						await native.request(
@@ -453,11 +682,22 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 						),
 					)
 					resumedExistingThread = true
+					itemsToInject = []
+					currentUserInjected = false
+					currentInjectedCount = 0
 				} catch {
 					thread = await startNativeThread()
+					resumedExistingThread = false
+					itemsToInject = historyItems(request, aliases)
+					currentUserInjected = false
+					currentInjectedCount = 0
 				}
 			} else {
 				thread = await startNativeThread()
+				resumedExistingThread = false
+				itemsToInject = historyItems(request, aliases)
+				currentUserInjected = results.length > 0
+				currentInjectedCount = results.length
 			}
 			if (
 				thread.thread.cliVersion !== codexVersion ||
@@ -496,7 +736,6 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 								shell_tool: false,
 							},
 						},
-						dynamicTools,
 					},
 					options,
 				),
@@ -510,48 +749,50 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				throw new Error("Codex returned an unexpected model, path, or runtime version.")
 			}
 			threadId = thread.thread.id
+			itemsToInject = historyItems(request, aliases)
 		}
-		const items = resumedExistingThread ? [] : historyItems(request, aliases)
-		if (items.length > 0) {
-			await native.request("thread/inject_items", { threadId, items }, options)
+		if (itemsToInject.length > 0) {
+			await native.request("thread/inject_items", { threadId, items: itemsToInject }, options)
 		}
 		const clampedEffort = codexEffort(effort)
 		const started = await native.turnStart(
 			{
 				threadId,
 				...(clampedEffort === undefined ? {} : { effort: clampedEffort }),
-				input: [
-					{
-						type: "text",
-						text:
-							results.length === 0
-								? request.input
-								: "Continue the user's request with the Checkfu tool results in the conversation.",
-						text_elements: [],
-					},
-					...(results.length === 0
-						? (request.images ?? []).map((image) => ({
-								type: "image" as const,
-								url: imageUrl(image),
-							}))
-						: []),
-				],
+				input:
+					results.length > 0
+						? []
+						: [
+								{
+									type: "text",
+									text: request.input,
+									text_elements: [],
+								},
+								...(request.images ?? []).map((image) => ({
+									type: "image" as const,
+									url: imageUrl(image),
+								})),
+							],
 			},
 			options,
 		)
+		activeTurnId = started.turn.id
 		const result = await completion.promise
-		if (requestedTurn !== started.turn.id) {
+		if (requestedTurn !== undefined && requestedTurn !== started.turn.id) {
 			throw new Error("Codex returned a result from a different turn.")
 		}
 		signal.throwIfAborted()
 		return result
 	} finally {
+		clearQuiesce()
+		engine.abort()
 		signal.removeEventListener("abort", abort)
 		await observed.flush()
 		try {
 			await native.close()
 		} finally {
-			closeTool.resolve({ success: false, contentItems: [] })
+			parked.abort()
+			await mcp?.close()
 			if (tempDir !== undefined) {
 				await rm(tempDir, { recursive: true, force: true })
 			}

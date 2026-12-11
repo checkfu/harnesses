@@ -313,6 +313,11 @@ await it(
 			assert.equal(toolResults.length, 1)
 			assert.partialDeepStrictEqual(toolResults[0], { call_id: callId, output: receipt })
 			assert.ok(restored.userTexts.includes(input))
+			assert.equal(
+				restored.userTexts.some((text) => text.includes("Continue the user's request")),
+				false,
+				"Exact detached wait must never inject a synthetic user continuation prompt.",
+			)
 			assert.ok(restored.assistantTexts.includes("I am ready to check them."))
 			assert.deepEqual(
 				provider.requests.map(({ authorization }) => authorization),
@@ -420,6 +425,96 @@ await it(
 				),
 				["xhigh"],
 			)
+		} finally {
+			await provider.close()
+		}
+	},
+)
+
+await it(
+	"batches two simultaneous Codex Checkfu tool pauses into tool_calls and resumes with zero synthetic user message",
+	{ timeout: 60_000 },
+	async () => {
+		const tools = [
+			{
+				name: "mcp__orders__alpha",
+				description: "Lookup alpha.",
+				parameters: { type: "object", properties: { key: { type: "string" } }, required: ["key"] },
+			},
+			{
+				name: "mcp__orders__beta",
+				description: "Lookup beta.",
+				parameters: { type: "object", properties: { key: { type: "string" } }, required: ["key"] },
+			},
+		]
+		const provider = await startFakeOpenAIResponsesServer(({ body, toolNames }) => {
+			const serialized = JSON.stringify(body.input)
+			if (serialized.includes("alpha:ok") && serialized.includes("beta:ok")) {
+				return { kind: "reply", text: "Both batched results received." }
+			}
+			const alpha = toolNames.find((n) => n.endsWith("_mcp__orders__alpha"))
+			const beta = toolNames.find((n) => n.endsWith("_mcp__orders__beta"))
+			assert.ok(alpha !== undefined && beta !== undefined)
+			return {
+				kind: "tool_calls",
+				calls: [
+					{ callId: "call_batch_a", name: alpha, arguments: { key: "a" } },
+					{ callId: "call_batch_b", name: beta, arguments: { key: "b" } },
+				],
+			}
+		})
+		try {
+			const first = await runCodexStep({
+				model: "gpt-5.4",
+				instructions: "Call both tools in parallel.",
+				input: "Fetch alpha and beta.",
+				history: [],
+				tools,
+				results: [],
+				relay: { origin: provider.baseUrl, token },
+				signal: AbortSignal.timeout(45_000),
+			})
+			assert.equal(first.type, "tool_calls")
+			assert.deepEqual(
+				[...first.calls].sort((a, b) => a.id.localeCompare(b.id)),
+				[
+					{ id: "call_batch_a", name: "mcp__orders__alpha", arguments: { key: "a" } },
+					{ id: "call_batch_b", name: "mcp__orders__beta", arguments: { key: "b" } },
+				],
+			)
+			const resumed = await runCodexStep({
+				model: "gpt-5.4",
+				instructions: "Call both tools in parallel.",
+				input: "Fetch alpha and beta.",
+				history: [],
+				tools,
+				results: [
+					{
+						id: "call_batch_a",
+						name: "mcp__orders__alpha",
+						arguments: { key: "a" },
+						text: "alpha:ok",
+						isError: false,
+					},
+					{
+						id: "call_batch_b",
+						name: "mcp__orders__beta",
+						arguments: { key: "b" },
+						text: "beta:ok",
+						isError: false,
+					},
+				],
+				relay: { origin: provider.baseUrl, token },
+				signal: AbortSignal.timeout(45_000),
+			})
+			assert.deepEqual(resumed, { type: "reply", text: "Both batched results received." })
+			assert.equal(provider.requests.length, 2)
+			const secondReq = provider.requests[1]!
+			assert.equal(
+				secondReq.userTexts.some((t) => t.includes("Continue the user's request")),
+				false,
+			)
+			assert.ok(secondReq.userTexts.includes("Fetch alpha and beta."))
 		} finally {
 			await provider.close()
 		}

@@ -161,47 +161,73 @@ const runCodexFixtureStep = async (step, relay, storage, signal) => {
 						/** @type {Record<string, unknown>} */ (responseObj)["output"]
 					)
 				: []
-		const call = output.find((item) => item["type"] === "function_call")
-		if (
-			call !== undefined &&
-			typeof call["call_id"] === "string" &&
-			typeof call["name"] === "string" &&
-			typeof call["arguments"] === "string"
-		) {
-			const name = nameByAlias.get(call["name"])
+		const calls = output.flatMap((item) => {
+			if (
+				item["type"] !== "function_call" ||
+				typeof item["call_id"] !== "string" ||
+				typeof item["name"] !== "string" ||
+				typeof item["arguments"] !== "string"
+			) {
+				return []
+			}
+			const name = nameByAlias.get(item["name"])
 			if (name === undefined) {
-				throw new Error(`Unknown Codex alias ${call["name"]}.`)
+				throw new Error(`Unknown Codex alias ${item["name"]}.`)
 			}
 			const args = /** @type {Record<string, import("effect/Schema").Json>} */ (
-				JSON.parse(call["arguments"])
+				JSON.parse(item["arguments"])
 			)
-			const inline = await executeInline(
-				relay,
-				step.relayToken,
-				{ id: call["call_id"], name, arguments: args },
-				signal,
+			return [{ id: item["call_id"], alias: item["name"], rawArgs: item["arguments"], name, args }]
+		})
+		if (calls.length > 0) {
+			const settled = await Promise.all(
+				calls.map(async (call) => ({
+					call,
+					inline: await executeInline(
+						relay,
+						step.relayToken,
+						{ id: call.id, name: call.name, arguments: call.args },
+						signal,
+					),
+				})),
 			)
-			if (inline.kind === "result") {
-				input.push(
-					{
-						type: "function_call",
-						call_id: call["call_id"],
-						name: call["name"],
-						arguments: call["arguments"],
-					},
-					{
-						type: "function_call_output",
-						call_id: call["call_id"],
-						output: inline.isError ? `Tool error: ${inline.text}` : inline.text,
-					},
-				)
+			/** @type {Array<{ readonly id: string; readonly name: string; readonly arguments: Record<string, import("effect/Schema").Json> }>} */
+			const paused = []
+			for (const { call, inline } of settled) {
+				if (inline.kind === "result") {
+					input.push(
+						{
+							type: "function_call",
+							call_id: call.id,
+							name: call.alias,
+							arguments: call.rawArgs,
+						},
+						{
+							type: "function_call_output",
+							call_id: call.id,
+							output: inline.isError ? `Tool error: ${inline.text}` : inline.text,
+						},
+					)
+				} else {
+					paused.push({ id: call.id, name: call.name, arguments: call.args })
+				}
+			}
+			if (paused.length === 0) {
 				continue
 			}
+			const [only] = paused
+			if (paused.length === 1 && only !== undefined) {
+				return {
+					type: "tool_call",
+					id: only.id,
+					name: only.name,
+					arguments: only.arguments,
+					codexThreadId: threadId,
+				}
+			}
 			return {
-				type: "tool_call",
-				id: call["call_id"],
-				name,
-				arguments: args,
+				type: "tool_calls",
+				calls: paused,
 				codexThreadId: threadId,
 			}
 		}
@@ -343,75 +369,112 @@ const runClaudeFixtureStep = async (step, relay, signal) => {
 			throw new Error(`Claude fixture relay failed with ${response.status}.`)
 		}
 		const events = parseSse(await response.text())
-		/** @type {string | undefined} */
-		let callId
-		/** @type {string | undefined} */
-		let callName
-		let callJson = ""
+		/** @type {Map<number, { id: string; alias: string; json: string }>} */
+		const blocksByIndex = new Map()
 		let text = ""
 		for (const event of events) {
 			if (event["type"] === "content_block_start") {
+				const index = typeof event["index"] === "number" ? event["index"] : 0
 				const block = /** @type {Record<string, unknown> | undefined} */ (event["content_block"])
 				if (
 					block?.["type"] === "tool_use" &&
 					typeof block["id"] === "string" &&
 					typeof block["name"] === "string"
 				) {
-					callId = block["id"]
-					callName = block["name"]
-					callJson = ""
+					blocksByIndex.set(index, { id: block["id"], alias: block["name"], json: "" })
 				}
 			} else if (event["type"] === "content_block_delta") {
+				const index = typeof event["index"] === "number" ? event["index"] : 0
 				const delta = /** @type {Record<string, unknown> | undefined} */ (event["delta"])
 				if (delta?.["type"] === "input_json_delta" && typeof delta["partial_json"] === "string") {
-					callJson += delta["partial_json"]
+					const entry = blocksByIndex.get(index)
+					if (entry !== undefined) {
+						entry.json += delta["partial_json"]
+					}
 				} else if (delta?.["type"] === "text_delta" && typeof delta["text"] === "string") {
 					text += delta["text"]
 				}
 			}
 		}
-		if (callId !== undefined && callName !== undefined) {
-			const name = nameByAlias.get(callName)
-			if (name === undefined) {
-				throw new Error(`Unknown Claude alias ${callName}.`)
-			}
-			const args = /** @type {Record<string, import("effect/Schema").Json>} */ (
-				JSON.parse(callJson || "{}")
+		const calls = [...blocksByIndex.entries()]
+			.sort(([a], [b]) => a - b)
+			.map(([, entry]) => {
+				const name = nameByAlias.get(entry.alias)
+				if (name === undefined) {
+					throw new Error(`Unknown Claude alias ${entry.alias}.`)
+				}
+				const args = /** @type {Record<string, import("effect/Schema").Json>} */ (
+					JSON.parse(entry.json || "{}")
+				)
+				return { id: entry.id, alias: entry.alias, name, args }
+			})
+		if (calls.length > 0) {
+			const readOnlySet = new Set(
+				catalog.filter((tool) => tool.readOnlyHint === true).map(({ name }) => name),
 			)
-			const inline = await executeInline(
-				relay,
-				step.relayToken,
-				{ id: callId, name, arguments: args },
-				signal,
-			)
-			if (inline.kind === "result") {
+			const runCall = async (/** @type {(typeof calls)[number]} */ call) => ({
+				call,
+				inline: await executeInline(
+					relay,
+					step.relayToken,
+					{ id: call.id, name: call.name, arguments: call.args },
+					signal,
+				),
+			})
+			const settled = calls.every((call) => readOnlySet.has(call.name))
+				? await Promise.all(calls.map(runCall))
+				: await (async () => {
+						/** @type {Array<Awaited<ReturnType<typeof runCall>>>} */
+						const out = []
+						for (const call of calls) {
+							out.push(await runCall(call))
+						}
+						return out
+					})()
+			const inlineSettled = settled.filter((entry) => entry.inline.kind === "result")
+			const paused = settled
+				.filter((entry) => entry.inline.kind !== "result")
+				.map(({ call }) => ({ id: call.id, name: call.name, arguments: call.args }))
+			if (inlineSettled.length > 0) {
 				const assistantMsg = {
 					role: "assistant",
-					content: [{ type: "tool_use", id: callId, name: callName, input: args }],
+					content: inlineSettled.map(({ call }) => ({
+						type: "tool_use",
+						id: call.id,
+						name: call.alias,
+						input: call.args,
+					})),
 				}
 				const resultMsg = {
 					role: "user",
-					content: [
-						{
-							type: "tool_result",
-							tool_use_id: callId,
-							content: inline.text,
-							is_error: inline.isError,
-						},
-					],
+					content: inlineSettled.map(({ call, inline }) => ({
+						type: "tool_result",
+						tool_use_id: call.id,
+						content: inline.kind === "result" ? inline.text : "",
+						is_error: inline.kind === "result" ? inline.isError : true,
+					})),
 				}
 				messages.push(assistantMsg, resultMsg)
 				await appendEntries([
 					{ uuid: `inline-use-${entrySeq++}`, message: assistantMsg },
 					{ uuid: `inline-res-${entrySeq++}`, message: resultMsg },
 				])
+			}
+			if (paused.length === 0) {
 				continue
 			}
+			const [only] = paused
+			if (paused.length === 1 && only !== undefined) {
+				return {
+					type: "tool_call",
+					id: only.id,
+					name: only.name,
+					arguments: only.arguments,
+				}
+			}
 			return {
-				type: "tool_call",
-				id: callId,
-				name,
-				arguments: args,
+				type: "tool_calls",
+				calls: paused,
 			}
 		}
 		const assistantReply = { role: "assistant", content: [{ type: "text", text }] }

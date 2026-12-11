@@ -257,6 +257,7 @@ export const meteredModelStream = (
 		readonly active: () => boolean
 		readonly signal: AbortSignal
 		readonly event?: (event: Schema.JsonObject) => void
+		readonly projectEvent?: (event: Schema.JsonObject) => Schema.JsonObject | undefined
 		readonly complete?: (ending: MeteredReplyEnding) => void | Promise<void>
 		readonly projectOutputLimit?: true
 	},
@@ -615,10 +616,19 @@ export const meteredModelStream = (
 					if (event !== undefined && event !== "done") {
 						options.event?.(event)
 						const type = event["type"]
+						const projected = options.projectEvent?.(event)
+						const projectedEvent = projected ?? event
+						const frameBytes =
+							projected === undefined
+								? bytes
+								: namedFrame(
+										typeof projected["type"] === "string" ? projected["type"] : String(type),
+										projected,
+									)
 						providerFailed ||= type === "error"
 						const part = event["message"]
 						if (isChatCompletion && observeChatFrame(event)) {
-							await finishChat(controller, bytes, event)
+							await finishChat(controller, frameBytes, projectedEvent)
 							return
 						}
 						if (type === "message_start" && isObject(part)) {
@@ -638,15 +648,17 @@ export const meteredModelStream = (
 							) {
 								const reason = delta["stop_reason"]
 								if (reason === "refusal" || reason === "sensitive") {
-									await finishMessagesTerminal(controller, bytes, refusalEnding())
+									await finishMessagesTerminal(controller, frameBytes, refusalEnding())
 									return
 								}
 								if (reason === "max_tokens" && options.projectOutputLimit === true) {
-									const projected = namedFrame(
+									const projectedDelta = namedFrame(
 										"message_delta",
-										withFields(event, { delta: withFields(delta, { stop_reason: "end_turn" }) }),
+										withFields(projectedEvent, {
+											delta: withFields(delta, { stop_reason: "end_turn" }),
+										}),
 									)
-									await finishMessagesTerminal(controller, projected, { type: "output_limit" })
+									await finishMessagesTerminal(controller, projectedDelta, { type: "output_limit" })
 									return
 								}
 							}
@@ -689,19 +701,22 @@ export const meteredModelStream = (
 								(native["error"] === undefined || native["error"] === null) &&
 								isObject(native["incomplete_details"]) &&
 								native["incomplete_details"]["reason"] === "max_output_tokens"
+							const projectedNative = isObject(projectedEvent["response"])
+								? projectedEvent["response"]
+								: native
 							const terminal =
-								outputLimited && options.projectOutputLimit === true
+								outputLimited && options.projectOutputLimit === true && isObject(projectedNative)
 									? namedFrame(
 											"response.completed",
-											withFields(event, {
+											withFields(projectedEvent, {
 												type: "response.completed",
-												response: withFields(native, {
+												response: withFields(projectedNative, {
 													status: "completed",
 													incomplete_details: null,
 												}),
 											}),
 										)
-									: bytes
+									: frameBytes
 							const refusal =
 								provider === "openai" &&
 								!providerFailed &&
@@ -733,9 +748,15 @@ export const meteredModelStream = (
 									isObject(item) &&
 									item["type"] === "function_call"))
 						) {
-							holdToolFrame(bytes)
+							holdToolFrame(frameBytes)
 							continue
 						}
+						if (toolTail.length > 0) {
+							holdToolFrame(frameBytes)
+							continue
+						}
+						controller.enqueue(frameBytes)
+						return
 					}
 					if (toolTail.length > 0) {
 						holdToolFrame(bytes)

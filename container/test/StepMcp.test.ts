@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { once } from "node:events"
 import { request as httpRequest } from "node:http"
 import { it } from "node:test"
+import type * as Schema from "effect/Schema"
 import { openStepMcp } from "../src/StepMcp.ts"
 
 const token = "step-mcp-fixture"
@@ -108,6 +109,63 @@ await it("serves only authenticated, bounded POST requests on loopback", async (
 		assert.equal(response.status, 200)
 		assert.match(await response.text(), /Order 42\./u)
 		assert.equal(dispatched, 1)
+	} finally {
+		await mcp.close()
+	}
+})
+
+await it("forwards params._meta and emits readOnlyHint annotation only when readOnlyHint is true", async () => {
+	const receivedMetas: Array<Schema.JsonObject | undefined> = []
+	const mcp = await openStepMcp({
+		token,
+		tools: [
+			{ name: "read_only_tool", description: "Read only.", parameters: {}, readOnlyHint: true },
+			{ name: "mutating_tool", description: "Mutating.", parameters: {} },
+		],
+		call: async (_name, _args, _signal, meta) => {
+			receivedMetas.push(meta)
+			return { text: "ok", isError: false }
+		},
+	})
+	try {
+		const listRes = await fetch(mcp.url, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+			signal: AbortSignal.timeout(5000),
+		})
+		assert.equal(listRes.status, 200)
+		const listText = await listRes.text()
+		const dataLine = listText
+			.split("\n")
+			.find((line) => line.startsWith("data: "))
+			?.slice(6)
+		const parsed = JSON.parse(dataLine ?? listText) as {
+			result?: { tools?: Array<{ name: string; annotations?: Schema.JsonObject }> }
+		}
+		const ro = parsed.result?.tools?.find((t) => t.name === "read_only_tool")
+		const mut = parsed.result?.tools?.find((t) => t.name === "mutating_tool")
+		assert.deepEqual(ro?.annotations, { readOnlyHint: true })
+		assert.equal(mut?.annotations, undefined)
+
+		const callRes = await fetch(mcp.url, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 2,
+				method: "tools/call",
+				params: {
+					name: "read_only_tool",
+					arguments: {},
+					_meta: { callId: "call_meta_123", threadId: "thr_abc" },
+				},
+			}),
+			signal: AbortSignal.timeout(5000),
+		})
+		assert.equal(callRes.status, 200)
+		await callRes.text()
+		assert.deepEqual(receivedMetas, [{ callId: "call_meta_123", threadId: "thr_abc" }])
 	} finally {
 		await mcp.close()
 	}
