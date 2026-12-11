@@ -4,12 +4,17 @@ import type {
 	NativeInlineToolRequest,
 	NativeInlineToolResponse,
 	NativeStepResult,
+	NativeToolCallItem,
 	VendorStepRequest,
 	nativeToolAliases,
 } from "../../src/Protocol/Native.ts"
 import { managedStepPrompt } from "../../src/Protocol/Native.ts"
 import { openStepMcp } from "./StepMcp.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
+
+const PAUSE_BATCH_QUIESCE_MS = 50
+const validToolIdentifier = (value: unknown): value is string =>
+	typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/u.test(value)
 
 type Step = Pick<
 	VendorStepRequest,
@@ -56,15 +61,51 @@ export const runManagedStep = async (
 	const token = randomUUID()
 	const names = new Map(registeredTools.map(({ alias, name }) => [alias, name]))
 	const observed = Promise.withResolvers<NativeStepResult>()
+	const pausedCalls: Array<NativeToolCallItem> = []
+	let inFlight = 0
+	let quiesceTimer: ReturnType<typeof setTimeout> | undefined
+	const clearQuiesce = () => {
+		if (quiesceTimer !== undefined) {
+			clearTimeout(quiesceTimer)
+			quiesceTimer = undefined
+		}
+	}
+	const schedulePauseFlush = () => {
+		clearQuiesce()
+		if (inFlight > 0 || pausedCalls.length === 0) {
+			return
+		}
+		quiesceTimer = setTimeout(() => {
+			quiesceTimer = undefined
+			if (inFlight > 0 || pausedCalls.length === 0) {
+				return
+			}
+			const [only] = pausedCalls
+			if (pausedCalls.length === 1 && only !== undefined) {
+				observed.resolve({
+					type: "tool_call",
+					id: only.id,
+					name: only.name,
+					arguments: only.arguments,
+				})
+				return
+			}
+			observed.resolve({
+				type: "tool_calls",
+				calls: [...pausedCalls],
+			})
+		}, PAUSE_BATCH_QUIESCE_MS)
+	}
 	const mcp = await openStepMcp({
 		token,
 		exposeToolSchemas,
-		tools: registeredTools.map(({ alias, name, description, parameters }) => ({
+		tools: registeredTools.map(({ alias, name, description, parameters, readOnlyHint }) => ({
 			name: alias,
 			description: alias === name ? description : `Checkfu tool ${name}. ${description}`,
 			parameters,
+			...(readOnlyHint === true ? { readOnlyHint: true } : {}),
 		})),
-		call: async (alias, arguments_, requested) => {
+		call: async (alias, arguments_, requested, meta) => {
 			active.throwIfAborted()
 			const name = names.get(alias)
 			if (name === undefined) {
@@ -74,21 +115,37 @@ export const runManagedStep = async (
 			if (refusal !== undefined) {
 				return { text: refusal, isError: true }
 			}
-			const id = randomUUID()
-			if (inline?.execute !== undefined) {
-				const outcome = await inline.execute(
-					{ id, name, arguments: arguments_ },
-					AbortSignal.any([active, requested]),
-				)
-				if (outcome.kind === "result") {
-					return {
-						text: outcome.text,
-						isError: outcome.isError,
-						...(outcome.content === undefined ? {} : { content: outcome.content }),
+			const id = validToolIdentifier(meta?.["callId"]) ? meta["callId"] : randomUUID()
+			clearQuiesce()
+			inFlight += 1
+			let settledInline = false
+			try {
+				if (inline?.execute !== undefined) {
+					const outcome = await inline.execute(
+						{ id, name, arguments: arguments_ },
+						AbortSignal.any([active, requested]),
+					)
+					if (outcome.kind === "result") {
+						settledInline = true
+						return {
+							text: outcome.text,
+							isError: outcome.isError,
+							...(outcome.content === undefined ? {} : { content: outcome.content }),
+						}
 					}
 				}
+				if (!pausedCalls.some((entry) => entry.id === id)) {
+					pausedCalls.push({ id, name, arguments: arguments_ })
+				}
+			} finally {
+				inFlight -= 1
+				if (inFlight === 0 && pausedCalls.length > 0) {
+					schedulePauseFlush()
+				}
 			}
-			observed.resolve({ type: "tool_call", id, name, arguments: arguments_ })
+			if (settledInline) {
+				throw new Error("Unreachable inline settlement.")
+			}
 			// An error response during shutdown lets the runner continue the model turn
 			// while the host is still collecting the tool call for approval.
 			const waiting = AbortSignal.any([parked.signal, requested])
@@ -114,6 +171,7 @@ export const runManagedStep = async (
 		signal.throwIfAborted()
 		return result
 	} finally {
+		clearQuiesce()
 		engine.abort()
 		await task.catch(() => undefined)
 		parked.abort()

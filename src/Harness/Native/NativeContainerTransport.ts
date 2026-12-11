@@ -6,6 +6,7 @@ import {
 	NATIVE_ANTIGRAVITY_LAZY_HEADER,
 	NATIVE_ANTIGRAVITY_LAZY_TOOLS,
 	NATIVE_FAILURE_HEADER,
+	NATIVE_PARALLEL_TOOL_PAUSES,
 	NATIVE_STEP_ID_HEADER,
 	NATIVE_STEP_REATTACH,
 	NATIVE_STEP_RECEIPT_HEADER,
@@ -100,6 +101,19 @@ const decodeResponseResult = (
 		}
 		return result
 	})
+
+const stripReadOnlyHint = (step: NativeStepDispatch): NativeStepDispatch =>
+	step.tools.some((tool) => tool.readOnlyHint !== undefined)
+		? {
+				...step,
+				tools: step.tools.map(({ name, description, parameters }) => ({
+					name,
+					description,
+					parameters,
+				})),
+			}
+		: step
+
 export const makeNativeTransport = <E, R>(
 	machine: NativeMachine<E, R>,
 ): Effect.Effect<NativeContainer<E, R>> =>
@@ -229,7 +243,8 @@ export const makeNativeTransport = <E, R>(
 					if (step.images?.length === 0) {
 						delete step.images
 					}
-					const legacyBody = encodeStep(step)
+					const compatStep = stripReadOnlyHint(step)
+					const legacyBody = encodeStep(compatStep)
 					if (limit.encode(legacyBody).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}
@@ -245,7 +260,9 @@ export const makeNativeTransport = <E, R>(
 						step.harness === "antigravity" &&
 						features.has(NATIVE_ANTIGRAVITY_LAZY_TOOLS) &&
 						toolDeclarationsExceedBudget(step.tools)
-					const body = protocol === undefined ? legacyBody : encodeWireStep({ ...step, protocol })
+					const wireStep = features.has(NATIVE_PARALLEL_TOOL_PAUSES) ? step : compatStep
+					const body =
+						protocol === undefined ? legacyBody : encodeWireStep({ ...wireStep, protocol })
 					if (protocol !== undefined && limit.encode(body).byteLength > MAX_NATIVE_REQUEST_BYTES) {
 						return yield* new NativeContainerUnavailable({ reason: "request_too_large" })
 					}

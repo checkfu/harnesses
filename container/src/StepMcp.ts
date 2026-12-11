@@ -49,6 +49,7 @@ export const openStepMcp = async (options: {
 		name: string,
 		arguments_: Schema.JsonObject,
 		signal: AbortSignal,
+		meta?: Schema.JsonObject,
 	) => Promise<{
 		readonly text: string
 		readonly isError: boolean
@@ -66,10 +67,11 @@ export const openStepMcp = async (options: {
 				},
 			)
 			server.setRequestHandler("tools/list", () => ({
-				tools: options.tools.map(({ name, description, parameters }) => ({
+				tools: options.tools.map(({ name, description, parameters, readOnlyHint }) => ({
 					name,
 					description,
 					inputSchema: { ...parameters, type: "object" },
+					...(readOnlyHint === true ? { annotations: { readOnlyHint: true } } : {}),
 				})),
 			}))
 			if (options.exposeToolSchemas) {
@@ -82,10 +84,12 @@ export const openStepMcp = async (options: {
 				if (!tools.has(params.name)) {
 					return { content: [{ type: "text", text: "Tool unavailable." }], isError: true }
 				}
+				const meta = Schema.is(Schema.JsonObject)(params._meta) ? params._meta : undefined
 				const returned = await options.call(
 					params.name,
 					argsSchema(params.arguments ?? {}),
 					context.mcpReq.signal,
+					meta,
 				)
 				const content =
 					returned.content !== undefined && returned.content.length > 0

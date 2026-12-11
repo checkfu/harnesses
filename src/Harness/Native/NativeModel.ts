@@ -28,6 +28,7 @@ import type { RuntimeResponsePreview } from "../TurnPreviews.ts"
 import type { WorkspaceToolResult } from "../../Workspace/Tools.ts"
 
 const isObject = Schema.is(Schema.JsonObject)
+const jsonFields = (value: Schema.JsonObject): Readonly<Record<string, Schema.Json>> => value
 const isJsonArray = Schema.is(Schema.Array(Schema.Json))
 const decodeObject = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
 
@@ -53,8 +54,11 @@ export interface NativeModelScope {
 	readonly history: NativeStepRequest["history"]
 	readonly toolContent?: ReadonlyMap<string, WorkspaceToolResult> | undefined
 	readonly latestToolResultId?: string | (() => string | undefined) | undefined
+	readonly inStepToolResultIds?: (() => ReadonlySet<string>) | undefined
 	readonly stepResults?: ReadonlyArray<NativeRecoveredToolResult> | undefined
 	readonly names: ReadonlySet<string>
+	/** Explicitly allows parallel tool calls on the wire even when native built-in tools are off. */
+	readonly allowParallelTools?: boolean
 	/** Explicitly allows vetted native built-in tools and parallel tool calls (G2 harnesses). */
 	readonly allowNativeTools?: boolean
 	/** Explicitly allows provider-side web search tools under unrestricted networking (C15 + C11). */
@@ -69,6 +73,7 @@ export interface NativeModelScope {
 	readonly record: ModelUsageRecorder
 	readonly checkpoint: (receipt: SettleUsageInput) => Promise<void>
 	readonly onDispatch?: (toolResultId: string | undefined) => void
+	readonly onDispatchIds?: (toolResultIds: ReadonlyArray<string>) => void
 	readonly observed: (usage: Pick<SettleUsageInput, "input_tokens" | "output_tokens">) => void
 	readonly rejectedCredential?: () => void
 	readonly startResponse?: () => {
@@ -81,6 +86,8 @@ export interface NativeModelScope {
 }
 
 export { CLAUDE_NATIVE_TOOL_NAMES, CODEX_NATIVE_TOOL_NAMES }
+
+const CODEX_CHECKFU_NAMESPACE = "mcp__checkfu"
 
 const CODEX_NATIVE_TOOL_TYPES: ReadonlySet<string> = new Set([
 	"local_shell",
@@ -136,16 +143,30 @@ const anthropicFields = [
 	"top_k",
 ]
 
-const openAIInputWithToolContent = (
+const openAIInputForProvider = (
 	input: Schema.Json | undefined,
 	results: NativeModelScope["toolContent"],
+	names: ReadonlySet<string>,
 ) => {
-	if (results === undefined || results.size === 0 || !isJsonArray(input)) {
+	if (!isJsonArray(input)) {
 		return input
 	}
 	return input.map((item: Schema.Json): Schema.Json => {
+		if (!isObject(item)) {
+			return item
+		}
 		if (
-			!isObject(item) ||
+			item["type"] === "function_call" &&
+			item["namespace"] === CODEX_CHECKFU_NAMESPACE &&
+			typeof item["name"] === "string" &&
+			names.has(item["name"])
+		) {
+			const { namespace: _omitted, ...stripped } = jsonFields(item)
+			return stripped
+		}
+		if (
+			results === undefined ||
+			results.size === 0 ||
 			item["type"] !== "function_call_output" ||
 			typeof item["call_id"] !== "string" ||
 			typeof item["output"] !== "string"
@@ -199,7 +220,8 @@ const anthropicMessagesWithRecoveredResults = (
 	if (missing.length === 0) {
 		return messages
 	}
-	const recovered: Array<Schema.JsonObject> = []
+	const toolUseBlocks: Array<Schema.JsonObject> = []
+	const toolResultBlocks: Array<Schema.JsonObject> = []
 	for (const result of missing) {
 		const rich = toolContent?.get(result.id)
 		const content: Schema.Json =
@@ -213,42 +235,53 @@ const anthropicMessagesWithRecoveredResults = (
 									source: { type: "base64", media_type: part.mimeType, data: part.data },
 								},
 					)
-		recovered.push(
-			{
-				role: "assistant",
-				content: [
-					{
-						type: "tool_use",
-						id: result.id,
-						name: result.name,
-						input: result.arguments,
-					},
-				],
-			},
-			{
-				role: "user",
-				content: [
-					{
-						type: "tool_result",
-						tool_use_id: result.id,
-						content,
-						...(result.isError ? { is_error: true } : {}),
-					},
-				],
-			},
-		)
+		toolUseBlocks.push({
+			type: "tool_use",
+			id: result.id,
+			name: result.name,
+			input: result.arguments,
+		})
+		toolResultBlocks.push({
+			type: "tool_result",
+			tool_use_id: result.id,
+			content,
+			...(result.isError ? { is_error: true } : {}),
+		})
 	}
+	const recovered: ReadonlyArray<Schema.JsonObject> = [
+		{ role: "assistant", content: toolUseBlocks },
+		{ role: "user", content: toolResultBlocks },
+	]
 	const [first, ...rest] = messages
 	return first === undefined ? messages : [first, ...recovered, ...rest]
 }
 
-const anthropicMessagesWithToolImages = (
-	messages: ReadonlyArray<Schema.JsonObject>,
-	{ toolContent, latestToolResultId }: NativeModelScope,
-): ReadonlyArray<Schema.JsonObject> => {
+const resolveCurrentToolResultIds = ({
+	inStepToolResultIds,
+	latestToolResultId,
+}: Pick<NativeModelScope, "inStepToolResultIds" | "latestToolResultId">):
+	| ReadonlySet<string>
+	| undefined => {
+	if (inStepToolResultIds !== undefined) {
+		return inStepToolResultIds()
+	}
 	const latestId =
 		typeof latestToolResultId === "function" ? latestToolResultId() : latestToolResultId
-	if (toolContent === undefined || toolContent.size === 0 || latestId === undefined) {
+	return latestId === undefined ? undefined : new Set([latestId])
+}
+
+const anthropicMessagesWithToolImages = (
+	messages: ReadonlyArray<Schema.JsonObject>,
+	scope: NativeModelScope,
+): ReadonlyArray<Schema.JsonObject> => {
+	const { toolContent } = scope
+	const currentIds = resolveCurrentToolResultIds(scope)
+	if (
+		toolContent === undefined ||
+		toolContent.size === 0 ||
+		currentIds === undefined ||
+		currentIds.size === 0
+	) {
 		return messages
 	}
 	const restored = new Set<string>()
@@ -277,7 +310,7 @@ const anthropicMessagesWithToolImages = (
 			const id = item["tool_use_id"]
 			const result = toolContent.get(id)
 			if (
-				isLatestMessage !== (id === latestId) ||
+				isLatestMessage !== currentIds.has(id) ||
 				result?.isError !== true ||
 				restored.has(id) ||
 				!result.content.some(({ type }) => type === "image") ||
@@ -314,6 +347,7 @@ const providerBody = (
 	if (body["model"] !== scope.model || body["stream"] !== true) {
 		return undefined
 	}
+	const allowParallel = scope.allowParallelTools ?? scope.allowNativeTools === true
 	const fields = provider === "openai" ? openAIFields : anthropicFields
 	const payload = Object.fromEntries(Object.entries(body).filter(([name]) => fields.includes(name)))
 	const limit = scope.outputTokenLimit
@@ -326,55 +360,85 @@ const providerBody = (
 			payload[field] = limit
 		}
 	}
-	const tools = Schema.is(Schema.Array(Schema.Json))(body["tools"])
-		? body["tools"].filter((tool) => {
-				if (scope.allowWebSearch === true && isAllowedWebSearchTool(tool, provider)) {
-					return true
-				}
-				if (provider === "openai") {
-					if (
-						scope.allowNativeTools === true &&
-						isObject(tool) &&
-						typeof tool["type"] === "string" &&
-						CODEX_NATIVE_TOOL_TYPES.has(tool["type"]) &&
-						scope.disabledNativeTools?.has(tool["type"]) !== true
-					) {
-						return true
+	let codexCheckfuNamespace = false
+	const tools: Array<Schema.Json> = []
+	if (Schema.is(Schema.Array(Schema.Json))(body["tools"])) {
+		for (const tool of body["tools"]) {
+			if (scope.allowWebSearch === true && isAllowedWebSearchTool(tool, provider)) {
+				tools.push(tool)
+				continue
+			}
+			if (provider === "openai") {
+				if (
+					isObject(tool) &&
+					tool["type"] === "namespace" &&
+					tool["name"] === CODEX_CHECKFU_NAMESPACE &&
+					isJsonArray(tool["tools"])
+				) {
+					codexCheckfuNamespace = true
+					for (const member of tool["tools"]) {
+						if (
+							allowedTool(member, scope.names) &&
+							member["type"] === "function" &&
+							isObject(member["parameters"])
+						) {
+							tools.push(member)
+						}
 					}
-					const nameAllowed =
-						allowedTool(tool, scope.names) ||
-						(scope.allowNativeTools === true &&
-							allowedTool(tool, CODEX_NATIVE_TOOL_NAMES) &&
-							scope.disabledNativeTools?.has(String(tool["name"])) !== true)
-					return (
-						nameAllowed &&
-						isObject(tool) &&
-						tool["type"] === "function" &&
-						isObject(tool["parameters"])
-					)
+					continue
+				}
+				if (
+					scope.allowNativeTools === true &&
+					isObject(tool) &&
+					typeof tool["type"] === "string" &&
+					CODEX_NATIVE_TOOL_TYPES.has(tool["type"]) &&
+					scope.disabledNativeTools?.has(tool["type"]) !== true
+				) {
+					tools.push(tool)
+					continue
 				}
 				const nameAllowed =
 					allowedTool(tool, scope.names) ||
 					(scope.allowNativeTools === true &&
-						allowedTool(tool, CLAUDE_NATIVE_TOOL_NAMES) &&
+						allowedTool(tool, CODEX_NATIVE_TOOL_NAMES) &&
 						scope.disabledNativeTools?.has(String(tool["name"])) !== true)
-				return (
+				if (
 					nameAllowed &&
 					isObject(tool) &&
-					(tool["type"] === undefined || tool["type"] === "custom") &&
-					isObject(tool["input_schema"])
-				)
-			})
-		: []
+					tool["type"] === "function" &&
+					isObject(tool["parameters"])
+				) {
+					tools.push(tool)
+				}
+				continue
+			}
+			const nameAllowed =
+				allowedTool(tool, scope.names) ||
+				(scope.allowNativeTools === true &&
+					allowedTool(tool, CLAUDE_NATIVE_TOOL_NAMES) &&
+					scope.disabledNativeTools?.has(String(tool["name"])) !== true)
+			if (
+				nameAllowed &&
+				isObject(tool) &&
+				(tool["type"] === undefined || tool["type"] === "custom") &&
+				isObject(tool["input_schema"])
+			) {
+				tools.push(tool)
+			}
+		}
+	}
 	if (provider === "openai") {
-		const input = openAIInputWithToolContent(payload["input"], scope.toolContent)
+		const input = openAIInputForProvider(payload["input"], scope.toolContent, scope.names)
 		return {
-			...payload,
-			...(input === undefined ? {} : { input }),
-			tools,
-			tool_choice: "auto",
-			...(scope.allowNativeTools === true ? {} : { parallel_tool_calls: false }),
-			store: false,
+			codexCheckfuNamespace,
+			body: {
+				...payload,
+				...(input === undefined ? {} : { input }),
+				tools,
+				tool_choice: "auto",
+				...(allowParallel ? {} : { parallel_tool_calls: false }),
+				store: false,
+			},
 		}
 	}
 	const maxTokens = payload["max_tokens"]
@@ -443,18 +507,75 @@ const providerBody = (
 	}))
 	const recovered = anthropicMessagesWithRecoveredResults(messages, scope)
 	return {
-		...payload,
-		messages: [...prefix, ...anthropicMessagesWithToolImages(recovered, scope)],
-		tools,
-		...(tools.length > 0
-			? {
-					tool_choice:
-						scope.allowNativeTools === true
+		codexCheckfuNamespace: false,
+		body: {
+			...payload,
+			messages: [...prefix, ...anthropicMessagesWithToolImages(recovered, scope)],
+			tools,
+			...(tools.length > 0
+				? {
+						tool_choice: allowParallel
 							? { type: "auto" }
 							: { type: "auto", disable_parallel_tool_use: true },
-				}
-			: {}),
+					}
+				: {}),
+		},
 	}
+}
+
+interface RestoredNamespaceItem {
+	readonly changed: boolean
+	readonly value: Schema.Json
+}
+
+const restoreCodexNamespaceItem = (
+	item: Schema.Json,
+	names: ReadonlySet<string>,
+): RestoredNamespaceItem => {
+	if (
+		!isObject(item) ||
+		item["type"] !== "function_call" ||
+		typeof item["name"] !== "string" ||
+		!names.has(item["name"]) ||
+		item["namespace"] !== undefined
+	) {
+		return { changed: false, value: item }
+	}
+	return {
+		changed: true,
+		value: { ...jsonFields(item), namespace: CODEX_CHECKFU_NAMESPACE },
+	}
+}
+
+const restoreCodexCheckfuNamespace = (
+	event: Schema.JsonObject,
+	names: ReadonlySet<string>,
+): Schema.JsonObject | undefined => {
+	const type = event["type"]
+	if (type === "response.output_item.added" || type === "response.output_item.done") {
+		const item = event["item"]
+		if (item === undefined) {
+			return undefined
+		}
+		const next = restoreCodexNamespaceItem(item, names)
+		return next.changed ? { ...jsonFields(event), item: next.value } : undefined
+	}
+	if (type === "response.completed" || type === "response.incomplete") {
+		const response = event["response"]
+		if (!isObject(response) || !isJsonArray(response["output"])) {
+			return undefined
+		}
+		let changed = false
+		const output = response["output"].map((item) => {
+			const next = restoreCodexNamespaceItem(item, names)
+			changed ||= next.changed
+			return next.value
+		})
+		return changed
+			? { ...jsonFields(event), response: { ...jsonFields(response), output } }
+			: undefined
+	}
+	return undefined
 }
 
 const validateOutputItem = (
@@ -469,6 +590,13 @@ const validateOutputItem = (
 	}
 	const type = item["type"]
 	if (type === "function_call") {
+		const namespace = item["namespace"]
+		if (namespace !== undefined && namespace !== null) {
+			if (namespace !== CODEX_CHECKFU_NAMESPACE || !allowedTool(item, names)) {
+				throw new Error("Codex provider returned an item outside the admitted tool catalog.")
+			}
+			return
+		}
 		if (
 			!allowedTool(item, names) &&
 			!(
@@ -728,6 +856,12 @@ export const makeNativeDispatch = (
 			typeof scope.latestToolResultId === "function"
 				? scope.latestToolResultId()
 				: scope.latestToolResultId
+		const toolResultIds =
+			scope.inStepToolResultIds !== undefined
+				? [...scope.inStepToolResultIds()]
+				: toolResultId === undefined
+					? []
+					: [toolResultId]
 		if (!active()) {
 			return new Response(null, { status: 403 })
 		}
@@ -831,6 +965,7 @@ export const makeNativeDispatch = (
 			// A crash after this checkpoint leaves the provider's result unknown.
 			dispatched = true
 			scope.onDispatch?.(toolResultId)
+			scope.onDispatchIds?.(toolResultIds)
 			const upstream = await fetchUpstream()
 			if (upstream.status === 401) {
 				credentialRejected = true
@@ -868,10 +1003,11 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 			return new Response(null, { status: 413 })
 		}
 		const wire = decodeObject(raw)
-		const body = providerBody(wire, scope, dialect)
-		if (body === undefined) {
+		const projected = providerBody(wire, scope, dialect)
+		if (projected === undefined) {
 			return new Response(null, { status: 403 })
 		}
+		const { body, codexCheckfuNamespace } = projected
 		const rejectedImage = rejectMissingNativeImages(
 			scope.inputImages,
 			wire[dialect === "anthropic" ? "messages" : "input"],
@@ -924,6 +1060,12 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 						active,
 						signal,
 						projectOutputLimit: true,
+						...(dialect === "openai" && codexCheckfuNamespace
+							? {
+									projectEvent: (event: Schema.JsonObject) =>
+										restoreCodexCheckfuNamespace(event, scope.names),
+								}
+							: {}),
 						event: (event) => {
 							validateOutput(
 								event,

@@ -2371,3 +2371,150 @@ it.each(["claude-code", "codex", "antigravity", "grok-build"] as const)(
 		expect(reattach2).toHaveBeenCalledTimes(1)
 	},
 )
+
+it("serves any settled result by callId from /mcp tools/call and allows parallel tool calls for Codex leases", async () => {
+	const session = "sess_00000000000000000000000000000099"
+	const kv = memoryKv()
+	const relay = makeNativeRelay({
+		session,
+		storage: {
+			kv,
+			sql: { exec: () => [] },
+			transactionSync: (action) => action(),
+			sync: async () => {},
+		},
+		record: { begin: async () => {}, settle: async () => {} },
+	})
+	const tools = [
+		{ name: "alpha", description: "Alpha", parameters: { type: "object" }, readOnlyHint: true },
+		{ name: "beta", description: "Beta", parameters: { type: "object" } },
+	] as const
+	const aliased = nativeToolAliases(tools)
+	const claudeLease = relay.open({
+		step: {
+			harness: "claude-code",
+			turn: 1,
+			model: "claude-sonnet-4-6",
+			instructions: "Resume both.",
+			input: "Resume.",
+			history: [],
+			tools,
+			results: [
+				{
+					id: "toolu_first",
+					name: "alpha",
+					arguments: { n: 1 },
+					text: "First settled",
+					isError: false,
+				},
+				{
+					id: "toolu_second",
+					name: "beta",
+					arguments: { n: 2 },
+					text: "Second settled",
+					isError: false,
+				},
+			],
+		},
+		storedSession: undefined,
+		binding: {
+			format: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-sonnet-4-6",
+			endpoint: new URL("https://api.anthropic.com/v1/messages"),
+			headers: { "x-api-key": "test" },
+		},
+		pricing: providerModelPrice("anthropic", "claude-sonnet-4-6"),
+		signal: AbortSignal.timeout(10_000),
+		observed: () => {},
+	})
+	try {
+		// Non-last result ("toolu_first") must be found by callId, not only .at(-1).
+		const firstRes = await relay.fetch(
+			new Request(`${NATIVE_RELAY_ORIGIN}/mcp`, {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${claudeLease.token}`,
+					"content-type": "application/json",
+					accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: {
+						name: aliased[0]!.alias,
+						arguments: { n: 1 },
+						_meta: { "claudecode/toolUseId": "toolu_first" },
+					},
+				}),
+			}),
+		)
+		expect(firstRes.status).toBe(200)
+		expect(await firstRes.json()).toMatchObject({
+			result: { content: [{ type: "text", text: "First settled" }], isError: false },
+		})
+	} finally {
+		claudeLease.close()
+	}
+
+	// Non-G2 Codex lease must still allow parallel tool calls (no parallel_tool_calls: false forced).
+	const upstreamBodies: Array<Schema.JsonObject> = []
+	const codexLease = relay.open({
+		step: {
+			harness: "codex",
+			turn: 1,
+			model: "gpt-5.4",
+			instructions: "Use parallel tools.",
+			input: "Go.",
+			history: [],
+			tools,
+			results: [],
+		},
+		storedSession: undefined,
+		binding: {
+			format: "openai-responses",
+			provider: "openai",
+			model: "gpt-5.4",
+			endpoint: new URL("https://api.openai.com/v1/responses"),
+			headers: { authorization: "Bearer test" },
+			fetch: async (_input, init) => {
+				upstreamBodies.push(JSON.parse(String(init?.body ?? "{}")) as Schema.JsonObject)
+				return new Response(
+					'event: response.completed\ndata: {"type":"response.completed","response":{"id":"r1","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+					{ headers: { "content-type": "text/event-stream" } },
+				)
+			},
+		},
+		pricing: providerModelPrice("openai", "gpt-5.4"),
+		signal: AbortSignal.timeout(10_000),
+		observed: () => {},
+	})
+	try {
+		const res = await relay.fetch(
+			new Request(`${NATIVE_RELAY_ORIGIN}/v1/responses`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${codexLease.token}` },
+				body: JSON.stringify({
+					model: "gpt-5.4",
+					stream: true,
+					input: [{ role: "user", content: [{ type: "input_text", text: "Go." }] }],
+					tools: [
+						{
+							type: "namespace",
+							name: "mcp__checkfu",
+							tools: [
+								{ type: "function", name: aliased[0]!.alias, parameters: { type: "object" } },
+							],
+						},
+					],
+				}),
+			}),
+		)
+		expect(res.status).toBe(200)
+		await res.text()
+		expect(upstreamBodies[0]?.["parallel_tool_calls"]).toBeUndefined()
+	} finally {
+		codexLease.close()
+	}
+})

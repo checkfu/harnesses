@@ -800,23 +800,32 @@ export const makeSessionMcp = (options: {
 		)
 		const tools = Array.from(
 			registry.byName,
-			([name, { binding, tool, names, permission, permissionSource, authorization }]) => ({
-				name,
-				server: binding.name,
-				publicName: names.public,
-				permission,
-				...(authorization === undefined ? {} : { authorization }),
-				...mcpToolDeclaration(tool),
-				permissionSource,
-				...toolDisplay(tool),
-				...(scriptSources.has(binding.name) ? {} : { scriptDiscoverable: false as const }),
-				...(httpServers.has(binding.name) ? { structuredOutputOptional: true as const } : {}),
-				execute: (
-					args: Schema.JsonObject,
-					signal: AbortSignal,
-					approved?: ToolAuthorization | null,
-				) => dispatch(binding, tool, args, signal, approved),
-			}),
+			([name, { binding, tool, names, permission, permissionSource, authorization }]) => {
+				const api = apiOf(binding)
+				const operationMethod = api?.operations.find((op) => op.name === tool.name)?.method
+				const readOnlyHint =
+					api !== undefined
+						? operationMethod === "get" || operationMethod === "head"
+						: tool.annotations?.readOnlyHint === true
+				return {
+					name,
+					server: binding.name,
+					publicName: names.public,
+					permission,
+					...(authorization === undefined ? {} : { authorization }),
+					...mcpToolDeclaration(tool),
+					permissionSource,
+					...toolDisplay(tool),
+					...(readOnlyHint ? { readOnlyHint: true as const } : {}),
+					...(scriptSources.has(binding.name) ? {} : { scriptDiscoverable: false as const }),
+					...(httpServers.has(binding.name) ? { structuredOutputOptional: true as const } : {}),
+					execute: (
+						args: Schema.JsonObject,
+						signal: AbortSignal,
+						approved?: ToolAuthorization | null,
+					) => dispatch(binding, tool, args, signal, approved),
+				}
+			},
 		)
 		return { tools, connections: connectionsOf(discovered) }
 	}

@@ -9,7 +9,7 @@ import {
 import { makeHarnessToolActions } from "../src/Harness/ToolActions.ts"
 import type { HarnessTurnRequest } from "../src/Harness/TurnContract.ts"
 import { NATIVE_RELAY_ORIGIN, nativeToolAliases } from "../src/Protocol/Native.ts"
-import type { NativeStepRequest } from "../src/Protocol/Native.ts"
+import type { NativeStepRequest, NativeStepResult } from "../src/Protocol/Native.ts"
 import {
 	UNATTENDED_APPROVAL_REFUSAL,
 	UNATTENDED_RESULT_REFUSAL,
@@ -255,7 +255,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			slowStarted.resolve()
 			return slowNever.promise
 		})
-		const makeDriver = (send: (step: NativeStepRequest) => Promise<any>) => {
+		const makeDriver = (send: (step: NativeStepRequest) => Promise<NativeStepResult>) => {
 			const relay = makeNativeRelay({ session, storage, record })
 			const calls = turnCalls()
 			const actions = makeHarnessToolActions(
@@ -311,7 +311,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			)
 			await slowStarted.promise
 			// Simulate Worker crash while slow tool is running (before aborting the turn).
-			await new Promise<never>(() => {})
+			return await new Promise<never>(() => {})
 		})
 		void firstRun.driver.settle(first, crashController.signal)
 		await slowStarted.promise
@@ -468,7 +468,7 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			slowStarted.resolve()
 			return slowNever.promise
 		})
-		const makeDriver = (send: (step: NativeStepRequest) => Promise<any>) => {
+		const makeDriver = (send: (step: NativeStepRequest) => Promise<NativeStepResult>) => {
 			const relay = makeNativeRelay({ session, storage, record })
 			const calls = turnCalls()
 			const actions = makeHarnessToolActions(
@@ -531,8 +531,11 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 			setTimeout(resolve, 25)
 		})
 		// Incarnation 1 must NOT have overwritten the durable cursor with settled/native_harness_unavailable.
+		// Concurrent inline execution keeps status="sending" (preserving nativeReceipt for step-reattach)
+		// while recording the in-flight tool call for crash recovery.
 		expect(storage.kv.get<Schema.JsonObject>("custom-attempt:turn:1")).toMatchObject({
-			status: "tool",
+			status: "sending",
+			inFlightTools: [expect.objectContaining({ id: "call_slow_drop", name: "mcp__srv__slow" })],
 		})
 		void pending
 
@@ -952,5 +955,750 @@ describe("inline Checkfu tool execution and per-turn web search", () => {
 		expect(captured).toHaveLength(1)
 		expect(JSON.stringify(captured[0]?.["messages"])).toContain(pngBase64)
 		expect(JSON.stringify(captured[0]?.["messages"])).toContain("Failed caption")
+	})
+
+	it("executes concurrent inline /checkfu-tool requests in parallel without serializing them", async () => {
+		const session = "sess_00000000000000000000000000000021"
+		const { storage } = memoryStorage()
+		const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+		const relay = makeNativeRelay({ session, storage, record })
+		const calls = turnCalls()
+		const actions = makeHarnessToolActions(
+			storage,
+			() => false,
+			() => calls,
+			() => true,
+		)
+		const first: HarnessTurnRequest = {
+			harness: "codex",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "openai",
+			modelId: "gpt-5.4",
+			system: null,
+			text: "Run two tools at once.",
+			unpublishedOperationIds: [],
+		}
+		// Barrier: call A only completes once call B has ALSO started executing!
+		const startedA = Promise.withResolvers<void>()
+		const startedB = Promise.withResolvers<void>()
+		let maxConcurrent = 0
+		let active = 0
+		const send = vi.fn(async (step: NativeStepRequest) => {
+			const [resA, resB] = await Promise.all([
+				relay.fetch(
+					new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
+						method: "POST",
+						headers: {
+							authorization: `Bearer ${step.relayToken}`,
+							"content-type": "application/json",
+						},
+						body: JSON.stringify({
+							id: "call_par_a",
+							name: "mcp__srv__probe",
+							arguments: { id: "a" },
+						}),
+					}),
+				),
+				relay.fetch(
+					new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
+						method: "POST",
+						headers: {
+							authorization: `Bearer ${step.relayToken}`,
+							"content-type": "application/json",
+						},
+						body: JSON.stringify({
+							id: "call_par_b",
+							name: "mcp__srv__probe",
+							arguments: { id: "b" },
+						}),
+					}),
+				),
+			])
+			expect(resA.status).toBe(200)
+			expect(resB.status).toBe(200)
+			expect(await resA.json()).toEqual({ kind: "result", text: "done:a", isError: false })
+			expect(await resB.json()).toEqual({ kind: "result", text: "done:b", isError: false })
+			return { type: "reply" as const, text: "Both ran concurrently." }
+		})
+		const driver = openNativeHarness({
+			nativeWorkspaceDir: "/workspace",
+			harness: "codex",
+			binding: {
+				format: "openai-responses",
+				provider: "openai",
+				model: "gpt-5.4",
+				endpoint: new URL("https://api.openai.com/v1/responses"),
+				headers: { authorization: "Bearer test" },
+			},
+			pricing: providerModelPrice("openai", "gpt-5.4"),
+			send,
+			ctx: fakeCtx(storage, session),
+			first,
+			tools: {
+				list: async () => [
+					{
+						name: "mcp__srv__probe",
+						description: "Probe parallel execution",
+						parameters: { type: "object", properties: { id: { type: "string" } } },
+						readOnlyHint: true,
+					},
+				],
+				call: (turn, call, signal) =>
+					actions.invoke(
+						turn,
+						call,
+						{
+							name: "probe",
+							server: "srv",
+							awaits: null,
+							execute: async (input) => {
+								active += 1
+								maxConcurrent = Math.max(maxConcurrent, active)
+								try {
+									if (input["id"] === "a") {
+										startedA.resolve()
+										await startedB.promise
+									} else {
+										startedB.resolve()
+										await startedA.promise
+									}
+									return {
+										content: [{ type: "text" as const, text: `done:${String(input["id"])}` }],
+										isError: false,
+									}
+								} finally {
+									active -= 1
+								}
+							},
+						},
+						signal,
+					),
+			},
+			relay,
+			history: () => [],
+			restoreWorkspace: actions.restoreWorkspace,
+		})
+		const outcome = await driver.settle(first, new AbortController().signal)
+		expect(outcome).toMatchObject({ ok: true, reply: { text: "Both ran concurrently." } })
+		expect(maxConcurrent).toBe(2)
+	})
+
+	it("pauses batched tool_calls together, settles partial answers incrementally, and resumes with all results", async () => {
+		const session = "sess_00000000000000000000000000000022"
+		const { storage } = memoryStorage()
+		const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+		const relay = makeNativeRelay({ session, storage, record })
+		const calls = turnCalls()
+		const actions = makeHarnessToolActions(
+			storage,
+			() => false,
+			() => calls,
+			() => true,
+		)
+		const first: HarnessTurnRequest = {
+			harness: "codex",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "openai",
+			modelId: "gpt-5.4",
+			system: null,
+			text: "Confirm two actions.",
+			unpublishedOperationIds: [],
+		}
+		const executed: Array<string> = []
+		const receivedResults: Array<NativeStepRequest["results"]> = []
+		const send = vi.fn(async (step: NativeStepRequest) => {
+			receivedResults.push(step.results)
+			if (step.results.length === 0) {
+				return {
+					type: "tool_calls" as const,
+					calls: [
+						{ id: "call_confirm_1", name: "mcp__srv__confirm", arguments: { which: "first" } },
+						{ id: "call_confirm_2", name: "mcp__srv__confirm", arguments: { which: "second" } },
+					],
+				}
+			}
+			return { type: "reply" as const, text: "Both confirmations settled." }
+		})
+		const driver = openNativeHarness({
+			nativeWorkspaceDir: "/workspace",
+			harness: "codex",
+			binding: {
+				format: "openai-responses",
+				provider: "openai",
+				model: "gpt-5.4",
+				endpoint: new URL("https://api.openai.com/v1/responses"),
+				headers: { authorization: "Bearer test" },
+			},
+			pricing: providerModelPrice("openai", "gpt-5.4"),
+			send,
+			ctx: fakeCtx(storage, session),
+			first,
+			tools: {
+				list: async () => [
+					{
+						name: "mcp__srv__confirm",
+						description: "Needs confirmation",
+						parameters: { type: "object", properties: { which: { type: "string" } } },
+					},
+				],
+				call: (turn, call, signal) =>
+					actions.invoke(
+						turn,
+						call,
+						{
+							name: "confirm",
+							server: "srv",
+							awaits: "confirmation",
+							execute: async (input) => {
+								const which = String(input["which"])
+								executed.push(which)
+								return {
+									content: [{ type: "text" as const, text: `confirmed:${which}` }],
+									isError: false,
+								}
+							},
+						},
+						signal,
+					),
+			},
+			relay,
+			history: () => [],
+			restoreWorkspace: actions.restoreWorkspace,
+		})
+
+		// Round 1: both calls pause together.
+		const pausedBoth = await driver.settle(first, new AbortController().signal)
+		expect(pausedBoth?.ok).toBe("paused")
+		if (pausedBoth === null || pausedBoth.ok !== "paused") {
+			throw new Error("Expected paused outcome")
+		}
+		expect(pausedBoth.calls).toHaveLength(2)
+		const [parked1, parked2] = pausedBoth.calls
+		expect(parked1).toBeDefined()
+		expect(parked2).toBeDefined()
+		expect(executed).toEqual([])
+
+		// Answer only the first confirmation -> first executes & persists, second stays paused!
+		expect(
+			actions.answerCall(parked1!.tool_use_id, {
+				type: "confirmation",
+				allow: true,
+				deny_message: "",
+			}),
+		).toBe("delivered")
+		const pausedOne = await driver.settle(first, new AbortController().signal)
+		expect(pausedOne?.ok).toBe("paused")
+		if (pausedOne === null || pausedOne.ok !== "paused") {
+			throw new Error("Expected single remaining paused call")
+		}
+		expect(pausedOne.calls).toHaveLength(1)
+		expect(pausedOne.calls[0]?.tool_use_id).toBe(parked2!.tool_use_id)
+		expect(executed).toEqual(["first"])
+		expect(send).toHaveBeenCalledTimes(1)
+
+		// Answer the second confirmation -> second executes (first is NOT re-run), container resumes with BOTH results!
+		expect(
+			actions.answerCall(parked2!.tool_use_id, {
+				type: "confirmation",
+				allow: true,
+				deny_message: "",
+			}),
+		).toBe("delivered")
+		const completed = await driver.settle(first, new AbortController().signal)
+		expect(completed).toMatchObject({ ok: true, reply: { text: "Both confirmations settled." } })
+		expect(executed).toEqual(["first", "second"])
+		expect(send).toHaveBeenCalledTimes(2)
+		expect(receivedResults[1]).toEqual([
+			{
+				id: "call_confirm_1",
+				name: "mcp__srv__confirm",
+				arguments: { which: "first" },
+				text: "confirmed:first",
+				isError: false,
+			},
+			{
+				id: "call_confirm_2",
+				name: "mcp__srv__confirm",
+				arguments: { which: "second" },
+				text: "confirmed:second",
+				isError: false,
+			},
+		])
+	})
+
+	it("recovers two concurrent inFlightTools safely without re-executing either on container drop", async () => {
+		const session = "sess_00000000000000000000000000000023"
+		const { storage } = memoryStorage()
+		const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+		const first: HarnessTurnRequest = {
+			harness: "codex",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "openai",
+			modelId: "gpt-5.4",
+			system: null,
+			text: "Run two slow tools.",
+			unpublishedOperationIds: [],
+		}
+		const startedA = Promise.withResolvers<void>()
+		const startedB = Promise.withResolvers<void>()
+		const execute = vi.fn(async (input: Schema.JsonObject) => {
+			if (input["which"] === "a") {
+				startedA.resolve()
+			} else {
+				startedB.resolve()
+			}
+			return await new Promise<{
+				content: Array<{ type: "text"; text: string }>
+				isError: boolean
+			}>(() => {})
+		})
+		const makeDriver = (send: (step: NativeStepRequest) => Promise<NativeStepResult>) => {
+			const relay = makeNativeRelay({ session, storage, record })
+			const actions = makeHarnessToolActions(
+				storage,
+				() => false,
+				() => turnCalls(),
+				() => true,
+			)
+			const driver = openNativeHarness({
+				nativeWorkspaceDir: "/workspace",
+				harness: "codex",
+				binding: {
+					format: "openai-responses",
+					provider: "openai",
+					model: "gpt-5.4",
+					endpoint: new URL("https://api.openai.com/v1/responses"),
+					headers: { authorization: "Bearer test" },
+				},
+				pricing: providerModelPrice("openai", "gpt-5.4"),
+				send,
+				ctx: fakeCtx(storage, session),
+				first,
+				tools: {
+					list: async () => [
+						{ name: "mcp__srv__slow", description: "Slow", parameters: { type: "object" } },
+					],
+					call: (turn, call, signal) =>
+						actions.invoke(
+							turn,
+							call,
+							{ name: "slow", server: "srv", awaits: null, execute },
+							signal,
+						),
+				},
+				relay,
+				history: () => [],
+				restoreWorkspace: actions.restoreWorkspace,
+			})
+			return { driver, relay }
+		}
+
+		const firstRun = makeDriver(async (step) => {
+			for (const [id, which] of [
+				["call_slow_a", "a"],
+				["call_slow_b", "b"],
+			] as const) {
+				void firstRun.relay.fetch(
+					new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
+						method: "POST",
+						headers: {
+							authorization: `Bearer ${step.relayToken}`,
+							"content-type": "application/json",
+						},
+						body: JSON.stringify({ id, name: "mcp__srv__slow", arguments: { which } }),
+					}),
+				)
+			}
+			await Promise.all([startedA.promise, startedB.promise])
+			throw new Error("Network connection lost.")
+		})
+		const pending = firstRun.driver.settle(first, new AbortController().signal)
+		await Promise.all([startedA.promise, startedB.promise])
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 25)
+		})
+		const saved = storage.kv.get<Schema.JsonObject>("custom-attempt:turn:1")
+		expect(saved).toMatchObject({ status: "sending" })
+		expect(saved?.["inFlightTools"]).toHaveLength(2)
+		void pending
+
+		const recoveredResults: Array<NativeStepRequest["results"]> = []
+		const secondRun = makeDriver(async (step) => {
+			recoveredResults.push(step.results)
+			return { type: "reply" as const, text: "Recovered both." }
+		})
+		const recovered = await secondRun.driver.settle(first, new AbortController().signal)
+		expect(recovered).toMatchObject({ ok: true, reply: { text: "Recovered both." } })
+		expect(execute).toHaveBeenCalledTimes(2)
+		expect(recoveredResults[0]?.map((r) => r.id).sort()).toEqual(["call_slow_a", "call_slow_b"])
+		expect(
+			recoveredResults[0]?.every((r) => r.isError && r.text.includes("may have changed")),
+		).toBe(true)
+	})
+
+	it("recovers legacy singular tool and paused KV cursors cleanly", async () => {
+		const session = "sess_00000000000000000000000000000024"
+		const { storage } = memoryStorage()
+		const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+		const relay = makeNativeRelay({ session, storage, record })
+		const calls = turnCalls()
+		const actions = makeHarnessToolActions(
+			storage,
+			() => false,
+			() => calls,
+			() => true,
+		)
+		const first: HarnessTurnRequest = {
+			harness: "codex",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "openai",
+			modelId: "gpt-5.4",
+			system: null,
+			text: "Legacy cursor.",
+			unpublishedOperationIds: [],
+		}
+		// Seed a pre-Epic-4 singular status="tool" cursor directly in KV.
+		storage.kv.put("custom-attempt:turn:1", {
+			status: "tool",
+			progress: {
+				prompt: {
+					session_id: session,
+					turn: 1,
+					provider: "openai",
+					model: "gpt-5.4",
+					input: "Legacy cursor.",
+					instructions: "Handle legacy cursor.",
+					history: [],
+					tools: [{ name: "mcp__srv__echo", description: "Echo", parameters: { type: "object" } }],
+					tool_results: [],
+				},
+				results: [],
+			},
+			call: {
+				type: "tool_call",
+				id: "call_legacy_1",
+				name: "mcp__srv__echo",
+				arguments: { text: "hi" },
+			},
+		})
+		const received: Array<NativeStepRequest["results"]> = []
+		const driver = openNativeHarness({
+			nativeWorkspaceDir: "/workspace",
+			harness: "codex",
+			binding: {
+				format: "openai-responses",
+				provider: "openai",
+				model: "gpt-5.4",
+				endpoint: new URL("https://api.openai.com/v1/responses"),
+				headers: { authorization: "Bearer test" },
+			},
+			pricing: providerModelPrice("openai", "gpt-5.4"),
+			send: async (step) => {
+				received.push(step.results)
+				return { type: "reply" as const, text: "Recovered legacy cursor." }
+			},
+			ctx: fakeCtx(storage, session),
+			first,
+			tools: {
+				list: async () => [
+					{ name: "mcp__srv__echo", description: "Echo", parameters: { type: "object" } },
+				],
+				call: (turn, call, signal) =>
+					actions.invoke(
+						turn,
+						call,
+						{
+							name: "echo",
+							server: "srv",
+							awaits: null,
+							execute: async (input) => ({
+								content: [{ type: "text" as const, text: `legacy:${String(input["text"])}` }],
+								isError: false,
+							}),
+						},
+						signal,
+					),
+			},
+			relay,
+			history: () => [],
+			restoreWorkspace: actions.restoreWorkspace,
+		})
+		const outcome = await driver.settle(first, new AbortController().signal)
+		expect(outcome).toMatchObject({ ok: true, reply: { text: "Recovered legacy cursor." } })
+		expect(received[0]).toEqual([
+			{
+				id: "call_legacy_1",
+				name: "mcp__srv__echo",
+				arguments: { text: "hi" },
+				text: "legacy:hi",
+				isError: false,
+			},
+		])
+	})
+
+	it("propagates readOnlyHint only on proven read-only tools and restores images for multiple parallel failed Claude tools", async () => {
+		const session = "sess_00000000000000000000000000000025"
+		const { storage } = memoryStorage()
+		const record = { begin: vi.fn(async () => {}), settle: vi.fn(async () => {}) }
+		const relay = makeNativeRelay({ session, storage, record })
+		const calls = turnCalls()
+		const actions = makeHarnessToolActions(
+			storage,
+			() => false,
+			() => calls,
+			() => true,
+		)
+		const pngA =
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII="
+		const pngB =
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+		const first: HarnessTurnRequest = {
+			harness: "claude-code",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "anthropic",
+			modelId: "claude-sonnet-4-6",
+			system: null,
+			text: "Call two read-only image tools.",
+			unpublishedOperationIds: [],
+		}
+		const captured: Array<Schema.JsonObject> = []
+		let offeredStepTools: NativeStepRequest["tools"] = []
+		let listedTools: Array<{ name: string; annotations?: Schema.JsonObject }> | undefined
+		const mcpReplies: Array<{ text: string | undefined; isError: boolean | undefined }> = []
+		let modelStatus = 0
+		let readAliasName = ""
+		let mutateAliasName = ""
+		const send = vi.fn(async (step: NativeStepRequest) => {
+			offeredStepTools = step.tools
+			const aliases = nativeToolAliases(step.tools)
+			const readAlias = aliases.find((t) => t.name === "mcp__srv__read_img")!
+			const mutateAlias = aliases.find((t) => t.name === "mcp__srv__mutate")!
+			readAliasName = readAlias.alias
+			mutateAliasName = mutateAlias.alias
+			const [preflight1, preflight2] = await Promise.all([
+				relay.fetch(
+					new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
+						method: "POST",
+						headers: {
+							authorization: `Bearer ${step.relayToken}`,
+							"content-type": "application/json",
+						},
+						body: JSON.stringify({
+							id: "toolu_img_1",
+							name: "mcp__srv__read_img",
+							arguments: { slot: "a" },
+						}),
+					}),
+				),
+				relay.fetch(
+					new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
+						method: "POST",
+						headers: {
+							authorization: `Bearer ${step.relayToken}`,
+							"content-type": "application/json",
+						},
+						body: JSON.stringify({
+							id: "toolu_img_2",
+							name: "mcp__srv__read_img",
+							arguments: { slot: "b" },
+						}),
+					}),
+				),
+			])
+			if (preflight1.status !== 200 || preflight2.status !== 200) {
+				throw new Error(`Unexpected preflight status: ${preflight1.status}/${preflight2.status}`)
+			}
+			// Verify /mcp tools/list sets readOnlyHint ONLY on read_img, NOT on mutate.
+			const listRes = await relay.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/mcp`, {
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${step.relayToken}`,
+						"content-type": "application/json",
+						accept: "application/json, text/event-stream",
+					},
+					body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+				}),
+			)
+			const listed = (await listRes.json()) as {
+				result?: { tools?: Array<{ name: string; annotations?: Schema.JsonObject }> }
+			}
+			listedTools = listed.result?.tools
+
+			// Verify /mcp tools/call looks up BOTH results by callId (not just .at(-1)).
+			for (const [reqId, toolUseId] of [
+				[2, "toolu_img_1"],
+				[3, "toolu_img_2"],
+			] as const) {
+				const callRes = await relay.fetch(
+					new Request(`${NATIVE_RELAY_ORIGIN}/mcp`, {
+						method: "POST",
+						headers: {
+							authorization: `Bearer ${step.relayToken}`,
+							"content-type": "application/json",
+							accept: "application/json, text/event-stream",
+						},
+						body: JSON.stringify({
+							jsonrpc: "2.0",
+							id: reqId,
+							method: "tools/call",
+							params: {
+								name: readAlias.alias,
+								arguments: {},
+								_meta: { "claudecode/toolUseId": toolUseId },
+							},
+						}),
+					}),
+				)
+				const parsed = (await callRes.json()) as {
+					result?: { content?: Array<{ type?: string; text?: string }>; isError?: boolean }
+				}
+				mcpReplies.push({
+					text: parsed.result?.content?.find((part) => part.type === "text")?.text,
+					isError: parsed.result?.isError,
+				})
+			}
+
+			// Next Anthropic continuation carries BOTH failed tool_results in ONE user message.
+			const modelRes = await relay.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/v1/messages`, {
+					method: "POST",
+					headers: {
+						authorization: `Bearer ${step.relayToken}`,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({
+						model: "claude-sonnet-4-6",
+						max_tokens: 512,
+						stream: true,
+						messages: [
+							{ role: "user", content: "Call two read-only image tools." },
+							{
+								role: "assistant",
+								content: [
+									{
+										type: "tool_use",
+										id: "toolu_img_1",
+										name: `mcp__checkfu__${readAlias.alias}`,
+										input: { slot: "a" },
+									},
+									{
+										type: "tool_use",
+										id: "toolu_img_2",
+										name: `mcp__checkfu__${readAlias.alias}`,
+										input: { slot: "b" },
+									},
+								],
+							},
+							{
+								role: "user",
+								content: [
+									{
+										type: "tool_result",
+										tool_use_id: "toolu_img_1",
+										content: "Fail A",
+										is_error: true,
+									},
+									{
+										type: "tool_result",
+										tool_use_id: "toolu_img_2",
+										content: "Fail B",
+										is_error: true,
+									},
+								],
+							},
+						],
+						tools: [],
+					}),
+				}),
+			)
+			modelStatus = modelRes.status
+			await modelRes.text()
+			return { type: "reply" as const, text: "Both failed images restored." }
+		})
+		const driver = openNativeHarness({
+			nativeWorkspaceDir: "/workspace",
+			harness: "claude-code",
+			binding: {
+				format: "anthropic-messages",
+				provider: "anthropic",
+				model: "claude-sonnet-4-6",
+				endpoint: new URL("https://api.anthropic.com/v1/messages"),
+				headers: { "x-api-key": "test" },
+				fetch: async (_input, init) => {
+					captured.push(JSON.parse(String(init?.body ?? "{}")) as Schema.JsonObject)
+					return anthropicSse({ text: "Both failed images restored." })
+				},
+			},
+			pricing: providerModelPrice("anthropic", "claude-sonnet-4-6"),
+			send,
+			ctx: fakeCtx(storage, session),
+			first,
+			tools: {
+				list: async () => [
+					{
+						name: "mcp__srv__read_img",
+						description: "Read image",
+						parameters: { type: "object" },
+						readOnlyHint: true,
+					},
+					{
+						name: "mcp__srv__mutate",
+						description: "Mutate state",
+						parameters: { type: "object" },
+					},
+				],
+				call: (turn, call, signal) =>
+					actions.invoke(
+						turn,
+						call,
+						{
+							name: "read_img",
+							server: "srv",
+							awaits: null,
+							execute: async (input) => ({
+								content: [
+									{
+										type: "image" as const,
+										data: input["slot"] === "a" ? pngA : pngB,
+										mimeType: "image/png",
+									},
+									{ type: "text" as const, text: input["slot"] === "a" ? "Fail A" : "Fail B" },
+								],
+								isError: true,
+							}),
+						},
+						signal,
+					),
+			},
+			relay,
+			history: () => [],
+			restoreWorkspace: actions.restoreWorkspace,
+			stepToolImages: actions.stepToolImages,
+		})
+		const outcome = await driver.settle(first, new AbortController().signal)
+		expect(outcome).toMatchObject({ ok: true, reply: { text: "Both failed images restored." } })
+		expect(offeredStepTools.find((t) => t.name === "mcp__srv__read_img")?.readOnlyHint).toBe(true)
+		expect(
+			offeredStepTools.find((t) => t.name === "mcp__srv__mutate")?.readOnlyHint,
+		).toBeUndefined()
+		expect(listedTools?.find((t) => t.name === readAliasName)?.annotations).toEqual({
+			readOnlyHint: true,
+		})
+		expect(listedTools?.find((t) => t.name === mutateAliasName)?.annotations).toBeUndefined()
+		expect(mcpReplies).toEqual([
+			{ text: "Fail A", isError: true },
+			{ text: "Fail B", isError: true },
+		])
+		expect(modelStatus).toBe(200)
+		expect(captured).toHaveLength(1)
+		const serialized = JSON.stringify(captured[0]?.["messages"])
+		expect(serialized).toContain(pngA)
+		expect(serialized).toContain(pngB)
 	})
 })

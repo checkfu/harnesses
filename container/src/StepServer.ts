@@ -19,6 +19,7 @@ import {
 	NATIVE_CODEX_G2,
 	NATIVE_GROK_G2,
 	NATIVE_ANTIGRAVITY_G2,
+	NATIVE_PARALLEL_TOOL_PAUSES,
 	NATIVE_STEP_ID_HEADER,
 	NATIVE_STEP_REATTACH,
 	NATIVE_STEP_RECEIPT_HEADER,
@@ -163,6 +164,31 @@ const readRequest = async (request: IncomingMessage) => {
 	return parseRequest(Buffer.concat(chunks, length).toString("utf8"))
 }
 
+const legacyCompatibleResult = (
+	result: NativeStepResult,
+	protocol: typeof NATIVE_STEP_PROTOCOL | undefined,
+): NativeStepResult => {
+	if (protocol !== undefined || result.type !== "tool_calls") {
+		return result
+	}
+	const [first] = result.calls
+	if (first === undefined) {
+		return result
+	}
+	return {
+		type: "tool_call",
+		id: first.id,
+		name: first.name,
+		arguments: first.arguments,
+		...(result.observedTools === undefined ? {} : { observedTools: result.observedTools }),
+		...(result.codexThreadId === undefined ? {} : { codexThreadId: result.codexThreadId }),
+		...(result.grokSessionId === undefined ? {} : { grokSessionId: result.grokSessionId }),
+		...(result.antigravityConversationId === undefined
+			? {}
+			: { antigravityConversationId: result.antigravityConversationId }),
+	}
+}
+
 export const createNativeStepServer = (
 	controlToken: string,
 	runStep: (
@@ -188,6 +214,7 @@ export const createNativeStepServer = (
 			NATIVE_CODEX_G2,
 			NATIVE_GROK_G2,
 			NATIVE_ANTIGRAVITY_G2,
+			NATIVE_PARALLEL_TOOL_PAUSES,
 			NATIVE_STEP_REATTACH,
 			...(complete === undefined ? [] : [NATIVE_STEP_RECEIPTS]),
 		],
@@ -389,7 +416,8 @@ export const createNativeStepServer = (
 					const result =
 						lazy === undefined ? await runStep(step, signal) : await runStep(step, signal, true)
 					signal.throwIfAborted()
-					const encoding = encodeNativeStepResult(result, protocol)
+					const compatibleResult = legacyCompatibleResult(result, protocol)
+					const encoding = encodeNativeStepResult(compatibleResult, protocol)
 					if (encoding._tag === "Failure") {
 						throw new NativeEngineFailure({ reason: "invalid_result" })
 					}
@@ -495,7 +523,8 @@ export const createNativeStepServer = (
 					const result =
 						lazy === undefined ? await runStep(step, signal) : await runStep(step, signal, true)
 					signal.throwIfAborted()
-					const encoding = encodeNativeStepResult(result, protocol)
+					const compatibleResult = legacyCompatibleResult(result, protocol)
+					const encoding = encodeNativeStepResult(compatibleResult, protocol)
 					if (encoding._tag === "Failure") {
 						throw new NativeEngineFailure({ reason: "invalid_result" })
 					}

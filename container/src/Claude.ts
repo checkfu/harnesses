@@ -1,5 +1,9 @@
 import { isNativeEngineFailure, NativeEngineFailure } from "../../src/Protocol/Native.ts"
-import type { NativeFailureReason, NativeObservedTool } from "../../src/Protocol/Native.ts"
+import type {
+	NativeFailureReason,
+	NativeObservedTool,
+	NativeToolCallItem,
+} from "../../src/Protocol/Native.ts"
 import { claudeDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
 import { query } from "@anthropic-ai/claude-agent-sdk"
 import type {
@@ -104,15 +108,19 @@ export type ClaudeStepResult =
 			readonly arguments: Schema.JsonObject
 			readonly observedTools?: ReadonlyArray<NativeObservedTool>
 	  }
+	| {
+			readonly type: "tool_calls"
+			readonly calls: ReadonlyArray<NativeToolCallItem>
+			readonly observedTools?: ReadonlyArray<NativeObservedTool>
+	  }
 
-const hasDeferredToolUse = (
+const pendingDeferredToolUseIds = (
 	entries: ReadonlyArray<SessionStoreEntry> | null,
-	toolUseId: string,
-): boolean => {
+): ReadonlySet<string> => {
+	const pending = new Set<string>()
 	if (entries === null || entries.length === 0) {
-		return false
+		return pending
 	}
-	let deferred = false
 	for (const entry of entries) {
 		const record: unknown = entry
 		if (!Predicate.isObject(record)) {
@@ -123,9 +131,9 @@ const hasDeferredToolUse = (
 			if (
 				Predicate.isObject(attachment) &&
 				attachment["type"] === "hook_deferred_tool" &&
-				attachment["toolUseID"] === toolUseId
+				typeof attachment["toolUseID"] === "string"
 			) {
-				deferred = true
+				pending.add(attachment["toolUseID"])
 			}
 			continue
 		}
@@ -141,13 +149,13 @@ const hasDeferredToolUse = (
 			if (
 				Predicate.isObject(block) &&
 				block["type"] === "tool_result" &&
-				block["tool_use_id"] === toolUseId
+				typeof block["tool_use_id"] === "string"
 			) {
-				return false
+				pending.delete(block["tool_use_id"])
 			}
 		}
 	}
-	return deferred
+	return pending
 }
 
 export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeStepResult> => {
@@ -180,10 +188,12 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		const resolvedCwd = await realpath(effectiveCwd).catch(() => effectiveCwd)
 		const projectKey = resolvedCwd.replaceAll(/[^a-zA-Z0-9]/g, "-")
 		const saved = await transcript.load({ projectKey, sessionId })
-		if (!hasDeferredToolUse(saved, request.input.id)) {
+		const pendingDeferred = pendingDeferredToolUseIds(saved)
+		if (pendingDeferred.size !== 1 || !pendingDeferred.has(request.input.id)) {
 			// A crash mid-inline-tool leaves SessionStore without the hook_deferred_tool
-			// attachment (even if the assistant tool_use entry was eagerly flushed).
-			// Restart the turn cleanly; the relay injects the recovered tool_use/tool_result pair.
+			// attachment, and a multi-tool pause leaves 2+ deferred calls which Claude Code
+			// 2.1.332 cannot replay cleanly via single deferred_tool_use. Restart the turn
+			// cleanly; the relay injects the recovered tool_use/tool_result batch.
 			effectiveResume = false
 			effectiveInput = {
 				type: "prompt",
@@ -226,7 +236,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 	const abortController = new AbortController()
 	const abort = () => abortController.abort(signal.reason)
 	signal.addEventListener("abort", abort, { once: true })
-	let called: ToolCall | undefined
+	const deferredCalls: Array<ToolCall> = []
 	let refused: NativeFailureReason | undefined
 	let replayed = false
 	const observed = createObservedToolReporter({ relay, signal })
@@ -300,10 +310,6 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		if (mcpMode === "live") {
 			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
 		}
-		if (called !== undefined) {
-			refused = "claude_parallel_tool"
-			return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } }
-		}
 		if (isG2Native) {
 			try {
 				const inline = await executeInlineCheckfuTool(
@@ -321,7 +327,9 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 				return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "defer" } }
 			}
 		}
-		called = call
+		if (!deferredCalls.some((entry) => entry.id === call.id)) {
+			deferredCalls.push(call)
+		}
 		return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "defer" } }
 	}
 	const afterTool: HookCallback = async (input) => {
@@ -481,25 +489,39 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 		const observedTools = observed.list()
 		if (result.stop_reason === "tool_deferred") {
 			const deferred = result.deferred_tool_use
-			const name = called === undefined ? undefined : toolAliases.get(called.alias)
+			const matchedDeferred =
+				deferred !== undefined &&
+				deferredCalls.some(
+					(entry) => entry.id === deferred.id && deferred.name === `${toolPrefix}${entry.alias}`,
+				)
+			const resolvedCalls = deferredCalls.flatMap((entry) => {
+				const name = toolAliases.get(entry.alias)
+				return name === undefined ? [] : [{ id: entry.id, name, arguments: entry.arguments }]
+			})
 			if (
-				deferred === undefined ||
-				called === undefined ||
-				deferred.id !== called.id ||
-				deferred.name !== `${toolPrefix}${called.alias}` ||
-				name === undefined
+				!matchedDeferred ||
+				resolvedCalls.length !== deferredCalls.length ||
+				resolvedCalls.length === 0
 			) {
 				throw new NativeEngineFailure({ reason: "claude_deferred_mismatch" })
 			}
+			const [only] = resolvedCalls
+			if (resolvedCalls.length === 1 && only !== undefined) {
+				return {
+					type: "tool_call",
+					id: only.id,
+					name: only.name,
+					arguments: only.arguments,
+					...(observedTools.length === 0 ? {} : { observedTools }),
+				}
+			}
 			return {
-				type: "tool_call",
-				id: called.id,
-				name,
-				arguments: called.arguments,
+				type: "tool_calls",
+				calls: resolvedCalls,
 				...(observedTools.length === 0 ? {} : { observedTools }),
 			}
 		}
-		if (called !== undefined) {
+		if (deferredCalls.length > 0) {
 			throw new NativeEngineFailure({ reason: "claude_deferred_missing" })
 		}
 		return {

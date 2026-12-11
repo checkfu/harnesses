@@ -31,6 +31,17 @@ describe("harnessCapabilities", () => {
 		}
 	})
 
+	it("reports verified Epic 4 parallelTools and detachedWait capabilities honestly", () => {
+		expect(harnessCapabilities.codex.parallelTools).toBe(true)
+		expect(harnessCapabilities.codex.detachedWait).toBe("exact")
+		expect(harnessCapabilities["claude-code"].parallelTools).toBe(true)
+		expect(harnessCapabilities["claude-code"].detachedWait).toBe("exact")
+		expect(harnessCapabilities.antigravity.parallelTools).toBe(false)
+		expect(harnessCapabilities.antigravity.detachedWait).toBe("note")
+		expect(harnessCapabilities["grok-build"].parallelTools).toBe(false)
+		expect(harnessCapabilities["grok-build"].detachedWait).toBe("note")
+	})
+
 	it("classifies chat-gateway effort formats consistently", () => {
 		expect(chatGatewayEffortFormat("openrouter", "https://openrouter.ai")).toBe("reasoning")
 		expect(chatGatewayEffortFormat("custom", "https://openrouter.ai")).toBe("reasoning")

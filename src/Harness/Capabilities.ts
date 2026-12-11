@@ -166,7 +166,8 @@ export const harnessCapabilities = {
 			web: "provider",
 			subagents: false,
 		},
-		detachedWait: "note",
+		detachedWait: "exact",
+		parallelTools: true,
 		effort: "engine",
 	},
 	"claude-code": {
@@ -179,6 +180,7 @@ export const harnessCapabilities = {
 			subagents: true,
 		},
 		detachedWait: "exact",
+		parallelTools: true,
 		effort: "engine",
 	},
 	antigravity: {

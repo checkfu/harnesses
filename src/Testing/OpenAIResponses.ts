@@ -51,7 +51,17 @@ export type FakeOpenAIAction =
 			readonly kind: "tool_call"
 			readonly callId?: string
 			readonly name: string
+			readonly namespace?: string
 			readonly arguments: Schema.JsonObject
+	  }
+	| {
+			readonly kind: "tool_calls"
+			readonly calls: ReadonlyArray<{
+				readonly callId?: string
+				readonly name: string
+				readonly namespace?: string
+				readonly arguments: Schema.JsonObject
+			}>
 	  }
 	| {
 			readonly kind: "hold"
@@ -101,10 +111,31 @@ const extractInputMessages = (input: unknown): ReadonlyArray<OpenAIInputMessage>
 	return messages
 }
 
-const extractToolNames = (tools: unknown): ReadonlyArray<string> =>
-	Array.isArray(tools)
-		? tools.flatMap((tool) => (isRecord(tool) && typeof tool.name === "string" ? [tool.name] : []))
-		: []
+const extractToolCatalog = (tools: unknown) => {
+	const names: Array<string> = []
+	const namespaces = new Map<string, string>()
+	if (!Array.isArray(tools)) {
+		return { names, namespaces }
+	}
+	for (const tool of tools) {
+		if (!isRecord(tool)) {
+			continue
+		}
+		if (tool.type === "namespace" && typeof tool.name === "string" && Array.isArray(tool.tools)) {
+			for (const member of tool.tools) {
+				if (isRecord(member) && typeof member.name === "string") {
+					names.push(member.name)
+					namespaces.set(member.name, tool.name)
+				}
+			}
+			continue
+		}
+		if (typeof tool.name === "string") {
+			names.push(tool.name)
+		}
+	}
+	return { names, namespaces }
+}
 
 const extractToolOutputsAfterLastUser = (input: unknown): ReadonlyArray<string> => {
 	if (!Array.isArray(input)) {
@@ -273,64 +304,70 @@ const writeTextReplyEvents = async (
 	res.end()
 }
 
-const writeToolCallEvents = (
+const writeToolCallsEvents = (
 	res: ServerResponse,
 	responseId: string,
-	callId: string,
-	name: string,
-	args: Schema.JsonObject,
+	calls: ReadonlyArray<{
+		readonly callId: string
+		readonly name: string
+		readonly namespace?: string
+		readonly arguments: Schema.JsonObject
+	}>,
 ): void => {
-	const item = {
+	const items = calls.map(({ callId, name, namespace, arguments: args }) => ({
 		id: `fc_${callId}`,
 		type: "function_call",
 		call_id: callId,
+		...(namespace === undefined ? {} : { namespace }),
 		name,
 		arguments: JSON.stringify(args),
 		status: "completed",
-	}
+	}))
 	res.write(
 		sseEvent("response.created", {
 			type: "response.created",
 			response: { id: responseId, status: "in_progress" },
 		}),
 	)
-	res.write(
-		sseEvent("response.output_item.added", {
-			type: "response.output_item.added",
-			output_index: 0,
-			item: { ...item, arguments: "", status: "in_progress" },
-		}),
-	)
-	res.write(
-		sseEvent("response.function_call_arguments.delta", {
-			type: "response.function_call_arguments.delta",
-			item_id: item.id,
-			output_index: 0,
-			delta: item.arguments,
-		}),
-	)
-	res.write(
-		sseEvent("response.function_call_arguments.done", {
-			type: "response.function_call_arguments.done",
-			item_id: item.id,
-			output_index: 0,
-			arguments: item.arguments,
-		}),
-	)
-	res.write(
-		sseEvent("response.output_item.done", {
-			type: "response.output_item.done",
-			output_index: 0,
-			item,
-		}),
-	)
+	for (const [index, item] of items.entries()) {
+		res.write(
+			sseEvent("response.output_item.added", {
+				type: "response.output_item.added",
+				output_index: index,
+				item: { ...item, arguments: "", status: "in_progress" },
+			}),
+		)
+		res.write(
+			sseEvent("response.function_call_arguments.delta", {
+				type: "response.function_call_arguments.delta",
+				item_id: item.id,
+				output_index: index,
+				delta: item.arguments,
+			}),
+		)
+		res.write(
+			sseEvent("response.function_call_arguments.done", {
+				type: "response.function_call_arguments.done",
+				item_id: item.id,
+				output_index: index,
+				arguments: item.arguments,
+			}),
+		)
+		res.write(
+			sseEvent("response.output_item.done", {
+				type: "response.output_item.done",
+				output_index: index,
+				item,
+			}),
+		)
+	}
 	res.write(
 		sseEvent("response.completed", {
 			type: "response.completed",
 			response: {
 				id: responseId,
 				status: "completed",
-				output: [item],
+				output: items,
 				usage: {
 					input_tokens: 12,
 					output_tokens: 6,
@@ -394,6 +431,7 @@ export const startFakeOpenAIResponsesServer = async (
 			req.on("aborted", markAborted)
 			res.on("close", markAborted)
 
+			const catalog = extractToolCatalog(body.tools)
 			const record: RecordedOpenAIRequest = {
 				id,
 				authorization: req.headers.authorization,
@@ -404,7 +442,7 @@ export const startFakeOpenAIResponsesServer = async (
 				userTexts,
 				assistantTexts,
 				lastUserText: userTexts.at(-1) ?? "",
-				toolNames: extractToolNames(body.tools),
+				toolNames: catalog.names,
 				toolOutputs: extractToolOutputsAfterLastUser(body.input),
 				aborted: () => aborted,
 				waitAborted,
@@ -461,12 +499,31 @@ export const startFakeOpenAIResponsesServer = async (
 			}
 
 			if (action.kind === "tool_call") {
-				writeToolCallEvents(
+				const ns = action.namespace ?? catalog.namespaces.get(action.name)
+				writeToolCallsEvents(res, responseId, [
+					{
+						callId: action.callId ?? `call_fake_${id}`,
+						name: action.name,
+						...(ns === undefined ? {} : { namespace: ns }),
+						arguments: action.arguments,
+					},
+				])
+				return
+			}
+
+			if (action.kind === "tool_calls") {
+				writeToolCallsEvents(
 					res,
 					responseId,
-					action.callId ?? `call_fake_${id}`,
-					action.name,
-					action.arguments,
+					action.calls.map((call, index) => {
+						const ns = call.namespace ?? catalog.namespaces.get(call.name)
+						return {
+							callId: call.callId ?? `call_fake_${id}_${index + 1}`,
+							name: call.name,
+							...(ns === undefined ? {} : { namespace: ns }),
+							arguments: call.arguments,
+						}
+					}),
 				)
 				return
 			}
