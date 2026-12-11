@@ -1,5 +1,6 @@
+import { DatabaseSync } from "node:sqlite"
 import { Model, Provider } from "@opencode/plugin"
-import { OpenCode } from "@opencode/sdk"
+import { OpenCodeWorkerd } from "@opencode/sdk/workerd"
 import type { OpenCodeHarness, OpenCodeSessionId } from "agents/harness/opencode"
 import { describe, expect, it, vi } from "vitest"
 import { watchOpenCodePreviews } from "../src/Harness/OpenCodePreviews.ts"
@@ -126,6 +127,68 @@ describe("openCodeThinkingOptions", () => {
 	})
 })
 
+const makeWorkerdStorage = () => {
+	const db = new DatabaseSync(":memory:")
+	const storage: Parameters<typeof OpenCodeWorkerd.create>[0]["storage"] = {
+		sql: {
+			exec: (query, ...bindings) => {
+				const stmt = db.prepare(query)
+				const params = bindings.map((value) =>
+					value instanceof ArrayBuffer
+						? new Uint8Array(value)
+						: (value as string | number | Uint8Array | null),
+				)
+				const columnNames = stmt.columns().map(({ name }) => name)
+				const rows =
+					columnNames.length > 0
+						? (stmt.all(...params) as Array<Record<string, ArrayBuffer | string | number | null>>)
+						: (stmt.run(...params), [])
+				return {
+					columnNames,
+					*raw() {
+						for (const row of rows) {
+							yield columnNames.map((name) => row[name] ?? null)
+						}
+					},
+					toArray: () => rows,
+				}
+			},
+		},
+		transaction: async (closure) => {
+			db.exec("BEGIN")
+			let rolledBack = false
+			try {
+				const value = await closure({
+					rollback: () => {
+						if (!rolledBack) {
+							rolledBack = true
+							db.exec("ROLLBACK")
+						}
+					},
+				})
+				if (!rolledBack) db.exec("COMMIT")
+				return value
+			} catch (error) {
+				if (!rolledBack) db.exec("ROLLBACK")
+				throw error
+			}
+		},
+		transactionSync: (closure) => {
+			db.exec("BEGIN")
+			try {
+				const value = closure()
+				db.exec("COMMIT")
+				return value
+			} catch (error) {
+				db.exec("ROLLBACK")
+				throw error
+			}
+		},
+		setAlarm: async () => {},
+	}
+	return { db, storage }
+}
+
 const runOpenCodeRound = async (options: {
 	readonly modelId: string
 	readonly effort?: AgentEffort
@@ -141,7 +204,9 @@ const runOpenCodeRound = async (options: {
 	const previews = makeTurnPreviews(session, (packet) => packets.push(packet))
 	const signal = AbortSignal.timeout(15_000)
 	const closePreview = previews.start("turn:1", 1, 1, signal)
-	const sdk = await OpenCode.create({
+	const { db, storage } = makeWorkerdStorage()
+	const sdk = await OpenCodeWorkerd.create({
+		storage,
 		models: { fetch: false, snapshot: false },
 		fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 			const req = new Request(input, init)
@@ -149,23 +214,21 @@ const runOpenCodeRound = async (options: {
 			return anthropicThinkingStream(options.modelId, options.thinking, options.reply)
 		}),
 		config: {
-			content: JSON.stringify({
-				default_agent: "build",
-				compaction: { background: false },
-				agents: {
-					build: { system: "" },
-					plan: { disabled: true },
-					general: { disabled: true },
-					explore: { disabled: true },
-					title: { disabled: true },
-				},
-				providers: {
-					lmstudio: { settings: { baseURL: "" } },
-					ollama: { settings: { baseURL: "" } },
-					vllm: { settings: { baseURL: "" } },
-				},
-				permissions: [{ action: "execute", resource: "*", effect: "deny" }],
-			}),
+			default_agent: "build",
+			compaction: { background: false },
+			agents: {
+				build: { system: "" },
+				plan: { disabled: true },
+				general: { disabled: true },
+				explore: { disabled: true },
+				title: { disabled: true },
+			},
+			providers: {
+				lmstudio: { settings: { baseURL: "" } },
+				ollama: { settings: { baseURL: "" } },
+				vllm: { settings: { baseURL: "" } },
+			},
+			permissions: [{ action: "execute", resource: "*", effect: "deny" }],
 		},
 		plugins: [
 			{
@@ -213,6 +276,8 @@ const runOpenCodeRound = async (options: {
 		],
 	})
 	const previewController = new AbortController()
+	const watcherController = new AbortController()
+	let watchDone: Promise<void> | undefined
 	try {
 		const created = await sdk.sessions.create({
 			title: "thinking-test",
@@ -230,8 +295,7 @@ const runOpenCodeRound = async (options: {
 			AbortSignal.any([signal, previewController.signal]),
 		)
 		const settled = Promise.withResolvers<void>()
-		const watcherController = new AbortController()
-		const watchDone = (async () => {
+		watchDone = (async () => {
 			for await (const event of sdk.events.subscribe({
 				signal: AbortSignal.any([signal, watcherController.signal]),
 			})) {
@@ -244,8 +308,7 @@ const runOpenCodeRound = async (options: {
 					return
 				}
 			}
-		})()
-		void watchDone.catch(() => undefined)
+		})().catch(() => undefined)
 		await Promise.race([
 			attached,
 			new Promise<void>((resolve) => {
@@ -259,6 +322,7 @@ const runOpenCodeRound = async (options: {
 		})
 		await settled.promise
 		watcherController.abort()
+		await watchDone
 		const listed = await sdk.message.list({
 			sessionID: created.id,
 			order: "desc",
@@ -281,8 +345,11 @@ const runOpenCodeRound = async (options: {
 		}
 	} finally {
 		previewController.abort()
+		watcherController.abort()
+		await watchDone
 		closePreview()
 		await sdk.close()
+		db.close()
 	}
 }
 
