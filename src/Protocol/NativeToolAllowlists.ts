@@ -1,6 +1,8 @@
+/** Claude Code vendor subagent tools, always disallowed so Checkfu's `subagent` tool is authoritative. */
+export const CLAUDE_DISALLOWED_SUBAGENT_TOOLS = ["Agent", "Task", "TaskOutput", "TaskStop"] as const
+
 /** Explicit allowlist of Claude Code G2 native built-in tool names. */
 export const CLAUDE_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
-	"Agent",
 	"Bash",
 	"BashOutput",
 	"Edit",
@@ -12,9 +14,6 @@ export const CLAUDE_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"NotebookEdit",
 	"Read",
 	"Skill",
-	"Task",
-	"TaskOutput",
-	"TaskStop",
 	"TodoRead",
 	"TodoWrite",
 	"ToolSearch",

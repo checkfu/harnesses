@@ -39,6 +39,7 @@ import { harnessCapabilities } from "./Capabilities.ts"
 import { withRepliesOnly } from "./HarnessTools.ts"
 import { MAX_HARNESS_TOOL_IMAGE_CHARS } from "../Protocol/ImageInput.ts"
 import { failedHarnessTurn, failedDriver } from "./HarnessTurn.ts"
+import type { HarnessTurnDriver } from "./HarnessTurn.ts"
 import { makeHarnessUsageReceipts } from "./HarnessUsageReceipts.ts"
 import type { withHarnessCodeMode } from "./HarnessCodeMode.ts"
 import { makeManagedToolHost } from "./ManagedToolHost.ts"
@@ -46,6 +47,13 @@ import type { ManagedConnectorSession } from "./ManagedToolHost.ts"
 import { makeNativeRelay, readCurrentNativeActiveLease } from "./Native/NativeRelay.ts"
 import { cancelOpenCodeOperation } from "./OpenCodeToolPauses.ts"
 import { canonicalSessionOf } from "./RuntimeConversation.ts"
+import { withSubagentRosterContext } from "./SubagentPrompt.ts"
+import {
+	clearSubagentOperationState,
+	makeSubagentUsageTracker,
+	withHarnessSubagents,
+} from "./SubagentRunner.ts"
+import type { HarnessSubagentHost } from "./SubagentRunner.ts"
 import type { WorkspaceToolCall } from "../Workspace/Tools.ts"
 import { makeHarnessToolActions } from "./ToolActions.ts"
 import { readCustomStepProtocol } from "./SteppedHarness.ts"
@@ -56,6 +64,17 @@ import { makeTurnPreviews } from "./TurnPreviews.ts"
 import type { PreviewPacket } from "./TurnPreviews.ts"
 
 const MANAGED_API_KEY = "checkfu-managed"
+
+const withRosterDriver = (driver: HarnessTurnDriver): HarnessTurnDriver => ({
+	...(driver.usageIsSegmentTotal === undefined
+		? {}
+		: { usageIsSegmentTotal: driver.usageIsSegmentTotal }),
+	submit: (request, signal) => driver.submit(withSubagentRosterContext(request), signal),
+	settle: (request, signal, segment) =>
+		driver.settle(withSubagentRosterContext(request), signal, segment),
+	abort: driver.abort,
+	alarm: driver.alarm,
+})
 
 const emptyConnectors: ManagedConnectorSession = {
 	publish: () => true,
@@ -220,6 +239,7 @@ export const makeAlternateSession = (
 					}),
 		})
 		const receipts = makeHarnessUsageReceipts(storage, modelUsage)
+		const subagentUsage = makeSubagentUsageTracker(storage)
 		const toolLimit = toolLimitLog(storage.kv)
 		const actions = makeHarnessToolActions(
 			storage,
@@ -230,6 +250,7 @@ export const makeAlternateSession = (
 		)
 		let managedHost: ReturnType<typeof makeManagedToolHost> | undefined
 		let codeModeHost: ReturnType<typeof withHarnessCodeMode> | undefined
+		let subagentHost: HarnessSubagentHost | undefined
 		const recoverTool = async (
 			request: HarnessTurnRequest,
 			call: WorkspaceToolCall,
@@ -248,7 +269,8 @@ export const makeAlternateSession = (
 			storage,
 			fence,
 			(turn) => workspace.enter(turn),
-			async (first) => {
+			async (rawFirst) => {
+				const first = withSubagentRosterContext(rawFirst)
 				const workspaceTools = await workspace.declarations()
 				const managedTools = makeManagedToolHost({
 					workspace: workspaceTools,
@@ -271,7 +293,21 @@ export const makeAlternateSession = (
 								storage,
 								loader: options.codeModeLoader,
 							})
-				const tools = withRepliesOnly(codeModeHost ?? managedTools)
+				subagentHost = withHarnessSubagents({
+					host: codeModeHost ?? managedTools,
+					childHost: managedTools,
+					actions,
+					storage,
+					session,
+					providerConfig,
+					...(modelCredentials === undefined ? {} : { modelCredentials }),
+					receipts: receipts.subagent,
+					usageTracker: subagentUsage,
+					toolLimitReached: toolLimit.reached,
+					readRequest: (id) => alternate.request(id),
+					turnSignal: (id) => alternate.turnSignal(id),
+				})
+				const tools = withRepliesOnly(subagentHost)
 				const seedKey = "harness-published-seed"
 				const publishedSeed =
 					storage.kv.get<ReadonlyArray<PublishedTurn>>(seedKey) ?? first.published
@@ -345,29 +381,31 @@ export const makeAlternateSession = (
 						}
 						const { pricing, ...binding } = resolved
 						const { openNativeHarness } = await import("./Native/NativeHarness.ts")
-						return openNativeHarness({
-							...host,
-							harness: first.harness,
-							binding: {
-								...binding,
-								format: format === "openai-completions" ? "chat-completions" : format,
-							},
-							pricing: snapshotRequestPricing(pricing.model, pricing.evidence),
-							outputTokenLimit: Math.min(MAX_MODEL_OUTPUT_TOKENS, pricing.model.maxTokens),
-							...(hasInlineToolImages(first) ? { stepToolImages: actions.stepToolImages } : {}),
-							relay,
-							send,
-							...(options.reattachNativeStep === undefined
-								? {}
-								: { reattach: options.reattachNativeStep }),
-							...(options.nativeWorkspaceDir === undefined
-								? {}
-								: { nativeWorkspaceDir: options.nativeWorkspaceDir }),
-							...(options.g2Native === undefined ? {} : { g2Native: options.g2Native }),
-							toolLimitReached: toolLimit.reached,
-							history: (request) => alternate.history(request),
-							restoreWorkspace: actions.restoreWorkspace,
-						})
+						return withRosterDriver(
+							openNativeHarness({
+								...host,
+								harness: first.harness,
+								binding: {
+									...binding,
+									format: format === "openai-completions" ? "chat-completions" : format,
+								},
+								pricing: snapshotRequestPricing(pricing.model, pricing.evidence),
+								outputTokenLimit: Math.min(MAX_MODEL_OUTPUT_TOKENS, pricing.model.maxTokens),
+								...(hasInlineToolImages(first) ? { stepToolImages: actions.stepToolImages } : {}),
+								relay,
+								send,
+								...(options.reattachNativeStep === undefined
+									? {}
+									: { reattach: options.reattachNativeStep }),
+								...(options.nativeWorkspaceDir === undefined
+									? {}
+									: { nativeWorkspaceDir: options.nativeWorkspaceDir }),
+								...(options.g2Native === undefined ? {} : { g2Native: options.g2Native }),
+								toolLimitReached: toolLimit.reached,
+								history: (request) => alternate.history(request),
+								restoreWorkspace: actions.restoreWorkspace,
+							}),
+						)
 					}
 					case "deepseek": {
 						const { openDeepSeek } = await import("./DeepSeek/DeepSeek.ts")
@@ -399,29 +437,32 @@ export const makeAlternateSession = (
 							: direct
 								? options.deepSeek?.key
 								: undefined
-						return openDeepSeek({
-							...host,
-							...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
-							...(pricing === undefined ? {} : { pricing }),
-							...(workspace.native === undefined ? {} : { native: workspace.native }),
-							recoverTool,
-							...(images === undefined
-								? {}
-								: {
-										imagesBinding: images.binding,
-										maxInputImages: maxDeepSeekImages,
-									}),
-							toolLimitReached: toolLimit.reached,
-							...managedTransport,
-							...(configured === undefined ? {} : { transport: configured }),
-							apiKey: managed || configured !== undefined ? MANAGED_API_KEY : (credential ?? null),
-							baseUrl: openRouter
-								? ((managed ? null : options.openRouter?.baseUrl) ?? DEFAULT_OPENROUTER_BASE_URL)
-								: managed
-									? null
-									: (options.deepSeek?.baseUrl ?? null),
-							usage: { session, receipts: receipts.deepSeek },
-						})
+						return withRosterDriver(
+							await openDeepSeek({
+								...host,
+								...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
+								...(pricing === undefined ? {} : { pricing }),
+								...(workspace.native === undefined ? {} : { native: workspace.native }),
+								recoverTool,
+								...(images === undefined
+									? {}
+									: {
+											imagesBinding: images.binding,
+											maxInputImages: maxDeepSeekImages,
+										}),
+								toolLimitReached: toolLimit.reached,
+								...managedTransport,
+								...(configured === undefined ? {} : { transport: configured }),
+								apiKey:
+									managed || configured !== undefined ? MANAGED_API_KEY : (credential ?? null),
+								baseUrl: openRouter
+									? ((managed ? null : options.openRouter?.baseUrl) ?? DEFAULT_OPENROUTER_BASE_URL)
+									: managed
+										? null
+										: (options.deepSeek?.baseUrl ?? null),
+								usage: { session, receipts: receipts.deepSeek },
+							}),
+						)
 					}
 					case "opencode": {
 						const { openOpenCode } = await import("./OpenCode.ts")
@@ -445,19 +486,24 @@ export const makeAlternateSession = (
 											resolved.pricing.evidence,
 										),
 									}
-						return openOpenCode({
-							...host,
-							...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
-							...(workspace.native === undefined ? {} : { native: workspace.native }),
-							recoverTool,
-							toolLimitReached: toolLimit.reached,
-							imageInput: supportsImageInput(first),
-							apiKey: dispatch === undefined ? null : MANAGED_API_KEY,
-							baseUrl: null,
-							...(dispatch === undefined ? {} : { dispatch }),
-							usage: { session, receipts: receipts.openCode },
-							readRequest: (id) => alternate.request(id),
-						})
+						return withRosterDriver(
+							await openOpenCode({
+								...host,
+								...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
+								...(workspace.native === undefined ? {} : { native: workspace.native }),
+								recoverTool,
+								toolLimitReached: toolLimit.reached,
+								imageInput: supportsImageInput(first),
+								apiKey: dispatch === undefined ? null : MANAGED_API_KEY,
+								baseUrl: null,
+								...(dispatch === undefined ? {} : { dispatch }),
+								usage: { session, receipts: receipts.openCode },
+								readRequest: (id) => {
+									const saved = alternate.request(id)
+									return saved === undefined ? undefined : withSubagentRosterContext(saved)
+								},
+							}),
+						)
 					}
 					case "custom": {
 						if (custom === null) {
@@ -493,18 +539,20 @@ export const makeAlternateSession = (
 								},
 							})
 						}
-						return openCustomHarness({
-							...host,
-							toolLimitReached: toolLimit.reached,
-							endpoint: custom.endpoint,
-							token: custom.token,
-							...(custom.protocol === undefined ? {} : { protocol: custom.protocol }),
-							...(custom.historyScope === undefined ? {} : { historyScope: custom.historyScope }),
-							stepToolImages: actions.stepToolImages,
-							...(custom.fetch === undefined ? {} : { send: custom.fetch }),
-							history: (request) => alternate.history(request),
-							restoreWorkspace: actions.restoreWorkspace,
-						})
+						return withRosterDriver(
+							openCustomHarness({
+								...host,
+								toolLimitReached: toolLimit.reached,
+								endpoint: custom.endpoint,
+								token: custom.token,
+								...(custom.protocol === undefined ? {} : { protocol: custom.protocol }),
+								...(custom.historyScope === undefined ? {} : { historyScope: custom.historyScope }),
+								stepToolImages: actions.stepToolImages,
+								...(custom.fetch === undefined ? {} : { send: custom.fetch }),
+								history: (request) => alternate.history(request),
+								restoreWorkspace: actions.restoreWorkspace,
+							}),
+						)
 					}
 				}
 			},
@@ -550,6 +598,11 @@ export const makeAlternateSession = (
 				projectLegacyDiscovery: async (request, call, legacy, signal) =>
 					managedHost?.projectLegacyDiscovery(request, call, legacy, signal),
 				declaredBytes: (turn) => codeModeHost?.declaredBytes(turn),
+				subagentUsage,
+				cleanupOperation: (operationId) => {
+					subagentHost?.cleanupOperation(operationId)
+					clearSubagentOperationState(storage, operationId)
+				},
 			},
 			previews,
 		)

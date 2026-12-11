@@ -9,6 +9,8 @@ describe("harnessCapabilities", () => {
 		expect(Object.keys(harnessCapabilities).sort()).toEqual([...HARNESS_IDS].sort())
 		for (const harness of HARNESS_IDS) {
 			const caps = harnessCapabilities[harness]
+			expect(caps.subagents).toBe(true)
+			expect(caps.native.subagents).toBe(harness === "pi")
 			expect(caps.toolCallsPerTurn).toBe(MAX_TOOL_CALLS_PER_TURN)
 			expect(caps.toolCallOverflow).toBe("fail-turn")
 			expect(caps.parallelTools).not.toBe("unverified")

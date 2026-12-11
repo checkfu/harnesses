@@ -26,6 +26,7 @@ import type {
 	HarnessTurnDriver,
 } from "./HarnessTurn.ts"
 import { hasImages, imageInputLimit } from "./ImageInput.ts"
+import { hasModelUsage } from "./SubagentRunner.ts"
 
 const HARNESS = "checkfu-session-harness"
 const MODEL_BINDING = "harness-model-binding"
@@ -124,6 +125,11 @@ interface RuntimeControls {
 	readonly mcpErrors: (turn: number) => ReadonlyArray<McpServerError>
 	readonly projectLegacyDiscovery?: HarnessToolHost["projectLegacyDiscovery"]
 	readonly declaredBytes?: (turn: number) => number | undefined
+	readonly subagentUsage?: {
+		readonly read: (operationId: string) => ModelUsage | undefined
+		readonly clear: (operationId: string) => void
+	}
+	readonly cleanupOperation?: (operationId: string) => void
 }
 
 type TurnCancellation = {
@@ -326,6 +332,9 @@ export const makeAlternateTurns = (
 				...confirmEvents(id, entry),
 				...(segment === undefined ? { charged: true } : { sealedSegment: segment }),
 			})
+			if (segment === undefined) {
+				runtime.subagentUsage?.clear(id)
+			}
 			storage.kv.put(key, usage)
 			return usage
 		})
@@ -339,6 +348,7 @@ export const makeAlternateTurns = (
 			if (segment > 1 && paused?.sealedSegment === segment - 1 && !paused.charged) {
 				// A successor Session span is admitted only after its predecessor's pause commits.
 				storage.kv.put(pauseKey(id), { ...paused, charged: true })
+				runtime.subagentUsage?.clear(id)
 			}
 			return undefined
 		})
@@ -355,28 +365,35 @@ export const makeAlternateTurns = (
 			const result = fence.isCancelled(id) ? interruptedTurn : outcome
 			const pause = storedPause(id)
 			const carried = !usageIsSegmentTotal && pause?.charged === false ? pause.usage : zeroUsage
+			const subagentTokens = runtime.subagentUsage?.read(id) ?? zeroUsage
 			if (result.ok === "paused") {
 				const { model_usage, ...paused } = result
+				if (!usageIsSegmentTotal) {
+					runtime.subagentUsage?.clear(id)
+				}
 				storage.kv.put<Pause>(pauseKey(id), {
 					outcome: paused,
-					usage: addModelUsage(model_usage ?? zeroUsage, carried),
+					usage: addModelUsage(addModelUsage(model_usage ?? zeroUsage, carried), subagentTokens),
 					charged: false,
 				})
 				return paused
 			}
+			const added = addModelUsage(carried, subagentTokens)
 			const complete =
 				result.ok === true
-					? { ...result, reply: { ...result.reply, ...addModelUsage(result.reply, carried) } }
-					: result.error._tag === "TurnFailed" && pause?.charged === false
+					? { ...result, reply: { ...result.reply, ...addModelUsage(result.reply, added) } }
+					: result.error._tag === "TurnFailed" && (pause?.charged === false || hasModelUsage(added))
 						? {
 								...result,
 								error: {
 									...result.error,
-									model_usage: addModelUsage(result.error.model_usage ?? zeroUsage, carried),
+									model_usage: addModelUsage(result.error.model_usage ?? zeroUsage, added),
 								},
 							}
 						: result
 			storage.kv.put(outcomeKey(id), complete)
+			runtime.cleanupOperation?.(id)
+			runtime.subagentUsage?.clear(id)
 			return complete
 		})
 	const abort = (id: string): Promise<boolean> => {
@@ -600,6 +617,7 @@ export const makeAlternateTurns = (
 	return {
 		harness,
 		request,
+		turnSignal: (id: string) => active.get(id)?.cancellation.controller.signal,
 		history,
 		pauseUsage,
 		answerCall,

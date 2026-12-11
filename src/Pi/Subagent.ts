@@ -30,16 +30,26 @@ import { BUILTIN_TOOL_NAMES, builtinPermission, builtinToolOf } from "../Protoco
 import type { BuiltinTools } from "../Protocol/BuiltinTools.ts"
 import { SubagentDoc } from "./PiDocRegistry.ts"
 import { conversationIdOf, filteredTool } from "./PiBrands.ts"
-import { MAX_SUBAGENT_TOOL_ROUNDS, SUBAGENT_TOOL_NAME } from "../Protocol/Subagents.ts"
-import type { SubagentAgent, Subagents } from "../Protocol/Subagents.ts"
+import {
+	MAX_SUBAGENT_TOOL_ROUNDS,
+	SUBAGENT_AGENT_DESCRIPTION,
+	SUBAGENT_EMPTY_ANSWER_ERROR,
+	SUBAGENT_TASK_DESCRIPTION,
+	SUBAGENT_TOOL_DESCRIPTION,
+	SUBAGENT_TOOL_NAME,
+	SUBAGENT_UNAVAILABLE_ERROR,
+	resolveListedSubagent,
+	rosterSection,
+	subagentConcurrencyRefusal,
+	subagentStoppedError,
+	withSubagentNote,
+} from "../Harness/SubagentPrompt.ts"
+import type { Subagents } from "../Protocol/Subagents.ts"
 import { toolUseId } from "../Protocol/ToolEventBounds.ts"
 import type { McpToolOf } from "../Protocol/ToolEventBounds.ts"
 
 const SUBAGENT_EXTENSION = "checkfu.subagent"
 export const SUBAGENT_MEMO = "checkfu.subagent"
-
-const SUBAGENT_NOTE =
-	"You are a subagent. Another agent delegated the task in the user message to you and reads only your final message, so end with a complete answer."
 
 const SubagentMemo = Schema.Struct({ conversation: Schema.Int })
 const readMemos = Schema.decodeUnknownOption(Schema.Struct({ [SUBAGENT_MEMO]: SubagentMemo }))
@@ -68,11 +78,6 @@ const failure = (text: string): ToolExecutionResult => ({
 
 const enabledBuiltins = (builtins: BuiltinTools | undefined): Array<ToolRegistration> =>
 	BUILTIN_TOOL_NAMES.filter((name) => builtinPermission(builtins, name) !== null).map(filteredTool)
-
-const withNote = (instructions: string | null | undefined) =>
-	instructions === null || instructions === undefined || instructions.length === 0
-		? SUBAGENT_NOTE
-		: `${instructions}\n\n${SUBAGENT_NOTE}`
 
 const isModelCall = (input: unknown): input is Extract<ToolTaskInput, { kind: "model" }> =>
 	Predicate.hasProperty(input, "kind") &&
@@ -106,22 +111,6 @@ const answerText = (entry: EntryRecord | undefined): string =>
 		)
 		.join("")
 
-const rosterSection = (config: Subagents): string => {
-	const agents = config.agents ?? []
-	const lines = [
-		`Delegate self-contained tasks with the ${SUBAGENT_TOOL_NAME} tool. Subagents share your workspace. Calls in one response run in parallel, at most ${config.maxConcurrent} at once; you get each subagent's final answer as the tool result.`,
-		agents.length === 0
-			? "Every subagent is a copy of you."
-			: "Leave out agent for a copy of you, or name one of these agents:",
-		...agents.map(({ name, description }) =>
-			description === undefined || description.length === 0
-				? `- ${name}`
-				: `- ${name}: ${description}`,
-		),
-	]
-	return lines.join("\n")
-}
-
 export const subagentExtension = (options: SubagentOptions): Extension => {
 	const extension: Extension = defineExtension({
 		name: SUBAGENT_EXTENSION,
@@ -139,52 +128,42 @@ export const subagentExtension = (options: SubagentOptions): Extension => {
 		tools: [
 			defineTool({
 				name: SUBAGENT_TOOL_NAME,
-				description:
-					"Delegate a self-contained task to a subagent that shares your workspace, and get its final answer back.",
+				description: SUBAGENT_TOOL_DESCRIPTION,
 				parameters: obj({
-					task: str({ description: "Everything the subagent needs to know to do the task." }),
-					agent: opt(str({ description: "Name of a listed agent; leave out for a copy of you." })),
+					task: str({ description: SUBAGENT_TASK_DESCRIPTION }),
+					agent: opt(str({ description: SUBAGENT_AGENT_DESCRIPTION })),
 				}),
 				callers: ["model"],
 				replay: "safe",
 				execute: async (args, api, context) => {
 					const config = options.config()
 					if (config === undefined) {
-						return failure("Subagents are not available in this session.")
+						return failure(SUBAGENT_UNAVAILABLE_ERROR)
 					}
 					const position = await api.commit(
 						(tx) => positionInRound(tx, api.taskId, api.callId),
 						context,
 					)
 					if (position >= config.maxConcurrent) {
-						return failure(
-							`At most ${config.maxConcurrent} subagents run at once. Call ${SUBAGENT_TOOL_NAME} again after these finish.`,
-						)
+						return failure(subagentConcurrencyRefusal(config.maxConcurrent))
 					}
-					const listed: SubagentAgent | undefined =
-						args.agent === undefined
-							? undefined
-							: config.agents?.find(({ name }) => name === args.agent)
-					if (args.agent !== undefined && listed === undefined) {
-						const names = (config.agents ?? []).map(({ name }) => name)
-						return failure(
-							names.length === 0
-								? `There is no agent named ${args.agent}. Leave out agent for a copy of you.`
-								: `There is no agent named ${args.agent}. Name one of: ${names.join(", ")}, or leave out agent.`,
-						)
+					const resolved = resolveListedSubagent(config, args.agent)
+					if (!resolved.ok) {
+						return failure(resolved.error)
 					}
+					const { listed } = resolved
 					const parent = await api.agent(context)
 					const change: AgentChange =
 						listed === undefined
 							? {
 									extensions: { remove: [extension] },
 									maxTurns: MAX_SUBAGENT_TOOL_ROUNDS,
-									instructions: withNote(parent.instructions),
+									instructions: withSubagentNote(parent.instructions),
 								}
 							: {
 									extensions: { remove: [extension] },
 									maxTurns: MAX_SUBAGENT_TOOL_ROUNDS,
-									instructions: withNote(listed.system),
+									instructions: withSubagentNote(listed.system),
 									model: { provider: listed.provider, modelId: listed.modelId },
 									thinkingLevel:
 										listed.effort === undefined
@@ -232,14 +211,12 @@ export const subagentExtension = (options: SubagentOptions): Extension => {
 					)
 					const settled = await submission.wait(context)
 					if (settled.status !== "done" || settled.answer === undefined) {
-						return failure(
-							`The subagent stopped without an answer${settled.reason === undefined ? "" : ` (${settled.reason})`}.`,
-						)
+						return failure(subagentStoppedError(settled.reason))
 					}
 					const answer = await api.commit((tx) => tx.entry(settled.answer), context)
 					const text = answerText(answer)
 					return text.length === 0
-						? failure("The subagent finished without a text answer.")
+						? failure(SUBAGENT_EMPTY_ANSWER_ERROR)
 						: { output: [{ type: "text", text }] }
 				},
 			}),

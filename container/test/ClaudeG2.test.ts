@@ -191,6 +191,9 @@ await it(
 				observedToolNamesInRequests.push(tools)
 				assert.equal(tools.includes("Read"), true)
 				assert.equal(tools.includes("WebSearch"), false)
+				for (const disallowed of ["Agent", "Task", "TaskOutput", "TaskStop"]) {
+					assert.equal(tools.includes(disallowed), false, `Expected ${disallowed} to be disallowed`)
+				}
 
 				modelTurn += 1
 				if (modelTurn === 1) {

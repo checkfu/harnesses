@@ -107,7 +107,11 @@ it.each([
 			}
 			const input = Schema.decodeUnknownSync(Schema.JsonObject)(call.arguments)
 			const executed = await target.execute(input, signal, 1)
-			const { truncated, ...result } = typeof executed === "function" ? executed() : executed
+			const resolved = typeof executed === "function" ? executed() : executed
+			if ("kind" in resolved) {
+				return resolved
+			}
+			const { truncated, ...result } = resolved
 			return { kind: "result" as const, result, ...(truncated === true ? { truncated } : {}) }
 		}
 		const begin = vi.fn(async () => {})

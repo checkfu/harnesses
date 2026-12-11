@@ -4,7 +4,10 @@ import type {
 	NativeObservedTool,
 	NativeToolCallItem,
 } from "../../src/Protocol/Native.ts"
-import { claudeDisabledNativeTools } from "../../src/Protocol/NativeToolAllowlists.ts"
+import {
+	CLAUDE_DISALLOWED_SUBAGENT_TOOLS,
+	claudeDisabledNativeTools,
+} from "../../src/Protocol/NativeToolAllowlists.ts"
 import { query } from "@anthropic-ai/claude-agent-sdk"
 import type {
 	HookCallback,
@@ -33,6 +36,7 @@ import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const claudeCodeVersion = "2.1.332"
 const toolPrefix = "mcp__checkfu__"
+const claudeDisallowedSubagentTools: ReadonlySet<string> = new Set(CLAUDE_DISALLOWED_SUBAGENT_TOOLS)
 const decodeToolArguments = Schema.decodeUnknownSync(Schema.JsonObject)
 
 const processFailure = (error: unknown): NativeFailureReason | undefined => {
@@ -259,6 +263,15 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 					},
 				}
 			}
+			if (claudeDisallowedSubagentTools.has(input.tool_name)) {
+				return {
+					hookSpecificOutput: {
+						hookEventName: "PreToolUse",
+						permissionDecision: "deny",
+						permissionDecisionReason: `Tool ${input.tool_name} is disabled; use the Checkfu subagent tool when enabled.`,
+					},
+				}
+			}
 			if (disabledNativeTools.has(input.tool_name)) {
 				return {
 					hookSpecificOutput: {
@@ -380,6 +393,7 @@ export const runClaudeStep = async (request: ClaudeStepRequest): Promise<ClaudeS
 						settingSources: ["user" as const, "project" as const],
 						tools: { type: "preset" as const, preset: "claude_code" as const },
 						disallowedTools: [
+							...CLAUDE_DISALLOWED_SUBAGENT_TOOLS,
 							...(nativeMode.allowWebSearch ? [] : ["WebSearch"]),
 							...disabledNativeTools,
 						],

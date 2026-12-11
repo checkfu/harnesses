@@ -2232,7 +2232,7 @@ describe("turn engine", () => {
 			await backend.close()
 		}
 
-		// Multi-round thinking is bounded cleanly at MAX_THINKING_TEXT_LENGTH without trailing separators.
+		// Multi-round and intra-message thinking are bounded at MAX_THINKING_TEXT_LENGTH consistently with clampHarnessReply.
 		const nearLimit = "t".repeat(MAX_THINKING_TEXT_LENGTH - 1)
 		const baseUsage = {
 			input: 1,
@@ -2269,7 +2269,28 @@ describe("turn engine", () => {
 			mapAssistantMessageToOutcome(round2, { input_tokens: 2, output_tokens: 2 }, [round1, round2]),
 		).toMatchObject({
 			ok: true,
-			reply: { thinking: nearLimit, text: "Done." },
+			reply: { thinking: `${nearLimit}\n`, text: "Done." },
+		})
+
+		const intraMessage: AssistantMessage = {
+			role: "assistant",
+			content: [
+				{ type: "thinking", thinking: nearLimit },
+				{ type: "thinking", thinking: "nextThought" },
+				{ type: "text", text: "Done." },
+			],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-sonnet-4-6",
+			usage: baseUsage,
+			stopReason: "stop",
+			timestamp: 3,
+		}
+		expect(
+			mapAssistantMessageToOutcome(intraMessage, { input_tokens: 1, output_tokens: 1 }),
+		).toMatchObject({
+			ok: true,
+			reply: { thinking: `${nearLimit}\n`, text: "Done." },
 		})
 	})
 })

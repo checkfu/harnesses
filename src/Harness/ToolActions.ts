@@ -61,6 +61,13 @@ export type ManagedToolResult = HarnessToolResult & {
 	readonly unconfirmed?: true
 }
 type CommitToolResult = () => ManagedToolResult
+type PausedToolResult = { readonly kind: "paused"; readonly action: HarnessParkedCall }
+type RunningResult =
+	| { readonly kind: "finished"; readonly captured: CapturedResult }
+	| PausedToolResult
+const isPausedToolResult = (
+	value: ManagedToolResult | PausedToolResult,
+): value is PausedToolResult => "kind" in value && value.kind === "paused"
 
 export interface ManagedTool extends ToolDisplay {
 	readonly name: string
@@ -73,7 +80,7 @@ export interface ManagedTool extends ToolDisplay {
 		signal: AbortSignal,
 		taskId: number,
 		authorization?: ToolAuthorization,
-	) => Promise<ManagedToolResult | CommitToolResult>
+	) => Promise<ManagedToolResult | CommitToolResult | PausedToolResult>
 }
 
 type ToolTarget = ManagedTool & { readonly workspace?: true }
@@ -135,7 +142,9 @@ export const HarnessActionRow = Schema.Union([
 	Schema.Struct({ ...Action, ...CapturedResult.fields, state: Schema.Literal("finished") }),
 ])
 type ActionRow = typeof HarnessActionRow.Type
+export const HarnessActionSubagentId = ResourceId
 const readActionRow = readHarnessRecord(HarnessActionRow)
+const readActionSubagent = readHarnessRecord(HarnessActionSubagentId)
 const readTaskSlot = readHarnessRecord(PositiveInt)
 
 export const toolError = (text: string) => ({
@@ -163,6 +172,7 @@ const unknownResult = (remote = false): ManagedToolResult => {
 }
 
 const actionKey = (id: string) => `harness-action:${id}`
+const actionSubagentKey = (id: string) => `harness-action-subagent:${id}`
 const nextTaskKey = (operation: string) => `harness-next-task:${operation}`
 const reservationKey = (operation: string, providerCallId: string, visibility?: "private") =>
 	`harness-tool:${JSON.stringify(
@@ -201,7 +211,7 @@ export const makeHarnessToolActions = (
 		return row
 	}
 	const save = (id: string, row: ActionRow) => kv.put(actionKey(id), row)
-	const executing = new Map<string, Promise<CapturedResult>>()
+	const executing = new Map<string, Promise<RunningResult>>()
 	const finish = (
 		id: string,
 		row: ActionRow,
@@ -375,7 +385,11 @@ export const makeHarnessToolActions = (
 		target: ToolTarget,
 		signal: AbortSignal,
 		visibility?: "private",
+		subagentId?: string,
 	): Promise<HarnessToolOutcome> => {
+		if (subagentId !== undefined && !validActionName(subagentId)) {
+			return toolResult(toolError("Invalid subagent identifier."))
+		}
 		const permission =
 			target.workspace === true ? builtinPermission(request.builtins, target.name) : "allow"
 		if (permission === null) {
@@ -436,6 +450,9 @@ export const makeHarnessToolActions = (
 						? {}
 						: { authorization: tool.authorization }),
 				})
+				if (subagentId !== undefined) {
+					kv.put(actionSubagentKey(id), subagentId)
+				}
 			}
 			const row = action(id)
 			if (
@@ -448,6 +465,7 @@ export const makeHarnessToolActions = (
 				row.tool.workspace !== tool.workspace ||
 				row.tool.resumable !== tool.resumable ||
 				row.tool.visibility !== visibility ||
+				readActionSubagent(kv, actionSubagentKey(id)) !== subagentId ||
 				(row.inputHash === undefined
 					? JSON.stringify(row.input) !== serialized
 					: row.inputHash !== inputHash)
@@ -474,15 +492,19 @@ export const makeHarnessToolActions = (
 		}
 		if (row.state === "running") {
 			const running = executing.get(id)
-			if (running !== undefined || row.tool.resumable !== true) {
-				const { result, truncated } =
-					running === undefined
-						? finish(id, row, unknownResult(isMcpTool(row.tool)))
-						: await running
+			if (running !== undefined) {
+				const settled = await running
+				return settled.kind === "paused"
+					? settled
+					: toolResult(settled.captured.result, settled.captured.truncated)
+			}
+			if (row.tool.resumable !== true) {
+				const { result, truncated } = finish(id, row, unknownResult(isMcpTool(row.tool)))
 				return toolResult(result, truncated)
 			}
 		}
 		if (row.tool.awaits !== null && row.answer === undefined) {
+			const ownerSubagentId = readActionSubagent(kv, actionSubagentKey(id))
 			return {
 				kind: "paused",
 				action: {
@@ -492,6 +514,7 @@ export const makeHarnessToolActions = (
 					mcp_server_name: row.tool.server,
 					...toolUseDisplay(row.tool),
 					input: row.input,
+					...(ownerSubagentId === undefined ? {} : { subagent_id: ownerSubagentId }),
 				},
 			}
 		}
@@ -529,11 +552,14 @@ export const makeHarnessToolActions = (
 			return toolResult(finish(id, row, toolError("This tool is no longer available.")).result)
 		}
 		save(id, { ...row, state: "running" })
-		const running: Promise<CapturedResult> = (async () => {
+		const running: Promise<RunningResult> = (async () => {
 			await storage.sync()
 			signal.throwIfAborted()
 			if (isCancelled(request.operationId)) {
-				return { result: toolError("The tool was interrupted before it ran.") }
+				return {
+					kind: "finished" as const,
+					captured: { result: toolError("The tool was interrupted before it ran.") },
+				}
 			}
 			const authorization = row.answer?.type === "confirmation" ? row.authorization : undefined
 			const output = await execute(
@@ -541,26 +567,43 @@ export const makeHarnessToolActions = (
 				signal,
 				taskId,
 				...(authorization === undefined ? [] : [authorization]),
-			).catch(() =>
-				row.tool.workspace || isMcpTool(row.tool)
+			).catch((error: unknown) => {
+				if (signal.aborted || isCancelled(request.operationId)) {
+					throw error
+				}
+				return row.tool.workspace || isMcpTool(row.tool)
 					? unknownResult(isMcpTool(row.tool))
-					: toolError("The tool could not complete."),
-			)
+					: toolError("The tool could not complete.")
+			})
 			if (typeof output === "function") {
 				// A script's saved values and its completed action must survive or roll back together.
-				return storage.transactionSync(() =>
-					finish(
-						id,
-						row,
-						signal.aborted || isCancelled(request.operationId) ? unknownResult() : output(),
+				return {
+					kind: "finished" as const,
+					captured: storage.transactionSync(() =>
+						finish(
+							id,
+							row,
+							signal.aborted || isCancelled(request.operationId) ? unknownResult() : output(),
+						),
 					),
-				)
+				}
 			}
-			return finish(id, row, output)
+			if (isPausedToolResult(output)) {
+				if (row.tool.resumable !== true) {
+					return {
+						kind: "finished" as const,
+						captured: finish(id, row, toolError("This tool cannot pause for confirmation.")),
+					}
+				}
+				return output
+			}
+			return { kind: "finished" as const, captured: finish(id, row, output) }
 		})().finally(() => executing.delete(id))
 		executing.set(id, running)
-		const { result, truncated } = await running
-		return toolResult(result, truncated)
+		const settled = await running
+		return settled.kind === "paused"
+			? settled
+			: toolResult(settled.captured.result, settled.captured.truncated)
 	}
 
 	const isOrdinaryDiscoveryResult = (
@@ -669,11 +712,13 @@ export const makeHarnessToolActions = (
 			if (row.tool.awaits === "result" && !blocked) {
 				continue
 			}
+			const ownerSubagentId = readActionSubagent(kv, actionSubagentKey(id))
 			bounds.use({
 				id,
 				name: row.tool.server === "" ? row.tool.name : id,
 				input: row.input,
 				...(row.inputHash === undefined ? {} : { truncated: true }),
+				...(ownerSubagentId === undefined ? {} : { subagent_id: ownerSubagentId }),
 			})
 			const withheld =
 				!reported.has(id) &&

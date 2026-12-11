@@ -1,5 +1,6 @@
 {
 	"harness-record:action": "6029990ffc5eb2a09f81f3b259855bb52cc75519a3841eb03532519862b1b718",
+	"harness-record:action-subagent": "fadf8544959ba42434d72877a6db8f421c43fc7d28b340866b7179f571d65136",
 	"harness-record:custom-step-history": "2509d4d73ccbcac50fb05b8a29a535475c01555564c0f932b7457fb94529796d",
 	"harness-record:custom-step-v2": "87d42b4010599b4fd909d86598dda562c95954ac4979f0a98a668ac4552b3959",
 	"harness-record:mcp-catalog": "a3b8a900a3c8a8910b482318966059365b1e07e7902d9ab8ab8cef35217c19ea",
@@ -25,6 +26,9 @@
 	"harness-record:pi-admitted-execution": "fa95297f3bded04373ab2a96e17448daa618b828f050f425ffde7241ff76110e",
 	"harness-record:reported-mcp-errors": "b96b0bcc28ef0a8a6cfa6a875fd9c24942800b41399061f5eb8a6a378a203a91",
 	"harness-record:reported-tools": "b96b0bcc28ef0a8a6cfa6a875fd9c24942800b41399061f5eb8a6a378a203a91",
+	"harness-record:subagent-receipt": "82c15cd4281ea5b926f07500d522ca4745a559b2b8cb6cb47476f95c4e4fb680",
+	"harness-record:subagent-state": "ad1248cc4b10b8414a0ce05055964f343a85a046e8bd825bb6e282f99de4f38f",
+	"harness-record:subagent-usage": "205d233c1096bb94723c9657f0179524959c8e37bf859b0ade85b09c189bdde1",
 	"harness-record:tool-limit": "4750f8843494dc78ab34e333f7a9f52e005d514a94652d7ea6deb5c032a98c6e",
 	"harness-record:tool-slot": "a61ecc5823f1387c8fd0833ed48a0bda62f9574650e683bf367441c71ebd72ee",
 	"harness-record:turn-request": "9119eef95eb67fc0697d167c30bdaec8ead677a5b448b18a654db546b324b97d",

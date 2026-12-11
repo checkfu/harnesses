@@ -380,6 +380,22 @@ export const openCodeToolPauses = (storage: Storage, tools: HarnessToolHost) => 
 					const result = await tools.call(request, saved.call, signal)
 					signal.throwIfAborted()
 					if (result.kind === "paused") {
+						if (result.action.tool_use_id !== saved.action.tool_use_id) {
+							storage.transactionSync(() => {
+								storage.kv.put<ToolCheckpoint>(markerKey(marker), {
+									...saved,
+									action: result.action,
+								})
+								const calls = current.markers.flatMap((id) => {
+									const entry = checkpoint(id)
+									return entry === undefined || entry.result !== undefined ? [] : [entry.action]
+								})
+								storage.kv.put<Segment>(segmentKey(operation), {
+									...current,
+									outcome: { ok: "paused", calls },
+								})
+							})
+						}
 						return undefined
 					}
 					storage.kv.put<ToolCheckpoint>(markerKey(marker), {
