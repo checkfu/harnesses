@@ -181,6 +181,7 @@ export const resolveRouteBaseUrl = (
 			return `${resolveCloudflareGatewayTransport(spec, config).root}/compat`
 		case "workers-ai":
 			return resolveCloudflareWorkersAiBaseUrl(spec, config)
+		case "vercel-ai-gateway":
 		case "default":
 			return resolveProviderBaseUrl(spec, config)
 	}

@@ -1065,3 +1065,102 @@ it.each([
 		])
 	},
 )
+
+it("separately labels BYOH endpoint-reported usage across v1/v2 JSON and NDJSON without touching host spend enforcement, and enforces v1/v2 tool result bounds", async () => {
+	const signal = new AbortController().signal
+
+	// 1. v1 reply with endpoint-reported usage: separately labeled in endpoint_reported_usage.
+	const v1Fixture = fixture()
+	const longToolText = "x".repeat(20_000)
+	v1Fixture.execute.mockResolvedValueOnce({
+		kind: "result",
+		result: { content: [{ type: "text", text: longToolText }], isError: false },
+	})
+	v1Fixture.send.mockResolvedValueOnce(Response.json(call)).mockResolvedValueOnce(
+		Response.json({
+			...reply,
+			usage: {
+				input_tokens: 99_999,
+				output_tokens: 12_345,
+				cache_read_input_tokens: 100,
+				cache_creation_input_tokens: 50,
+			},
+		}),
+	)
+	const v1Outcome = await v1Fixture.open().settle(input, signal)
+	expect(v1Outcome).toMatchObject({
+		ok: true,
+		reply: {
+			text: reply.text,
+			input_tokens: 99_999,
+			output_tokens: 12_345,
+			endpoint_reported_usage: {
+				input_tokens: 99_999,
+				output_tokens: 12_345,
+				cache_read_input_tokens: 100,
+				cache_creation_input_tokens: 50,
+			},
+		},
+	})
+	// v1 tool result is bounded to 8,192 chars and flagged truncated.
+	const v1Step2 = JSON.parse(String(v1Fixture.send.mock.calls[1]?.[1]?.body))
+	expect(v1Step2.tool_results[0].text.length).toBe(8192)
+	expect(v1Step2.tool_results[0].truncated).toBe(true)
+
+	// 2. v2 streamed NDJSON reply with usage: separately labeled; reply without usage omits endpoint_reported_usage.
+	const v2Fixture = fixture()
+	v2Fixture.execute.mockResolvedValueOnce({
+		kind: "result",
+		result: { content: [{ type: "text", text: longToolText }], isError: false },
+	})
+	const ndjson = [
+		JSON.stringify({ version: 2, type: "text_delta", text: "Saved." }),
+		JSON.stringify({
+			version: 2,
+			type: "reply",
+			text: "Saved.",
+			thinking: "Checked.",
+			usage: { input_tokens: 77, output_tokens: 9 },
+		}),
+	].join("\n")
+	v2Fixture.send
+		.mockResolvedValueOnce(Response.json({ versions: [1, 2] }))
+		.mockResolvedValueOnce(Response.json({ ...call, version: 2 }))
+		.mockResolvedValueOnce(
+			new Response(ndjson, {
+				headers: { "content-type": "application/x-ndjson" },
+			}),
+		)
+	const v2Outcome = await v2Fixture
+		.open(undefined, undefined, { protocol: 2 })
+		.settle(input, signal)
+	expect(v2Outcome).toMatchObject({
+		ok: true,
+		reply: {
+			text: "Saved.",
+			thinking: "Checked.",
+			input_tokens: 77,
+			output_tokens: 9,
+			endpoint_reported_usage: {
+				input_tokens: 77,
+				output_tokens: 9,
+			},
+		},
+	})
+	// v2 tool result is bounded to MAX_TOOL_RESULT_TEXT_LENGTH (16,384 chars) and flagged truncated.
+	const v2Step2 = JSON.parse(String(v2Fixture.send.mock.calls[2]?.[1]?.body))
+	expect(v2Step2.tool_results[0].text.length).toBe(16_384)
+	expect(v2Step2.tool_results[0].truncated).toBe(true)
+
+	// 3. Omitting usage leaves endpoint_reported_usage undefined.
+	const noUsageFixture = fixture()
+	noUsageFixture.send.mockResolvedValueOnce(Response.json(reply))
+	const noUsageOutcome = await noUsageFixture.open().settle(input, signal)
+	expect(noUsageOutcome).toMatchObject({
+		ok: true,
+		reply: { text: reply.text, input_tokens: 0, output_tokens: 0 },
+	})
+	if (noUsageOutcome !== null && noUsageOutcome.ok === true) {
+		expect(noUsageOutcome.reply.endpoint_reported_usage).toBeUndefined()
+	}
+})

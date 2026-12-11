@@ -107,6 +107,7 @@ export const HarnessTurnReply = Schema.Struct({
 	text: Schema.String.check(Schema.isMaxLength(MAX_MESSAGE_TEXT_LENGTH)),
 	text_block_lengths: Schema.optionalKey(ModelReplyBlockLengths),
 	...ModelUsage.fields,
+	endpoint_reported_usage: Schema.optionalKey(ModelUsage),
 	stop_reason: ModelStopReason,
 })
 

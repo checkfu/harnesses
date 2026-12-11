@@ -1,4 +1,5 @@
 import type { ProviderTransport } from "../ProviderTransport.ts"
+import { MAX_MODEL_OUTPUT_TOKENS } from "../../Protocol/Limits.ts"
 import { emptyTokenCounts } from "../../Protocol/Usage.ts"
 import type { NativeStepRequest } from "../../Protocol/Native.ts"
 import {
@@ -350,13 +351,16 @@ const providerBody = (
 	const allowParallel = scope.allowParallelTools ?? scope.allowNativeTools === true
 	const fields = provider === "openai" ? openAIFields : anthropicFields
 	const payload = Object.fromEntries(Object.entries(body).filter(([name]) => fields.includes(name)))
-	const limit = scope.outputTokenLimit
+	const limit =
+		scope.outputTokenLimit === undefined
+			? undefined
+			: Math.min(scope.outputTokenLimit, MAX_MODEL_OUTPUT_TOKENS)
 	if (limit !== undefined) {
 		const field = provider === "openai" ? "max_output_tokens" : "max_tokens"
 		const requested = payload[field]
 		if (typeof requested === "number" && Number.isInteger(requested) && requested > limit) {
 			payload[field] = limit
-		} else if (provider === "openai" && requested === undefined) {
+		} else if (requested === undefined) {
 			payload[field] = limit
 		}
 	}

@@ -1,4 +1,5 @@
 import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
+import { MAX_MODEL_OUTPUT_TOKENS } from "../../Protocol/Limits.ts"
 import type { VendorHarness } from "../../Protocol/Native.ts"
 import {
 	ANTIGRAVITY_NATIVE_TOOL_NAMES,
@@ -281,6 +282,10 @@ export const makeNativeChat = (
 				: legacyLimit !== undefined
 					? "max_tokens"
 					: chatGatewayOutputLimitField(binding.provider, binding.endpoint.origin)
+		const maxOutputTokens = Math.min(
+			scope.outputTokenLimit ?? MAX_MODEL_OUTPUT_TOKENS,
+			MAX_MODEL_OUTPUT_TOKENS,
+		)
 		const tokenLimit = max_completion_tokens ?? legacyLimit ?? scope.outputTokenLimit
 		const payload = {
 			model,
@@ -288,9 +293,7 @@ export const makeNativeChat = (
 			stream: true,
 			stream_options: { include_usage: true },
 			...chatReasoning(binding, effort),
-			...(outputField === undefined || tokenLimit === undefined
-				? {}
-				: { [outputField]: Math.min(tokenLimit, scope.outputTokenLimit ?? 131_072) }),
+			...(tokenLimit === undefined ? {} : { [outputField]: Math.min(tokenLimit, maxOutputTokens) }),
 			...(allowedTools === undefined || allowedTools.length === 0
 				? {}
 				: allowParallel

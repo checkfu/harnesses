@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
-import { chatGatewayEffortFormat, harnessCapabilities } from "../src/Harness/Capabilities.ts"
+import {
+	chatGatewayEffortFormat,
+	chatGatewayOutputLimitField,
+	harnessCapabilities,
+} from "../src/Harness/Capabilities.ts"
 import { resolveCustomHarnessCapabilities } from "../src/Protocol/CustomHarness.ts"
 import { HARNESS_IDS } from "../src/Protocol/HarnessIds.ts"
 import { MAX_MODEL_OUTPUT_TOKENS, MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
@@ -71,6 +75,30 @@ describe("harnessCapabilities", () => {
 		expect(chatGatewayEffortFormat("deepseek", "https://api.deepseek.com")).toBe("reasoning_effort")
 		expect(chatGatewayEffortFormat("custom", "https://api.deepseek.com")).toBe("reasoning_effort")
 		expect(chatGatewayEffortFormat("custom", "https://example.test")).toBeUndefined()
+	})
+
+	it("classifies chat-gateway output limit fields for routed, direct, and custom endpoints", () => {
+		expect(chatGatewayOutputLimitField("openrouter", "https://openrouter.ai")).toBe(
+			"max_completion_tokens",
+		)
+		expect(chatGatewayOutputLimitField("openai", "https://api.openai.com")).toBe(
+			"max_completion_tokens",
+		)
+		expect(chatGatewayOutputLimitField("xai", "https://api.x.ai")).toBe("max_completion_tokens")
+		expect(chatGatewayOutputLimitField("vercel-ai-gateway", "https://ai-gateway.vercel.sh")).toBe(
+			"max_tokens",
+		)
+		expect(
+			chatGatewayOutputLimitField("cloudflare-ai-gateway", "https://gateway.ai.cloudflare.com"),
+		).toBe("max_tokens")
+		expect(chatGatewayOutputLimitField("cloudflare-workers-ai", "https://api.cloudflare.com")).toBe(
+			"max_tokens",
+		)
+		expect(chatGatewayOutputLimitField("deepseek", "https://api.deepseek.com")).toBe("max_tokens")
+		expect(chatGatewayOutputLimitField("google", "https://generativelanguage.googleapis.com")).toBe(
+			"max_tokens",
+		)
+		expect(chatGatewayOutputLimitField("custom", "https://custom.example")).toBe("max_tokens")
 	})
 })
 

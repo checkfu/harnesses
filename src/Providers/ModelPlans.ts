@@ -69,6 +69,7 @@ export type ModelRoute =
 	| "gateway-openai"
 	| "gateway-compat"
 	| "workers-ai"
+	| "vercel-ai-gateway"
 
 export type ResolvedProviderModelPlan =
 	| {

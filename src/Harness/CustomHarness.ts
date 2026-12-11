@@ -103,7 +103,20 @@ const outcomeOf = (response: ResponseVersion, startedAt?: number): StepOutcome =
 				"custom_harness_turn_failed",
 				"The custom harness could not complete the turn.",
 			)
-		case "reply":
+		case "reply": {
+			const endpointReportedUsage =
+				response.usage === undefined
+					? undefined
+					: {
+							input_tokens: response.usage.input_tokens ?? 0,
+							output_tokens: response.usage.output_tokens ?? 0,
+							...(response.usage.cache_read_input_tokens === undefined
+								? {}
+								: { cache_read_input_tokens: response.usage.cache_read_input_tokens }),
+							...(response.usage.cache_creation_input_tokens === undefined
+								? {}
+								: { cache_creation_input_tokens: response.usage.cache_creation_input_tokens }),
+						}
 			return {
 				ok: true,
 				reply: {
@@ -114,9 +127,13 @@ const outcomeOf = (response: ResponseVersion, startedAt?: number): StepOutcome =
 					input_tokens: 0,
 					output_tokens: 0,
 					...response.usage,
+					...(endpointReportedUsage === undefined
+						? {}
+						: { endpoint_reported_usage: endpointReportedUsage }),
 					stop_reason: { type: response.stop_reason ?? "end_turn" },
 				},
 			}
+		}
 	}
 }
 

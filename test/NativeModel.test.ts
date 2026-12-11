@@ -30,6 +30,7 @@ it.each([
 		expected: 16_384,
 	},
 	{ format: "openai-responses", field: "max_output_tokens", requested: 8192, expected: 8192 },
+	{ format: "anthropic-messages", field: "max_tokens", requested: undefined, expected: 16_384 },
 	{ format: "anthropic-messages", field: "max_tokens", requested: 64_000, expected: 16_384 },
 	{ format: "anthropic-messages", field: "max_tokens", requested: 8192, expected: 8192 },
 	{
@@ -81,11 +82,44 @@ it.each([
 	},
 	{
 		format: "chat-completions",
+		provider: "openai",
+		origin: "https://api.openai.com",
 		field: "max_completion_tokens",
 		requested: undefined,
-		expected: undefined,
+		expected: 16_384,
 	},
-	{ format: "chat-completions", field: "max_tokens", requested: "invalid", expected: undefined },
+	{
+		format: "chat-completions",
+		provider: "xai",
+		origin: "https://api.x.ai",
+		field: "max_completion_tokens",
+		requested: undefined,
+		expected: 16_384,
+	},
+	{
+		format: "chat-completions",
+		provider: "deepseek",
+		origin: "https://api.deepseek.com",
+		field: "max_tokens",
+		requested: undefined,
+		expected: 16_384,
+	},
+	{
+		format: "chat-completions",
+		provider: "custom-compat",
+		origin: "https://custom.provider.test",
+		field: "max_tokens",
+		requested: undefined,
+		expected: 16_384,
+	},
+	{
+		format: "chat-completions",
+		provider: "custom-compat",
+		origin: "https://custom.provider.test",
+		field: "max_tokens",
+		requested: "invalid",
+		expected: 16_384,
+	},
 ] as const)("bounds $format $field at $expected for a cataloged model", async (test) => {
 	const { format, field, requested, expected } = test
 	const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }))
@@ -141,6 +175,49 @@ it.each([
 	if (format === "anthropic-messages" && requested === 64_000) {
 		expect(payload.thinking).toEqual({ type: "enabled", budget_tokens: 16_383 })
 	}
+})
+
+it("clamps direct Anthropic omitted max_tokens to MAX_MODEL_OUTPUT_TOKENS and adjusts thinking budget", async () => {
+	const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }))
+	const relay = makeNativeModel(
+		{
+			format: "anthropic-messages",
+			provider: "anthropic",
+			model,
+			endpoint: new URL("https://api.anthropic.com/v1/messages"),
+			headers: {},
+			fetch: upstream,
+		},
+		{
+			session,
+			turn: 1,
+			model,
+			pricing,
+			history: [],
+			names: new Set<string>(),
+			outputTokenLimit: 256_000,
+			active: () => true,
+			signal: AbortSignal.timeout(5000),
+			record: { begin: async () => {}, settle: async () => {} },
+			checkpoint: async () => {},
+			observed: () => {},
+		},
+	)
+	await relay(
+		new Request("http://engine/v1/messages", {
+			method: "POST",
+			body: JSON.stringify({
+				model,
+				stream: true,
+				thinking: { type: "enabled", budget_tokens: 200_000 },
+				messages: [{ role: "user", content: "Reply." }],
+			}),
+		}),
+	)
+	expect(upstream).toHaveBeenCalledOnce()
+	const payload = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))
+	expect(payload.max_tokens).toBe(32_000)
+	expect(payload.thinking).toEqual({ type: "enabled", budget_tokens: 31_999 })
 })
 
 it("restores failed Messages tool images to the retained and current paired results only", async () => {
