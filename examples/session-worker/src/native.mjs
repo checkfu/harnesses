@@ -35,6 +35,7 @@ export class Session extends DurableObject {
 			},
 			nativeStep: this.#native.step,
 			reattachNativeStep: this.#native.reattach,
+			abortNativeStep: this.#native.abort,
 			...replyOnlyPorts,
 			...(this.#reportEnabled ? { workspace: reportWorkspace } : {}),
 		}),

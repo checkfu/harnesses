@@ -315,6 +315,45 @@ await describe("StepServer step-reattach", async () => {
 			await closeServer(server)
 		}
 	})
+
+	await it("aborts an orphaned disconnected step via POST /abort?stepId=... and retains its failure for late GET /step/:stepId", async () => {
+		const stepId = crypto.randomUUID()
+		const started = Promise.withResolvers<void>()
+		const aborted = Promise.withResolvers<void>()
+		const server = createNativeStepServer(controlToken, async (_step, signal) => {
+			started.resolve()
+			await new Promise<void>((_, reject) => {
+				signal.addEventListener(
+					"abort",
+					() => {
+						aborted.resolve()
+						reject(new NativeEngineFailure({ reason: "acp_process_killed" }))
+					},
+					{ once: true },
+				)
+			})
+			return { type: "reply", text: "unreachable" }
+		})
+		const origin = await listen(server)
+		try {
+			const wireBody = JSON.stringify({ ...baseRequest, protocol: NATIVE_STEP_PROTOCOL })
+			await postRawAndDisconnect(origin, wireBody, { [NATIVE_STEP_ID_HEADER]: stepId })
+			await started.promise
+
+			const abortRes = await fetch(`${origin}/abort?stepId=${stepId}`, {
+				method: "POST",
+				headers: { authorization },
+			})
+			assert.equal(abortRes.status, 204)
+			await aborted.promise
+
+			const lateGet = await fetch(`${origin}/step/${stepId}`, { headers: { authorization } })
+			assert.equal(lateGet.status, 500)
+			assert.equal(lateGet.headers.get(NATIVE_FAILURE_HEADER), "acp_process_killed")
+		} finally {
+			await closeServer(server)
+		}
+	})
 })
 
 await describe("idempotent callback transient retries", async () => {

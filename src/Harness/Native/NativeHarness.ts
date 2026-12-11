@@ -116,6 +116,7 @@ export const openNativeHarness = (options: {
 		step: NativeStepDispatch,
 		signal: AbortSignal,
 	) => Promise<NativeStepResult | "missing">
+	readonly abortStep?: (stepId?: string) => Promise<void>
 	readonly ctx: RawObject
 	readonly first: HarnessTurnRequest
 	readonly tools: HarnessToolHost
@@ -140,6 +141,7 @@ export const openNativeHarness = (options: {
 	const workspaceDir = options.nativeWorkspaceDir ?? options.g2Native?.workspaceDir ?? "/workspace"
 	const observed = openObservedTools(storage, { limit: NATIVE_OBSERVED_TOOL_LIMIT })
 	const mutatedOperations = new Set<string>()
+	const lastStepIds = new Map<string, string>()
 	const persistentSession = () => storage.kv.get<string>(spec.persistentSessionKey)
 	const retainedSession = (operation: string) => storage.kv.get<string>(sessionKey(operation))
 	const usage = (operation: string, segment: number): ModelUsage =>
@@ -359,6 +361,9 @@ export const openNativeHarness = (options: {
 						}
 					}
 		const stepId = mode.stepId
+		if (stepId !== undefined) {
+			lastStepIds.set(turn.operationId, stepId)
+		}
 		if (mode.kind === "exchange" && stepId !== undefined) {
 			options.relay.writeLease({
 				stepId,
@@ -383,6 +388,12 @@ export const openNativeHarness = (options: {
 							: { thinking: mode.savedLease.thinking }),
 						...(mode.savedLease.credentialRejected === true ? { credentialRejected: true } : {}),
 						...(mode.savedLease.imagesRejected === true ? { imagesRejected: true } : {}),
+						...(mode.savedLease.modelRequestInFlight === true
+							? { modelRequestInFlight: true }
+							: {}),
+						...(mode.savedLease.dispatchedModelDigests === undefined
+							? {}
+							: { dispatchedModelDigests: mode.savedLease.dispatchedModelDigests }),
 					}
 				: undefined
 		const lease: NativeLease = options.relay.open({
@@ -495,6 +506,9 @@ export const openNativeHarness = (options: {
 			}
 			lease.close()
 			if (stepId !== undefined) {
+				if (!signal.aborted && lastStepIds.get(turn.operationId) === stepId) {
+					lastStepIds.delete(turn.operationId)
+				}
 				options.relay.deleteLease(turn.operationId, stepId)
 			}
 		}
@@ -620,8 +634,13 @@ export const openNativeHarness = (options: {
 			return { ...result, error: { ...result.error, model_usage }, ...withObserved }
 		},
 		abort: async (operation) => {
+			const stepId = lastStepIds.get(operation) ?? options.relay.readRawLease(operation)?.stepId
+			lastStepIds.delete(operation)
 			options.relay.deleteLease(operation)
 			const closed = await driver.abort(operation)
+			if (options.abortStep !== undefined && stepId !== undefined) {
+				await options.abortStep(stepId).catch(() => undefined)
+			}
 			if (g2Enabled) {
 				observed.clear(operation)
 			}

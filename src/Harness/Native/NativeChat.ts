@@ -11,7 +11,7 @@ import { chatGatewayEffortFormat, chatGatewayOutputLimitField } from "../Capabil
 import { meteredModelStream } from "../ProviderModelUsage.ts"
 import { readNativeBody } from "./NativeBody.ts"
 import { rejectMissingNativeImages } from "./NativeImages.ts"
-import { makeNativeDispatch } from "./NativeModel.ts"
+import { makeNativeDispatch, modelRequestDigest } from "./NativeModel.ts"
 import type { NativeModelScope } from "./NativeModel.ts"
 import { NATIVE_HARNESS_SPECS, resolveNativeChatHarness } from "./NativeSpecs.ts"
 import type { NativeChatAllowlist } from "./NativeSpecs.ts"
@@ -303,12 +303,15 @@ export const makeNativeChat = (
 		const headers = new Headers(binding.headers)
 		headers.set("content-type", "application/json")
 		headers.set("accept", "text/event-stream")
+		const bodyJson = JSON.stringify(payload)
+		const requestDigest = await modelRequestDigest(bodyJson)
 		return dispatch({
 			signal,
+			requestDigest,
 			fetchUpstream: () =>
 				(binding.fetch ?? fetch)(binding.endpoint, {
 					method: "POST",
-					body: JSON.stringify(payload),
+					body: bodyJson,
 					headers,
 					signal,
 					redirect: "manual",

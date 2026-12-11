@@ -21,9 +21,12 @@ import type { SQLInputValue } from "node:sqlite"
 import { openNativeHarness } from "../src/Harness/Native/NativeHarness.ts"
 import {
 	NATIVE_ACTIVE_LEASE_CURRENT_KEY,
+	isNativeActiveLeaseExpired,
 	makeNativeRelay,
 	nativeActiveLeaseKey,
+	readCurrentNativeActiveLease,
 } from "../src/Harness/Native/NativeRelay.ts"
+import type { NativeActiveLease } from "../src/Harness/Native/NativeRelay.ts"
 import { makeAlternateSession } from "../src/Harness/AlternateSession.ts"
 import * as Effect from "effect/Effect"
 import { forwardedHarnessEnv, runtimeCaEnv } from "../container/src/HarnessEnv.ts"
@@ -2517,4 +2520,703 @@ it("serves any settled result by callId from /mcp tools/call and allows parallel
 	} finally {
 		codexLease.close()
 	}
+})
+
+it("enforces NativeActiveLease TTL while preserving pre-TTL persisted leases and settling expired reattach to interruptedTurn", async () => {
+	const session = "sess_00000000000000000000000000000000"
+	const model = "fixture/model"
+	const kv = memoryKv()
+	const storage = {
+		kv,
+		sql: { exec: () => [] },
+		transactionSync: <A>(action: () => A) => action(),
+		sync: async () => {},
+		setAlarm: async () => {},
+	}
+	const signal = AbortSignal.timeout(10_000)
+
+	// Backward compatibility: pre-TTL persisted lease (no createdAt/expiresAt) still decodes and is active.
+	const legacyStepId = crypto.randomUUID()
+	const legacyLease = {
+		stepId: legacyStepId,
+		operationId: "turn:legacy",
+		segment: 1,
+		turn: 1,
+		relayToken: "legacy-relay-token",
+	}
+	kv.put(nativeActiveLeaseKey("turn:legacy"), legacyLease)
+	kv.put(NATIVE_ACTIVE_LEASE_CURRENT_KEY, "turn:legacy")
+	expect(readCurrentNativeActiveLease(kv, 9_999_999_999_999)).toEqual(legacyLease)
+	expect(isNativeActiveLeaseExpired(legacyLease, 9_999_999_999_999)).toBe(false)
+
+	// TTL enforcement: lease expires at now >= expiresAt.
+	let clock = 1_000_000
+	const onMissingLease = vi.fn(async () => {})
+	const relay = makeNativeRelay({
+		session,
+		storage,
+		record: { begin: async () => {}, settle: async () => {} },
+		onMissingLease,
+		now: () => clock,
+		leaseTtlMs: 60_000,
+	})
+	const turn1 = {
+		harness: "antigravity" as const,
+		operationId: "turn:ttl",
+		turn: 1,
+		provider: "openrouter",
+		modelId: model,
+		system: null,
+		text: "Run step with TTL.",
+		unpublishedOperationIds: [],
+	}
+	const evicted = Promise.withResolvers<void>()
+	let sentStep: NativeStepDispatch | undefined
+	const driver1 = openNativeHarness({
+		harness: "antigravity",
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+		},
+		pricing: providerModelPrice("openrouter", model),
+		ctx: { id: { name: session }, storage } as unknown as Parameters<
+			typeof openNativeHarness
+		>[0]["ctx"],
+		first: turn1,
+		tools: { list: async () => [], call: vi.fn() },
+		send: async (step) => {
+			sentStep = step
+			evicted.resolve()
+			return await new Promise<NativeStepResult>(() => {})
+		},
+		relay,
+		history: () => [],
+		restoreWorkspace: () => {},
+	})
+	void driver1.settle(turn1, signal)
+	await evicted.promise
+	assert(sentStep !== undefined)
+	const stored = kv.get<{ createdAt?: number; expiresAt?: number }>(
+		nativeActiveLeaseKey("turn:ttl"),
+	)
+	expect(stored?.createdAt).toBe(1_000_000)
+	expect(stored?.expiresAt).toBe(1_060_000)
+
+	// Advance past expiry: readCurrentNativeActiveLease & relay.fetch reject without rehydrating.
+	clock = 1_060_000
+	expect(readCurrentNativeActiveLease(kv, clock)).toBeUndefined()
+	const relayAfterExpiry = makeNativeRelay({
+		session,
+		storage,
+		record: { begin: async () => {}, settle: async () => {} },
+		onMissingLease,
+		now: () => clock,
+	})
+	const lateRes = await relayAfterExpiry.fetch(
+		new Request(`${NATIVE_RELAY_ORIGIN}/observed-tool`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${sentStep.relayToken}` },
+			body: JSON.stringify({ id: "t1", name: "Read", input: {}, output: "", isError: false }),
+		}),
+	)
+	expect(lateRes.status).toBe(404)
+	expect(onMissingLease).not.toHaveBeenCalled()
+
+	// Reattach after expiry rejects the lease, cleans KV, and settles to interruptedTurn without re-sending.
+	const send2 = vi.fn(async () => ({ type: "reply" as const, text: "MUST NOT RUN" }))
+	const reattach2 = vi.fn(async () => ({ type: "reply" as const, text: "MUST NOT REATTACH" }))
+	const driver2 = openNativeHarness({
+		harness: "antigravity",
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+		},
+		pricing: providerModelPrice("openrouter", model),
+		ctx: { id: { name: session }, storage } as unknown as Parameters<
+			typeof openNativeHarness
+		>[0]["ctx"],
+		first: turn1,
+		tools: { list: async () => [], call: vi.fn() },
+		send: send2,
+		reattach: reattach2,
+		relay: relayAfterExpiry,
+		history: () => [],
+		restoreWorkspace: () => {},
+	})
+	const outcome = await driver2.settle(turn1, signal)
+	expect(outcome).toMatchObject({ ok: false, error: { _tag: "TurnInterrupted" } })
+	expect(send2).not.toHaveBeenCalled()
+	expect(reattach2).not.toHaveBeenCalled()
+	expect(kv.get(nativeActiveLeaseKey("turn:ttl"))).toBeUndefined()
+	expect(kv.get(NATIVE_ACTIVE_LEASE_CURRENT_KEY)).toBeUndefined()
+})
+
+it("sends abortNativeStep(stepId) on cancel-after-eviction and mid-reattach cancellation, and rejects late callbacks & stale leases", async () => {
+	const db = new DatabaseSync(":memory:")
+	const kv = memoryKv()
+	const sql = {
+		exec: (query: string, ...args: ReadonlyArray<unknown>) => {
+			const stmt = db.prepare(query)
+			const bound = args as Array<SQLInputValue>
+			return /^\s*SELECT/iu.test(query) ? stmt.all(...bound) : (stmt.run(...bound), [])
+		},
+	}
+	const makeState = () =>
+		({
+			id: { name: "sess_00000000000000000000000000000000" },
+			storage: {
+				kv,
+				sql,
+				transactionSync: <A>(action: () => A) => action(),
+				sync: async () => {},
+				setAlarm: async () => {},
+			},
+			waitUntil: () => {},
+			abort: () => {},
+		}) as unknown as Parameters<typeof makeAlternateSession>[0]["state"]
+
+	const modelId = "openrouter/deepseek/deepseek-v4-flash"
+	const upstreamFetch = vi.fn(async () => new Response(null, { status: 200 }))
+	const providerConfig = {
+		env: {},
+		managedProviderFetch: (provider: string) =>
+			provider === "openrouter" ? upstreamFetch : undefined,
+	}
+	const workspaceCall = vi.fn(async () => ({
+		content: [{ type: "text" as const, text: "side-effect" }],
+		isError: false,
+	}))
+	const workspace = () => ({
+		enter: async () => true,
+		declarations: async () => [
+			{
+				name: "lookup",
+				description: "Lookup.",
+				parameters: { type: "object" as const, properties: {} },
+			},
+		],
+		call: workspaceCall,
+		saveToolResultFiles: async () => true,
+	})
+	const begin = vi.fn(async () => {})
+	const settleUsage = vi.fn(async () => {})
+
+	// Part 1: Cancel after eviction sends abortNativeStep(stepId) and rejects all late callbacks.
+	const turn1 = {
+		harness: "antigravity" as const,
+		operationId: "turn:1",
+		turn: 1,
+		provider: "openrouter",
+		modelId,
+		system: null,
+		text: "Cancel me after eviction.",
+		unpublishedOperationIds: [],
+	}
+	let step1: NativeStepDispatch | undefined
+	const sent1 = Promise.withResolvers<void>()
+	const session1 = await Effect.runPromise(
+		makeAlternateSession({
+			state: makeState(),
+			workspace,
+			providerConfig,
+			usage: { begin, settle: settleUsage },
+			nativeStep: async (step) => {
+				step1 = step
+				sent1.resolve()
+				return await new Promise<NativeStepResult>(() => {})
+			},
+			reattachNativeStep: async () => "missing",
+			g2Native: { enabled: true, workspaceDir: "/workspace" },
+		}),
+	)
+	void Effect.runPromise(session1.runTurn(turn1))
+	await sent1.promise
+	assert(step1 !== undefined)
+	const step1Id = step1[nativeStepId]
+	assert(step1Id !== undefined)
+
+	const abortedIds: Array<string | undefined> = []
+	const session2 = await Effect.runPromise(
+		makeAlternateSession({
+			state: makeState(),
+			workspace,
+			providerConfig,
+			usage: { begin, settle: settleUsage },
+			nativeStep: async () => ({ type: "reply", text: "MUST NOT RUN" }),
+			reattachNativeStep: async () => "missing",
+			abortNativeStep: async (id) => {
+				abortedIds.push(id)
+			},
+			g2Native: { enabled: true, workspaceDir: "/workspace" },
+		}),
+	)
+	expect(await Effect.runPromise(session2.abortTurn(turn1.operationId))).toBe(true)
+	expect(abortedIds).toEqual([step1Id])
+
+	// All late callbacks after cancellation return 404 with zero side effects.
+	const lateCallbacks = await Promise.all([
+		session2.fetch(
+			new Request(`${NATIVE_RELAY_ORIGIN}/step-receipt`, {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${step1.relayToken}`,
+					[NATIVE_STEP_RECEIPT_HEADER]: step1[nativeStepReceiptToken]!,
+				},
+				body: JSON.stringify({ type: "reply", text: "late", protocol: NATIVE_STEP_PROTOCOL }),
+			}),
+		),
+		session2.fetch(
+			new Request(`${NATIVE_RELAY_ORIGIN}/checkfu-tool`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${step1.relayToken}` },
+				body: JSON.stringify({ id: "c1", name: "lookup", arguments: {} }),
+			}),
+		),
+		session2.fetch(
+			new Request(`${NATIVE_RELAY_ORIGIN}/observed-tool`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${step1.relayToken}` },
+				body: JSON.stringify({ id: "o1", name: "Read", input: {}, output: "", isError: false }),
+			}),
+		),
+		session2.fetch(
+			new Request(`${NATIVE_RELAY_ORIGIN}/model/${step1.relayToken}/v1/chat/completions`, {
+				method: "POST",
+				headers: { authorization: "Bearer dummy" },
+				body: JSON.stringify({
+					model: step1.model,
+					messages: [{ role: "user", content: "late" }],
+					stream: true,
+				}),
+			}),
+		),
+	])
+	expect(lateCallbacks.map((r) => r.status)).toEqual([404, 404, 404, 404])
+	expect(workspaceCall).not.toHaveBeenCalled()
+	expect(upstreamFetch).not.toHaveBeenCalled()
+	expect(begin).not.toHaveBeenCalled()
+	expect(settleUsage).not.toHaveBeenCalled()
+
+	// Part 2: Mid-reattach cancellation aborts reattach signal and posts abortNativeStep(stepId).
+	const turn2 = {
+		...turn1,
+		operationId: "turn:2",
+		turn: 2,
+		text: "Cancel me during reattach.",
+	}
+	let step2: NativeStepDispatch | undefined
+	const sent2 = Promise.withResolvers<void>()
+	const session3 = await Effect.runPromise(
+		makeAlternateSession({
+			state: makeState(),
+			workspace,
+			providerConfig,
+			usage: { begin, settle: settleUsage },
+			nativeStep: async (step) => {
+				step2 = step
+				sent2.resolve()
+				return await new Promise<NativeStepResult>(() => {})
+			},
+			reattachNativeStep: async () => "missing",
+		}),
+	)
+	void Effect.runPromise(session3.runTurn(turn2))
+	await sent2.promise
+	assert(step2 !== undefined)
+	const step2Id = step2[nativeStepId]
+	assert(step2Id !== undefined)
+
+	const reattachStarted = Promise.withResolvers<void>()
+	let reattachSignalAborted = false
+	const midAbortIds: Array<string | undefined> = []
+	const session4 = await Effect.runPromise(
+		makeAlternateSession({
+			state: makeState(),
+			workspace,
+			providerConfig,
+			usage: { begin, settle: settleUsage },
+			nativeStep: async () => ({ type: "reply", text: "MUST NOT RUN" }),
+			reattachNativeStep: async (stepId, _step, reattachSignal) => {
+				expect(stepId).toBe(step2Id)
+				reattachStarted.resolve()
+				return await new Promise<NativeStepResult | "missing">((_, reject) => {
+					reattachSignal.addEventListener(
+						"abort",
+						() => {
+							reattachSignalAborted = true
+							reject(new Error("aborted"))
+						},
+						{ once: true },
+					)
+				})
+			},
+			abortNativeStep: async (id) => {
+				midAbortIds.push(id)
+			},
+		}),
+	)
+	const recoverPromise = Effect.runPromise(session4.recoverTurn(turn2.operationId, 1))
+	await reattachStarted.promise
+	expect(await Effect.runPromise(session4.abortTurn(turn2.operationId))).toBe(true)
+	const recoveredAfterCancel = await recoverPromise
+	expect(reattachSignalAborted).toBe(true)
+	expect(midAbortIds).toEqual([step2Id])
+	expect(recoveredAfterCancel).toMatchObject({ ok: false, error: { _tag: "TurnInterrupted" } })
+
+	// Part 3: Wrong operationId / stale stepId lease rejection settles cleanly to interruptedTurn.
+	const turn3 = {
+		...turn1,
+		operationId: "turn:3",
+		turn: 3,
+		text: "Stale lease test.",
+	}
+	const sent3 = Promise.withResolvers<void>()
+	const session5 = await Effect.runPromise(
+		makeAlternateSession({
+			state: makeState(),
+			workspace,
+			providerConfig,
+			usage: { begin, settle: settleUsage },
+			nativeStep: async () => {
+				sent3.resolve()
+				return await new Promise<NativeStepResult>(() => {})
+			},
+			reattachNativeStep: async () => "missing",
+		}),
+	)
+	void Effect.runPromise(session5.runTurn(turn3))
+	await sent3.promise
+	// Corrupt persisted lease with a mismatched stepId to simulate stale lease identity.
+	const savedLease3 = kv.get<NativeActiveLease>(nativeActiveLeaseKey(turn3.operationId))
+	assert(savedLease3 !== undefined)
+	kv.put(nativeActiveLeaseKey(turn3.operationId), {
+		...savedLease3,
+		stepId: crypto.randomUUID(),
+	})
+	const reattachStale = vi.fn(async () => ({ type: "reply" as const, text: "MUST NOT REATTACH" }))
+	const session6 = await Effect.runPromise(
+		makeAlternateSession({
+			state: makeState(),
+			workspace,
+			providerConfig,
+			usage: { begin, settle: settleUsage },
+			nativeStep: async () => ({ type: "reply", text: "MUST NOT RUN" }),
+			reattachNativeStep: reattachStale,
+		}),
+	)
+	const staleOutcome = await Effect.runPromise(session6.recoverTurn(turn3.operationId, 1))
+	expect(staleOutcome).toMatchObject({ ok: false, error: { _tag: "TurnInterrupted" } })
+	expect(reattachStale).not.toHaveBeenCalled()
+	db.close()
+})
+
+it("never resends an already-started upstream model request across eviction and settles usage exactly once", async () => {
+	const session = "sess_00000000000000000000000000000000"
+	const model = "fixture/model"
+	const kv = memoryKv()
+	const storage = {
+		kv,
+		sql: { exec: () => [] },
+		transactionSync: <A>(action: () => A) => action(),
+		sync: async () => {},
+		setAlarm: async () => {},
+	}
+	const signal = AbortSignal.timeout(10_000)
+
+	// Scenario A: Eviction MID-STREAM while upstream model request is in flight.
+	// Expect: fetchUpstream=1, begin=1, settle=1 (from recoverUsage, non-duplicated), retry returns 409 x-should-retry: false.
+	const beginA = vi.fn(async () => {})
+	const settleA = vi.fn(async () => {})
+	const upstreamA = vi.fn(async () => {
+		// Never close the stream: simulates DO eviction mid-stream!
+		return new Response(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(
+						new TextEncoder().encode(
+							frame({
+								choices: [{ index: 0, delta: { content: "half..." }, finish_reason: null }],
+							}),
+						),
+					)
+				},
+			}),
+			{ headers: { "content-type": "text/event-stream" } },
+		)
+	})
+	const turnA = {
+		harness: "antigravity" as const,
+		operationId: "turn:mid-stream-evict",
+		turn: 1,
+		provider: "openrouter",
+		modelId: model,
+		system: null,
+		text: "Start model request then evict mid-stream.",
+		unpublishedOperationIds: [],
+	}
+	const relayA1 = makeNativeRelay({ session, storage, record: { begin: beginA, settle: settleA } })
+	let stepA: NativeStepDispatch | undefined
+	const midStreamEvicted = Promise.withResolvers<void>()
+	const driverA1 = openNativeHarness({
+		harness: "antigravity",
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+			fetch: upstreamA,
+		},
+		pricing: providerModelPrice("openrouter", model),
+		ctx: { id: { name: session }, storage } as unknown as Parameters<
+			typeof openNativeHarness
+		>[0]["ctx"],
+		first: turnA,
+		tools: { list: async () => [], call: vi.fn() },
+		send: async (step) => {
+			stepA = step
+			const res = await relayA1.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/model/${step.relayToken}/v1/chat/completions`, {
+					method: "POST",
+					headers: { authorization: "Bearer dummy" },
+					body: JSON.stringify({
+						model,
+						messages: [{ role: "user", content: step.input }],
+						stream: true,
+					}),
+				}),
+			)
+			expect(res.status).toBe(200)
+			// Read first chunk then freeze (DO evicted before stream ends).
+			const reader = res.body!.getReader()
+			await reader.read()
+			midStreamEvicted.resolve()
+			return await new Promise<NativeStepResult>(() => {})
+		},
+		relay: relayA1,
+		history: () => [],
+		restoreWorkspace: () => {},
+		g2Native: { enabled: true, workspaceDir: "/workspace" },
+	})
+	void driverA1.settle(turnA, signal)
+	await midStreamEvicted.promise
+	assert(stepA !== undefined)
+	expect(upstreamA).toHaveBeenCalledTimes(1)
+	expect(beginA).toHaveBeenCalledTimes(1)
+	expect(settleA).toHaveBeenCalledTimes(0)
+	expect(kv.get(nativeActiveLeaseKey(turnA.operationId))).toMatchObject({
+		modelRequestInFlight: true,
+	})
+
+	// Isolate 2 wakes up: reattach runs recoverUsage() ONCE, blocks container retry with 409 + x-should-retry: false.
+	const relayA2 = makeNativeRelay({ session, storage, record: { begin: beginA, settle: settleA } })
+	const driverA2 = openNativeHarness({
+		harness: "antigravity",
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+			fetch: upstreamA,
+		},
+		pricing: providerModelPrice("openrouter", model),
+		ctx: { id: { name: session }, storage } as unknown as Parameters<
+			typeof openNativeHarness
+		>[0]["ctx"],
+		first: turnA,
+		tools: { list: async () => [], call: vi.fn() },
+		send: vi.fn(async () => ({ type: "reply" as const, text: "MUST NOT RUN" })),
+		reattach: async (_stepId, step) => {
+			// Container attempts to retry exact same request -> blocked!
+			const retrySame = await relayA2.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/model/${step.relayToken}/v1/chat/completions`, {
+					method: "POST",
+					headers: { authorization: "Bearer dummy" },
+					body: JSON.stringify({
+						model,
+						messages: [{ role: "user", content: step.input }],
+						stream: true,
+					}),
+				}),
+			)
+			expect(retrySame.status).toBe(409)
+			expect(retrySame.headers.get("x-should-retry")).toBe("false")
+			// Even a modified retry after an unfinished in-flight request is blocked!
+			const retryOther = await relayA2.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/model/${step.relayToken}/v1/chat/completions`, {
+					method: "POST",
+					headers: { authorization: "Bearer dummy" },
+					body: JSON.stringify({
+						model,
+						messages: [{ role: "user", content: "Modified retry" }],
+						stream: true,
+					}),
+				}),
+			)
+			expect(retryOther.status).toBe(409)
+			expect(retryOther.headers.get("x-should-retry")).toBe("false")
+			return "missing"
+		},
+		relay: relayA2,
+		history: () => [],
+		restoreWorkspace: () => {},
+		g2Native: { enabled: true, workspaceDir: "/workspace" },
+	})
+	const outcomeA = await driverA2.settle(turnA, signal)
+	expect(outcomeA).toMatchObject({ ok: false, error: { _tag: "TurnInterrupted" } })
+	// Repeated recoverUsage() must NOT duplicate usage settlement.
+	await relayA2.recoverUsage()
+	await relayA2.recoverUsage()
+	expect(upstreamA).toHaveBeenCalledTimes(1)
+	expect(beginA).toHaveBeenCalledTimes(1)
+	expect(settleA).toHaveBeenCalledTimes(1)
+	expect(settleA).toHaveBeenCalledWith(expect.objectContaining({ usage_known: false }))
+
+	// Scenario B: Round 1 completes cleanly before eviction, container runs a tool, then DO evicts.
+	// On reattach: retrying Round 1 (same digest) is blocked (409), while a NEW Round 2 succeeds with exact usage!
+	const beginB = vi.fn(async () => {})
+	const settleB = vi.fn(async () => {})
+	const makeWire = (content: string, inputTokens: number, outputTokens: number) =>
+		frame({ choices: [{ index: 0, delta: { content }, finish_reason: null }] }) +
+		frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
+		frame({ choices: [], usage: { prompt_tokens: inputTokens, completion_tokens: outputTokens } }) +
+		"data: [DONE]\n\n"
+	let round = 0
+	const upstreamB = vi.fn(async () => {
+		round += 1
+		return new Response(
+			round === 1 ? makeWire("Round 1.", 10, 4) : makeWire("Round 2 final.", 20, 6),
+			{ headers: { "content-type": "text/event-stream" } },
+		)
+	})
+	const turnB = {
+		...turnA,
+		operationId: "turn:between-rounds-evict",
+		turn: 2,
+		text: "Round 1 prompt.",
+	}
+	const relayB1 = makeNativeRelay({ session, storage, record: { begin: beginB, settle: settleB } })
+	const evictedBetweenRounds = Promise.withResolvers<void>()
+	const driverB1 = openNativeHarness({
+		harness: "antigravity",
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+			fetch: upstreamB,
+		},
+		pricing: providerModelPrice("openrouter", model),
+		ctx: { id: { name: session }, storage } as unknown as Parameters<
+			typeof openNativeHarness
+		>[0]["ctx"],
+		first: turnB,
+		tools: { list: async () => [], call: vi.fn() },
+		send: async (step) => {
+			const res = await relayB1.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/model/${step.relayToken}/v1/chat/completions`, {
+					method: "POST",
+					headers: { authorization: "Bearer dummy" },
+					body: JSON.stringify({
+						model,
+						messages: [{ role: "user", content: step.input }],
+						stream: true,
+					}),
+				}),
+			)
+			expect(res.status).toBe(200)
+			await res.text()
+			evictedBetweenRounds.resolve()
+			return await new Promise<NativeStepResult>(() => {})
+		},
+		relay: relayB1,
+		history: () => [],
+		restoreWorkspace: () => {},
+		g2Native: { enabled: true, workspaceDir: "/workspace" },
+	})
+	void driverB1.settle(turnB, signal)
+	await evictedBetweenRounds.promise
+	expect(upstreamB).toHaveBeenCalledTimes(1)
+	expect(beginB).toHaveBeenCalledTimes(1)
+	expect(settleB).toHaveBeenCalledTimes(1)
+
+	const relayB2 = makeNativeRelay({ session, storage, record: { begin: beginB, settle: settleB } })
+	const driverB2 = openNativeHarness({
+		harness: "antigravity",
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+			fetch: upstreamB,
+		},
+		pricing: providerModelPrice("openrouter", model),
+		ctx: { id: { name: session }, storage } as unknown as Parameters<
+			typeof openNativeHarness
+		>[0]["ctx"],
+		first: turnB,
+		tools: { list: async () => [], call: vi.fn() },
+		send: vi.fn(async () => ({ type: "reply" as const, text: "MUST NOT RUN" })),
+		reattach: async (_stepId, step) => {
+			// Retrying Round 1's identical body is blocked (409).
+			const dupRound1 = await relayB2.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/model/${step.relayToken}/v1/chat/completions`, {
+					method: "POST",
+					headers: { authorization: "Bearer dummy" },
+					body: JSON.stringify({
+						model,
+						messages: [{ role: "user", content: step.input }],
+						stream: true,
+					}),
+				}),
+			)
+			expect(dupRound1.status).toBe(409)
+			expect(dupRound1.headers.get("x-should-retry")).toBe("false")
+			// Sending a NEW Round 2 request with tool output succeeds cleanly!
+			const round2Res = await relayB2.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/model/${step.relayToken}/v1/chat/completions`, {
+					method: "POST",
+					headers: { authorization: "Bearer dummy" },
+					body: JSON.stringify({
+						model,
+						messages: [
+							{ role: "user", content: step.input },
+							{ role: "assistant", content: "Round 1." },
+							{ role: "user", content: "Tool finished." },
+						],
+						stream: true,
+					}),
+				}),
+			)
+			expect(round2Res.status).toBe(200)
+			await round2Res.text()
+			return { type: "reply", text: "Round 2 final." }
+		},
+		relay: relayB2,
+		history: () => [],
+		restoreWorkspace: () => {},
+		g2Native: { enabled: true, workspaceDir: "/workspace" },
+	})
+	const outcomeB = await driverB2.settle(turnB, signal)
+	await relayB2.recoverUsage()
+	expect(outcomeB).toMatchObject({
+		ok: true,
+		reply: {
+			text: "Round 2 final.",
+			input_tokens: 30,
+			output_tokens: 10,
+		},
+	})
+	expect(upstreamB).toHaveBeenCalledTimes(2)
+	expect(beginB).toHaveBeenCalledTimes(2)
+	expect(settleB).toHaveBeenCalledTimes(2)
 })

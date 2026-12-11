@@ -116,6 +116,7 @@ export interface AlternateSessionOptions {
 		step: NativeStepDispatch,
 		signal: AbortSignal,
 	) => Promise<NativeStepResult | "missing">
+	readonly abortNativeStep?: (stepId?: string) => Promise<void>
 	readonly nativeWorkspaceDir?: string
 	readonly g2Native?: {
 		readonly enabled?: boolean
@@ -230,6 +231,9 @@ export const makeAlternateSession = (
 							}
 							if (fence.isCancelled(persisted.operationId)) {
 								relay.deleteLease(persisted.operationId, persisted.stepId)
+								if (options.abortNativeStep !== undefined) {
+									raw.waitUntil(options.abortNativeStep(persisted.stepId).catch(() => undefined))
+								}
 								return
 							}
 							raw.waitUntil(
@@ -397,6 +401,9 @@ export const makeAlternateSession = (
 								...(options.reattachNativeStep === undefined
 									? {}
 									: { reattach: options.reattachNativeStep }),
+								...(options.abortNativeStep === undefined
+									? {}
+									: { abortStep: options.abortNativeStep }),
 								...(options.nativeWorkspaceDir === undefined
 									? {}
 									: { nativeWorkspaceDir: options.nativeWorkspaceDir }),
