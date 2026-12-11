@@ -1039,20 +1039,34 @@ export const openSteppedHarness = (
 							for (const { call, resolution } of outcomes) {
 								if (resolution.kind === "paused") {
 									if (cursor.status === "paused") {
-										const prior =
-											priorActions.get(resolution.action.tool_use_id) ??
-											(pendingCalls.length === 1 ? cursor.action : undefined)
-										if (
-											prior === undefined ||
-											prior.tool_use_id !== resolution.action.tool_use_id ||
-											prior.awaits !== resolution.action.awaits
-										) {
-											return finish(
-												error("action_changed", "The pending tool action could not be recovered."),
+										const priorById = priorActions.get(resolution.action.tool_use_id)
+										const progressedSubagent =
+											priorById === undefined &&
+											resolution.action.subagent_id !== undefined &&
+											[...priorActions.values()].some(
+												(saved) => saved.subagent_id === resolution.action.subagent_id,
 											)
+										if (progressedSubagent) {
+											stillPausedCalls.push(call)
+											stillPausedActions.push(resolution.action)
+										} else {
+											const prior =
+												priorById ?? (pendingCalls.length === 1 ? cursor.action : undefined)
+											if (
+												prior === undefined ||
+												prior.tool_use_id !== resolution.action.tool_use_id ||
+												prior.awaits !== resolution.action.awaits
+											) {
+												return finish(
+													error(
+														"action_changed",
+														"The pending tool action could not be recovered.",
+													),
+												)
+											}
+											stillPausedCalls.push(call)
+											stillPausedActions.push(prior)
 										}
-										stillPausedCalls.push(call)
-										stillPausedActions.push(prior)
 									} else {
 										stillPausedCalls.push(call)
 										stillPausedActions.push(resolution.action)

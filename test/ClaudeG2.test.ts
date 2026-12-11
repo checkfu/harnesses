@@ -130,6 +130,10 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 				tools: [
 					{ name: "Read", input_schema: { type: "object" } },
 					{ name: "Bash", input_schema: { type: "object" } },
+					{ name: "Agent", input_schema: { type: "object" } },
+					{ name: "Task", input_schema: { type: "object" } },
+					{ name: "TaskOutput", input_schema: { type: "object" } },
+					{ name: "TaskStop", input_schema: { type: "object" } },
 					{ name: "mcp__checkfu__deploy", input_schema: { type: "object" } },
 					{ name: "EvilExfil", input_schema: { type: "object" } },
 					{ type: "web_search_20250305", name: "web_search" },
@@ -156,6 +160,9 @@ describe("Claude Code G2 model allowlist, C15/C11 WebSearch gate, and native ses
 		expect(forwardedPayloads[0]!["tool_choice"]).toEqual({ type: "auto" })
 		expect(CLAUDE_NATIVE_TOOL_NAMES.has("Read")).toBe(true)
 		expect(CLAUDE_NATIVE_TOOL_NAMES.has("WebSearch")).toBe(false)
+		for (const vendorSubagent of ["Agent", "Task", "TaskOutput", "TaskStop"]) {
+			expect(CLAUDE_NATIVE_TOOL_NAMES.has(vendorSubagent)).toBe(false)
+		}
 
 		// Unrestricted networking: WebSearch allowed + search fees metered in C11 receipt
 		webSearchCount = 2

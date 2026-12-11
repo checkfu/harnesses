@@ -66,6 +66,7 @@ assert.deepEqual(
 	[...HARNESS_IDS].toSorted(byText),
 )
 for (const harness of HARNESS_IDS) {
+	assert.equal(harnessCapabilities[harness].subagents, true, harness)
 	assert.equal(harnessCapabilities[harness].toolCallOverflow, "fail-turn", harness)
 	assert.equal(harnessCapabilities[harness].toolCallsPerTurn, MAX_TOOL_CALLS_PER_TURN, harness)
 }

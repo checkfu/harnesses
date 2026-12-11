@@ -160,27 +160,6 @@ const appendBounded = (target: BoundedParts, part: string, limit: number): void 
 	target.size += prefix.length
 }
 
-const appendBoundedThinking = (target: BoundedParts, part: string, separator: string): void => {
-	if (part.length === 0) {
-		return
-	}
-	const sep = target.size === 0 ? "" : separator
-	const remaining = MAX_THINKING_TEXT_LENGTH - target.size - sep.length
-	if (remaining <= 0) {
-		return
-	}
-	const bounded = truncateText(part, remaining)
-	if (bounded.length === 0) {
-		return
-	}
-	if (sep !== "") {
-		target.parts.push(sep)
-		target.size += sep.length
-	}
-	target.parts.push(bounded)
-	target.size += bounded.length
-}
-
 export const mapAssistantMessageToOutcome = (
 	message: AssistantMessage,
 	modelUsage: ModelUsage,
@@ -220,7 +199,10 @@ export const mapAssistantMessageToOutcome = (
 		let firstInMessage = true
 		for (const block of source.content) {
 			if (block.type === "thinking" && block.thinking.length > 0) {
-				appendBoundedThinking(thinkingParts, block.thinking, firstInMessage ? "\n\n" : "\n")
+				if (thinkingParts.size > 0) {
+					appendBounded(thinkingParts, firstInMessage ? "\n\n" : "\n", MAX_THINKING_TEXT_LENGTH + 1)
+				}
+				appendBounded(thinkingParts, block.thinking, MAX_THINKING_TEXT_LENGTH + 1)
 				firstInMessage = false
 			}
 		}

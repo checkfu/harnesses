@@ -119,7 +119,10 @@ export interface HarnessToolHost {
 	) => Promise<ReadonlyArray<HarnessToolDeclaration>>
 	readonly call: (
 		request: HarnessTurnRequest,
-		call: WorkspaceToolCall & { readonly legacyDiscovery?: LegacyConnectorDiscovery },
+		call: WorkspaceToolCall & {
+			readonly legacyDiscovery?: LegacyConnectorDiscovery
+			readonly subagentId?: string
+		},
 		signal: AbortSignal,
 		visibility?: "private",
 	) => Promise<HarnessToolOutcome>

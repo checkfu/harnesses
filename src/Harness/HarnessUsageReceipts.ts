@@ -1,10 +1,14 @@
 import type { ModelUsageRecorder } from "../Pi/ModelUsageCalls.ts"
 import { makeDeepSeekReceipts } from "./DeepSeek/RequestUsage.ts"
-import type { ModelReceiptStorage } from "./ModelReceiptCheckpoint.ts"
-import { makeProviderUsageReceipts } from "./ProviderUsageReceipts.ts"
+import {
+	SUBAGENT_RECEIPT_PREFIX,
+	makeKeyedProviderUsageReceipts,
+	makeProviderUsageReceipts,
+} from "./ProviderUsageReceipts.ts"
+import type { KeyedModelReceiptStorage } from "./ProviderUsageReceipts.ts"
 
 export const makeHarnessUsageReceipts = (
-	storage: ModelReceiptStorage,
+	storage: KeyedModelReceiptStorage,
 	record: ModelUsageRecorder,
 ) => {
 	const deepSeek = makeDeepSeekReceipts(storage, record)
@@ -14,12 +18,14 @@ export const makeHarnessUsageReceipts = (
 		"checkfu/opencode/pending-model-receipt",
 		record,
 	)
+	const subagent = makeKeyedProviderUsageReceipts(storage, SUBAGENT_RECEIPT_PREFIX, record)
 	return {
 		deepSeek,
 		custom,
 		openCode,
+		subagent,
 		recover: async () => {
-			await Promise.all([deepSeek.recover(), custom.recover()])
+			await Promise.all([deepSeek.recover(), custom.recover(), subagent.recover()])
 		},
 	}
 }

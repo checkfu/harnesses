@@ -9,7 +9,9 @@ import { OpenCodeProviderTerminal } from "../Harness/OpenCodeRequestUsage.ts"
 import { NativeActiveLease } from "../Harness/Native/NativeRelay.ts"
 import { ObservedToolLedgerSnapshot } from "../Harness/Native/ObservedTools.ts"
 import { NativeWaitRecord } from "../Harness/Native/WaitOrchestrator.ts"
-import { HarnessActionRow } from "../Harness/ToolActions.ts"
+import { SubagentUsageReceipt } from "../Harness/ProviderUsageReceipts.ts"
+import { SubagentStateRecord } from "../Harness/SubagentRunner.ts"
+import { HarnessActionRow, HarnessActionSubagentId } from "../Harness/ToolActions.ts"
 import { CustomStepV2Cursor, NativeStepCheckpoint } from "../Harness/SteppedHarness.ts"
 import { CustomStepHistory } from "../Harness/CustomStepHistory.ts"
 import { ToolLimitMarker } from "../Harness/ToolLimit.ts"
@@ -31,6 +33,7 @@ export interface HarnessStorageShape {
 
 const harnessRecords = {
 	action: HarnessActionRow,
+	"action-subagent": HarnessActionSubagentId,
 	"custom-step-history": CustomStepHistory,
 	"custom-step-v2": CustomStepV2Cursor,
 	"mcp-catalog": McpCatalogEntry,
@@ -56,6 +59,9 @@ const harnessRecords = {
 	"pause-usage": ModelUsage,
 	"reported-mcp-errors": ReportedMcpErrors,
 	"reported-tools": ReportedTools,
+	"subagent-receipt": SubagentUsageReceipt,
+	"subagent-state": SubagentStateRecord,
+	"subagent-usage": ModelUsage,
 	"tool-limit": ToolLimitMarker,
 	"tool-slot": PositiveInt,
 	"turn-request": HarnessTurnRequest,

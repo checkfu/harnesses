@@ -312,6 +312,7 @@ export const makeManagedToolHost = (options: {
 				},
 				signal,
 				visibility,
+				call.subagentId,
 			)
 		}
 		const registered = await catalog(request, signal)
@@ -319,7 +320,14 @@ export const makeManagedToolHost = (options: {
 		const legacyTarget =
 			target === undefined ? legacy.fallbackTarget(request, call, registered) : undefined
 		if (legacyTarget !== undefined) {
-			return options.actions.invoke(request, call, legacyTarget, signal, visibility)
+			return options.actions.invoke(
+				request,
+				call,
+				legacyTarget,
+				signal,
+				visibility,
+				call.subagentId,
+			)
 		}
 		if (
 			target === undefined ||
@@ -330,7 +338,7 @@ export const makeManagedToolHost = (options: {
 				result: toolError("This tool and its arguments must match the offered catalog."),
 			} satisfies HarnessToolOutcome
 		}
-		return options.actions.invoke(request, call, target.policy, signal, visibility)
+		return options.actions.invoke(request, call, target.policy, signal, visibility, call.subagentId)
 	}
 	const mcpErrors = (turn: number): ReadonlyArray<McpServerError> => mcp?.mcpErrors(turn) ?? []
 	return {
