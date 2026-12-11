@@ -1,5 +1,5 @@
 import { truncateText } from "../Protocol/TextBounds.ts"
-import { MAX_IDENTIFIER_LENGTH } from "@checkfu/sdk/Schemas"
+import { MAX_IDENTIFIER_LENGTH } from "../Protocol/ProtocolSchemas.ts"
 import { toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations"
 
 export const MODEL_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/u

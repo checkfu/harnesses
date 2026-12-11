@@ -1,4 +1,4 @@
-import type { OpenApiOperation } from "@checkfu/sdk/Schemas"
+import type { OpenApiOperation } from "../Protocol/ProtocolSchemas.ts"
 import * as Option from "effect/Option"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"

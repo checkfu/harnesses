@@ -165,9 +165,8 @@
 		"prepack": "bun run build"
 	},
 	"dependencies": {
-		"@checkfu/deepseek-durable-objects": "https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/1a5ebd1399c1200b6cf8d9a2aacff31953580e51",
+		"@checkfu/deepseek-durable-objects": "0.0.6",
 		"@checkfu/integrations": "0.0.7",
-		"@checkfu/sdk": "0.0.3",
 		"@cloudflare/computer": "0.11.4",
 		"@earendil-works/chord": "1.8.0",
 		"@earendil-works/pi-ai": "1.8.0",

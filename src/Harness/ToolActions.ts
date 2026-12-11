@@ -24,7 +24,7 @@ import {
 import type { ToolDisplay, TranscriptToolResult, TurnCalls } from "../Protocol/ToolEventBounds.ts"
 import type { ToolEvent } from "../Protocol/SessionFields.ts"
 import { MAX_TOOL_CALLS_PER_TURN } from "../Protocol/Limits.ts"
-import { PositiveInt, TextBlock } from "@checkfu/sdk/Schemas"
+import { PositiveInt, TextBlock } from "../Protocol/ProtocolSchemas.ts"
 import * as Hex from "effect/encoding/Hex"
 import * as Schema from "effect/Schema"
 import { HarnessActionAnswer, turnOperationId } from "./TurnContract.ts"

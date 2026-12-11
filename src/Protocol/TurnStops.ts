@@ -1,4 +1,4 @@
-import { ErrorType, ErrorMessage, ModelUsage } from "@checkfu/sdk/Schemas"
+import { ErrorType, ErrorMessage, ModelUsage } from "./ProtocolSchemas.ts"
 import * as Schema from "effect/Schema"
 
 export const ModelStopReason = Schema.Struct({

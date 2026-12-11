@@ -1,5 +1,5 @@
 import * as BigDecimal from "effect/BigDecimal"
-import type { ModelRequestCost } from "@checkfu/sdk/Schemas"
+import type { ModelRequestCost } from "../Protocol/ProtocolSchemas.ts"
 import type { ModelPriceEvidence } from "../Providers/Runtime.ts"
 import { MAX_QUERY_INTEGER } from "../Protocol/Limits.ts"
 import type { ModelPricingSnapshot } from "../Protocol/Pricing.ts"

@@ -2,8 +2,22 @@ export { chatGatewayEffortFormat, harnessCapabilities } from "../Harness/Capabil
 export type {
 	HarnessCapability,
 	HarnessHost,
+	HarnessStatus,
 	NativeHarnessCapabilities,
 } from "../Harness/Capabilities.ts"
+export {
+	ACTIVE_HARNESS_IDS,
+	HARNESS_IDS,
+	PARKED_HARNESS_IDS,
+	isActiveAgentHarness,
+	isAgentHarness,
+	isParkedAgentHarness,
+} from "../Protocol/HarnessIds.ts"
+export type {
+	ActiveAgentHarness,
+	AgentHarness,
+	ParkedAgentHarness,
+} from "../Protocol/HarnessIds.ts"
 export { failedHarnessTurn } from "../Harness/HarnessTurn.ts"
 export { canonicalSessionOf, conversationName } from "../Harness/RuntimeConversation.ts"
 export { MAX_HARNESS_TOOL_IMAGE_CHARS, toolImageWireSize } from "../Protocol/ImageInput.ts"

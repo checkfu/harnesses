@@ -17,6 +17,8 @@ try {
 			"--ignore-scripts",
 			"--no-audit",
 			"--no-fund",
+			"--min-release-age=1",
+			"--min-release-age-exclude=@checkfu/*",
 			spec.endsWith(".tgz") ? resolve(spec) : spec,
 		],
 		{ cwd: consumer, stdio: "inherit" },

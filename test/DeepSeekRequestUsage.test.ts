@@ -1,4 +1,4 @@
-import { SessionId } from "@checkfu/sdk/Schemas"
+import { SessionId } from "../src/Protocol/ProtocolSchemas.ts"
 import { expect, it, vi } from "vitest"
 import { makeDeepSeekReceipts, modelRequestsForTurn } from "../src/Harness/DeepSeek/RequestUsage.ts"
 import { ModelSpendRefused } from "../src/Pi/ModelUsageCalls.ts"

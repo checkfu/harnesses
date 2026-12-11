@@ -1,4 +1,4 @@
-import { NonEmptyString, PositiveInt } from "@checkfu/sdk/Schemas"
+import { NonEmptyString, PositiveInt } from "../Protocol/ProtocolSchemas.ts"
 import * as Schema from "effect/Schema"
 import { CredentialReference } from "../Providers/Credentials.ts"
 import { BuiltinTools } from "../Protocol/BuiltinTools.ts"

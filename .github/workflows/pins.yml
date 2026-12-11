@@ -1,6 +1,6 @@
 name: Pins
 
-# Daily: opens or updates a pull request that moves the DeepSeek pin to that repository's main, then
+# Daily: opens or updates a pull request that moves the DeepSeek pin to the latest published npm release, then
 # starts CI on it.
 on:
   schedule:
@@ -30,12 +30,12 @@ jobs:
           bun-version-file: package.json
       - name: Move the pin
         run: |
-          sha="$(git ls-remote https://github.com/checkfu/deepseek-durable-objects.git refs/heads/main | cut -f1)"
-          jq --tab --arg next "https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/$sha" '.dependencies["@checkfu/deepseek-durable-objects"] = $next' package.json > package.next.json
+          version="$(npm view @checkfu/deepseek-durable-objects version)"
+          jq --tab --arg next "$version" '.dependencies["@checkfu/deepseek-durable-objects"] = $next' package.json > package.next.json
           mv package.next.json package.json
           bun install
           bun run format
-          echo "short=${sha:0:12}" >> "$GITHUB_ENV"
+          echo "short=$version" >> "$GITHUB_ENV"
       - id: pr
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:

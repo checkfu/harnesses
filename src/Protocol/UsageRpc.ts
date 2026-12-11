@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema"
-import { ModelRequestCost, NonEmptyString, PositiveInt } from "@checkfu/sdk/Schemas"
+import { ModelRequestCost, NonEmptyString, PositiveInt } from "./ProtocolSchemas.ts"
 import { TokenCounts, UsageJson } from "./Usage.ts"
 
 export const ModelSpendStopReason = Schema.Literals(["budget_reached", "budget_unavailable"])

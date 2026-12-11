@@ -5,7 +5,13 @@ import {
 	harnessCapabilities,
 } from "../src/Harness/Capabilities.ts"
 import { resolveCustomHarnessCapabilities } from "../src/Protocol/CustomHarness.ts"
-import { HARNESS_IDS } from "../src/Protocol/HarnessIds.ts"
+import {
+	ACTIVE_HARNESS_IDS,
+	HARNESS_IDS,
+	PARKED_HARNESS_IDS,
+	isActiveAgentHarness,
+	isParkedAgentHarness,
+} from "../src/Protocol/HarnessIds.ts"
 import { MAX_MODEL_OUTPUT_TOKENS, MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
 
 describe("harnessCapabilities", () => {
@@ -34,6 +40,29 @@ describe("harnessCapabilities", () => {
 					maximumTokens: MAX_MODEL_OUTPUT_TOKENS,
 				})
 			}
+		}
+	})
+
+	it("parks antigravity and grok-build outside ACTIVE_HARNESS_IDS while retaining compatibility", () => {
+		expect(ACTIVE_HARNESS_IDS).toEqual([
+			"pi",
+			"deepseek",
+			"opencode",
+			"custom",
+			"codex",
+			"claude-code",
+		])
+		expect(PARKED_HARNESS_IDS).toEqual(["antigravity", "grok-build"])
+		expect([...ACTIVE_HARNESS_IDS, ...PARKED_HARNESS_IDS]).toEqual([...HARNESS_IDS])
+		for (const harness of ACTIVE_HARNESS_IDS) {
+			expect(isActiveAgentHarness(harness)).toBe(true)
+			expect(isParkedAgentHarness(harness)).toBe(false)
+			expect(harnessCapabilities[harness].status).toBe("active")
+		}
+		for (const harness of PARKED_HARNESS_IDS) {
+			expect(isActiveAgentHarness(harness)).toBe(false)
+			expect(isParkedAgentHarness(harness)).toBe(true)
+			expect(harnessCapabilities[harness].status).toBe("parked")
 		}
 	})
 

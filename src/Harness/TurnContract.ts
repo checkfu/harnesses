@@ -5,7 +5,7 @@ import {
 	EnvironmentNetworking,
 	MAX_THINKING_TEXT_LENGTH,
 	NonEmptyString,
-} from "@checkfu/sdk/Schemas"
+} from "../Protocol/ProtocolSchemas.ts"
 import { isAgentHarness } from "../Protocol/HarnessIds.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/Limits.ts"
 import { AgentToolsText, McpServerBinding } from "../Protocol/Connectors.ts"

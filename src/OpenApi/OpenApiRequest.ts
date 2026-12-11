@@ -1,4 +1,4 @@
-import type { OpenApiOperation, OpenApiParameter } from "@checkfu/sdk/Schemas"
+import type { OpenApiOperation, OpenApiParameter } from "../Protocol/ProtocolSchemas.ts"
 import * as Effect from "effect/Effect"
 import * as HashSet from "effect/HashSet"
 import * as JsonPointer from "effect/JsonPointer"

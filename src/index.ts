@@ -1,5 +1,12 @@
-export { HARNESS_IDS, isAgentHarness } from "./Protocol/HarnessIds.ts"
-export type { AgentHarness } from "./Protocol/HarnessIds.ts"
+export {
+	ACTIVE_HARNESS_IDS,
+	HARNESS_IDS,
+	PARKED_HARNESS_IDS,
+	isActiveAgentHarness,
+	isAgentHarness,
+	isParkedAgentHarness,
+} from "./Protocol/HarnessIds.ts"
+export type { ActiveAgentHarness, AgentHarness, ParkedAgentHarness } from "./Protocol/HarnessIds.ts"
 export { makeHarnessSession } from "./Harness/Session.ts"
 export type {
 	HarnessSession,

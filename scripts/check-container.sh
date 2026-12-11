@@ -12,6 +12,12 @@ trap cleanup EXIT
 
 tar -xzf "$archive" -C "$scratch"
 docker build --iidfile "$scratch/sandbox-image" -f "$scratch/package/container/Sandbox.Dockerfile" "$scratch/package"
+docker run --rm --network none --entrypoint /bin/sh "$(cat "$scratch/sandbox-image")" -c '
+	gh --version >/dev/null
+	uv --version >/dev/null
+	uvx --version >/dev/null
+	grep -Fx '\''Acquire::EnableSrvRecords "false";'\'' /etc/apt/apt.conf.d/99checkfu-no-srv >/dev/null
+'
 docker run --rm --network none \
   --env HOME=/home/harness \
   --env CHECKFU_ANTIGRAVITY_PYTHON=/opt/checkfu-antigravity/bin/python \

@@ -14,8 +14,10 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 
 FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS native-base
 ARG TARGETARCH
-RUN apt-get update && \
+RUN printf 'Acquire::EnableSrvRecords "false";\n' > /etc/apt/apt.conf.d/99checkfu-no-srv && \
+	apt-get update && \
 	apt-get install -y --no-install-recommends ca-certificates curl git jq python3 python3-pip python3-venv ripgrep unzip zstd && \
+	python3 -m compileall -q /usr/lib/python3* && \
 	rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,source=container/antigravity-requirements.txt,target=/tmp/antigravity-requirements.txt \
 	python3 -m venv /opt/checkfu-antigravity && \
@@ -46,6 +48,20 @@ EXPOSE 8080
 CMD ["node", "--report-exclude-network", "/srv/container/src/Serve.ts"]
 
 FROM native-base AS sandbox
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+		amd64) digest=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270 ;; \
+		arm64) digest=2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f ;; \
+		*) exit 1 ;; \
+	esac && \
+	curl --fail --silent --show-error --location --retry 3 \
+		"https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_$TARGETARCH.tar.gz" \
+		--output /tmp/gh.tar.gz && \
+	printf '%s  /tmp/gh.tar.gz\n' "$digest" | sha256sum --check --strict && \
+	tar -xzf /tmp/gh.tar.gz --strip-components=2 -C /usr/local/bin "gh_2.107.0_linux_$TARGETARCH/bin/gh" && \
+	rm -f /tmp/gh.tar.gz && \
+	chmod 0755 /usr/local/bin/gh
+COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /uvx /usr/local/bin/
 # UID 1000 (harness) runs native harness runtimes; UID 1001 (agent) owns shared workspace group access.
 # Container stays USER root so SandboxMachine can install egress CA certs and set mount ownership
 # before dropping privileges per command.
