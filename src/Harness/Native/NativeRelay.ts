@@ -620,6 +620,7 @@ export const makeNativeRelay = (options: {
 				pricing: lease.pricing,
 				outputTokenLimit: lease.outputTokenLimit,
 				history: lease.step.history,
+				...(lease.step.toolHistory === undefined ? {} : { toolHistory: lease.step.toolHistory }),
 				toolContent: lease.toolContent,
 				inStepToolResultIds: () => new Set(currentBatchResultIds),
 				...(stepResults === undefined || stepResults.length === 0 ? {} : { stepResults }),

@@ -15,6 +15,7 @@ import {
 	NATIVE_STEP_PROTOCOL,
 	NATIVE_STEP_REATTACH,
 	NATIVE_STEP_RECEIPTS,
+	NATIVE_TOOL_HISTORY,
 } from "../../src/Protocol/Native.ts"
 import { createNativeStepServer } from "../src/StepServer.ts"
 
@@ -52,6 +53,7 @@ await it("advertises all container engine capabilities expected by harnessCapabi
 				NATIVE_PARALLEL_TOOL_PAUSES,
 				NATIVE_STEP_REATTACH,
 				NATIVE_STEP_RECEIPTS,
+				NATIVE_TOOL_HISTORY,
 			].sort(),
 		)
 	} finally {

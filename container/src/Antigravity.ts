@@ -78,6 +78,7 @@ interface AntigravityInput {
 	readonly save_directory: string
 	readonly instructions: string
 	readonly prompt: string
+	readonly fallback_prompt?: string
 	readonly images?: NonNullable<Parameters<typeof runManagedStep>[0]["images"]>
 	readonly mcp_url?: string
 	readonly mcp_token?: string
@@ -214,6 +215,10 @@ export const runAntigravityStep = async (
 					instructions: step.instructions,
 					prompt:
 						directManagedPrompt(step, conversationId !== undefined) ?? managedStepPrompt(step),
+					...(conversationId !== undefined &&
+					(step.history.length > 0 || (step.toolHistory?.length ?? 0) > 0)
+						? { fallback_prompt: managedStepPrompt(step) }
+						: {}),
 					...(step.images === undefined ? {} : { images: step.images }),
 					...(hasCheckfuTools ? { mcp_url: mcpUrl, mcp_token: mcpToken } : {}),
 					lazy_tools: lazyTools,
@@ -278,6 +283,11 @@ export const runAntigravityStep = async (
 								.filter(Boolean)
 								.join("\n\n"),
 							prompt,
+							...(canResume &&
+							directPrompt !== undefined &&
+							(step.history.length > 0 || (step.toolHistory?.length ?? 0) > 0)
+								? { fallback_prompt: managedStepPrompt(step) }
+								: {}),
 							...(step.images === undefined ? {} : { images: step.images }),
 							mcp_url: mcp.url,
 							mcp_token: mcp.token,

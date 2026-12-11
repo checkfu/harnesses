@@ -53,6 +53,7 @@ export interface NativeModelScope {
 	readonly pricing: ModelPricingSnapshot
 	readonly outputTokenLimit?: number | undefined
 	readonly history: NativeStepRequest["history"]
+	readonly toolHistory?: NativeStepRequest["toolHistory"]
 	readonly toolContent?: ReadonlyMap<string, WorkspaceToolResult> | undefined
 	readonly latestToolResultId?: string | (() => string | undefined) | undefined
 	readonly inStepToolResultIds?: (() => ReadonlySet<string>) | undefined
@@ -507,10 +508,48 @@ const providerBody = (
 		}
 		return scope.history
 	})()
-	const prefix: Array<Schema.JsonObject> = historyPrefix.map(({ role, text: content }) => ({
-		role,
-		content,
-	}))
+	const toolHistoryByExchange = new Map(
+		(scope.toolHistory ?? []).map((entry) => [entry.historyIndex, entry.results] as const),
+	)
+	const prefix: Array<Schema.JsonObject> = []
+	for (let index = 0; index < historyPrefix.length; index += 1) {
+		const entry = historyPrefix[index]
+		if (entry === undefined) {
+			continue
+		}
+		prefix.push({ role: entry.role, content: entry.text })
+		if (entry.role === "user" && index % 2 === 0) {
+			const exchangeResults = toolHistoryByExchange.get(index / 2)
+			if (exchangeResults !== undefined) {
+				for (const result of exchangeResults) {
+					prefix.push(
+						{
+							role: "assistant",
+							content: [
+								{
+									type: "tool_use",
+									id: result.id,
+									name: result.name,
+									input: result.arguments,
+								},
+							],
+						},
+						{
+							role: "user",
+							content: [
+								{
+									type: "tool_result",
+									tool_use_id: result.id,
+									content: result.text,
+									...(result.isError ? { is_error: true } : {}),
+								},
+							],
+						},
+					)
+				}
+			}
+		}
+	}
 	const recovered = anthropicMessagesWithRecoveredResults(messages, scope)
 	return {
 		codexCheckfuNamespace: false,

@@ -30,6 +30,7 @@ interface AcpSessionOptions {
 	readonly systemPrompt?: string
 	readonly resumeSessionId?: string
 	readonly prompt: ReadonlyArray<ContentBlock>
+	readonly fallbackPrompt?: ReadonlyArray<ContentBlock>
 	readonly allowTool: (request: RequestPermissionRequest) => boolean
 	readonly observeNativeTools?: boolean
 	readonly onObservedTool?: (tool: NativeObservedTool) => void | Promise<void>
@@ -82,6 +83,7 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 		process,
 		mcpServers,
 		prompt,
+		fallbackPrompt,
 		systemPrompt,
 		resumeSessionId,
 		allowTool,
@@ -176,6 +178,7 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 				}
 				phase = "session"
 				let sessionId: string | undefined
+				let resumed = false
 				if (resumeSessionId !== undefined && resumeSessionId !== "") {
 					try {
 						await agent.request<LoadSessionResponse, LoadSessionRequest>("session/load", {
@@ -184,6 +187,7 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 							mcpServers: [...mcpServers],
 						})
 						sessionId = resumeSessionId
+						resumed = true
 					} catch {
 						sessionId = undefined
 					}
@@ -204,11 +208,12 @@ export const runAcpSession = async (options: AcpSessionOptions): Promise<AcpSess
 				promptingSession = sessionId
 				onSessionId?.(sessionId)
 				phase = "prompt"
+				const activePrompt = !resumed && fallbackPrompt !== undefined ? fallbackPrompt : prompt
 				const { stopReason } = await agent.request<PromptResponse, PromptRequest>(
 					"session/prompt",
 					{
 						sessionId,
-						prompt: [...prompt],
+						prompt: [...activePrompt],
 					},
 				)
 				return { sessionId, text, stopReason, observedTools: observed.list() }

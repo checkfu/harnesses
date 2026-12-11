@@ -496,7 +496,9 @@ export const makeAlternateSession = (
 						return withRosterDriver(
 							await openOpenCode({
 								...host,
-								...(model === undefined ? {} : { modelMaxTokens: model.maxTokens }),
+								...(model === undefined
+									? {}
+									: { modelMaxTokens: model.maxTokens, modelContextWindow: model.contextWindow }),
 								...(workspace.native === undefined ? {} : { native: workspace.native }),
 								recoverTool,
 								toolLimitReached: toolLimit.reached,

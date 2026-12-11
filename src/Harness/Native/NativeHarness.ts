@@ -43,6 +43,7 @@ import {
 	resetPersistentNativeSessions,
 } from "./NativeSpecs.ts"
 import { openObservedTools } from "./ObservedTools.ts"
+import { rememberNativeToolHistory, resolveNativeToolHistory } from "./NativeToolHistory.ts"
 
 const isImagesUnsupported = (error: unknown): error is NativeStepImagesUnsupported =>
 	error instanceof Error && error.name === "NativeStepImagesUnsupported"
@@ -253,6 +254,7 @@ export const openNativeHarness = (options: {
 		if (prompt.tool_results.length > 0) {
 			mutatedOperations.add(turn.operationId)
 		}
+		const toolHistory = resolveNativeToolHistory(storage.kv, prompt.history, turn)
 		const common = {
 			turn: turn.turn,
 			...(effort === undefined ? {} : { effort }),
@@ -263,6 +265,7 @@ export const openNativeHarness = (options: {
 				{ role: "user" as const, text: user },
 				{ role: "assistant" as const, text: assistant },
 			]),
+			...(toolHistory === undefined ? {} : { toolHistory }),
 			tools: offeredTools,
 			results: prompt.tool_results.map(({ id, name, arguments: args, text, is_error }) => ({
 				id,
@@ -537,6 +540,24 @@ export const openNativeHarness = (options: {
 				is_error: result.isError,
 				...(truncated === undefined ? {} : { truncated }),
 			}),
+			onTurnCompleted: (turn, step, replyText) => {
+				if (turn.repliesOnly === true || step.tool_results.length === 0) {
+					return
+				}
+				rememberNativeToolHistory(storage.kv, {
+					turn: turn.turn,
+					operationId: turn.operationId,
+					user: step.input,
+					assistant: replyText,
+					results: step.tool_results.map(({ id, name, arguments: args, text, is_error }) => ({
+						id,
+						name,
+						arguments: args,
+						text,
+						isError: is_error,
+					})),
+				})
+			},
 			exchange: async (
 				prompt,
 				turn,
