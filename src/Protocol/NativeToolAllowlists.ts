@@ -1,3 +1,42 @@
+/** Explicit allowlist of Claude Code G2 native built-in tool names. */
+export const CLAUDE_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"Agent",
+	"Bash",
+	"BashOutput",
+	"Edit",
+	"Glob",
+	"Grep",
+	"KillShell",
+	"LS",
+	"MultiEdit",
+	"NotebookEdit",
+	"Read",
+	"Skill",
+	"Task",
+	"TaskOutput",
+	"TaskStop",
+	"TodoRead",
+	"TodoWrite",
+	"ToolSearch",
+	"WebFetch",
+	"Write",
+])
+
+/** Explicit allowlist of Codex G2 native built-in tool names. */
+export const CODEX_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"apply_patch",
+	"exec_command",
+	"grep_files",
+	"list_dir",
+	"local_shell",
+	"read_file",
+	"shell",
+	"shell_command",
+	"update_plan",
+	"view_image",
+	"write_stdin",
+])
+
 export const GROK_NATIVE_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"Read",
 	"ReadFile",

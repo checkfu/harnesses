@@ -696,10 +696,7 @@ export const openSteppedHarness = (
 									action.awaits !== resolution.action.awaits
 								) {
 									return finish(
-										failedHarnessTurn(
-											"custom_harness_action_changed",
-											"The pending tool action could not be recovered.",
-										),
+										error("action_changed", "The pending tool action could not be recovered."),
 									)
 								}
 								write({ status: "paused", progress, call, action, ...carriedThinking(thinking) })

@@ -29,16 +29,14 @@ import type { NativeModelBinding } from "./NativeModel.ts"
 import type { NativeChatBinding } from "./NativeChat.ts"
 import type { makeNativeRelay } from "./NativeRelay.ts"
 import { BUILTIN_TOOL_NAMES, builtinPermission } from "../../Protocol/BuiltinTools.ts"
-import { NATIVE_BUILTIN_WORKSPACE_TOOLS } from "./CheckfuMcp.ts"
-import { createObservedToolLedger } from "./ObservedTools.ts"
-import type { ObservedToolLedger } from "./ObservedTools.ts"
+import {
+	NATIVE_HARNESS_SPECS,
+	buildNativeEngine,
+	resetPersistentNativeSessions,
+} from "./NativeSpecs.ts"
+import { openObservedTools } from "./ObservedTools.ts"
 
-const NATIVE_OBSERVED_TASK_ID_START = 100_001
 const NATIVE_OBSERVED_TOOL_LIMIT = 1_000
-const PERSISTENT_CLAUDE_SESSION_KEY = "native-claude-session"
-const PERSISTENT_CODEX_THREAD_KEY = "native-codex-thread"
-const PERSISTENT_GROK_SESSION_KEY = "native-grok-session"
-const PERSISTENT_ANTIGRAVITY_SESSION_KEY = "native-antigravity-session"
 
 type RawObject = WorkerObjectState
 type NativeLease = ReturnType<ReturnType<typeof makeNativeRelay>["open"]>
@@ -119,32 +117,14 @@ export const openNativeHarness = (options: {
 	}
 }): HarnessTurnDriver => {
 	const { storage } = options.ctx
+	const spec = NATIVE_HARNESS_SPECS[options.harness]
 	const g2Enabled =
 		options.first.repliesOnly !== true &&
 		(options.g2Native?.enabled ?? options.nativeWorkspaceDir !== undefined)
-	const claudeG2Enabled = options.harness === "claude-code" && g2Enabled
-	const codexG2Enabled = options.harness === "codex" && g2Enabled
-	const grokG2Enabled = options.harness === "grok-build" && g2Enabled
-	const antigravityG2Enabled = options.harness === "antigravity" && g2Enabled
 	const workspaceDir = options.nativeWorkspaceDir ?? options.g2Native?.workspaceDir ?? "/workspace"
-	const observedByOperation = new Map<string, ObservedToolLedger>()
-	const ledgerFor = (operation: string, turn: number): ObservedToolLedger => {
-		const existing = observedByOperation.get(operation)
-		if (existing !== undefined) return existing
-		const created = createObservedToolLedger(
-			turn,
-			undefined,
-			NATIVE_OBSERVED_TOOL_LIMIT,
-			NATIVE_OBSERVED_TASK_ID_START,
-		)
-		observedByOperation.set(operation, created)
-		return created
-	}
-	const persistentClaudeSession = () => storage.kv.get<string>(PERSISTENT_CLAUDE_SESSION_KEY)
-	const persistentCodexThread = () => storage.kv.get<string>(PERSISTENT_CODEX_THREAD_KEY)
-	const persistentGrokSession = () => storage.kv.get<string>(PERSISTENT_GROK_SESSION_KEY)
-	const persistentAntigravitySession = () =>
-		storage.kv.get<string>(PERSISTENT_ANTIGRAVITY_SESSION_KEY)
+	const observed = openObservedTools(storage, { limit: NATIVE_OBSERVED_TOOL_LIMIT })
+	const mutatedOperations = new Set<string>()
+	const persistentSession = () => storage.kv.get<string>(spec.persistentSessionKey)
 	const retainedSession = (operation: string) => storage.kv.get<string>(sessionKey(operation))
 	const usage = (operation: string, segment: number): ModelUsage =>
 		storage.kv.get<ModelUsage>(usageKey(operation, segment)) ?? zeroUsage
@@ -169,27 +149,28 @@ export const openNativeHarness = (options: {
 		}
 		return content
 	}
-	const resetPersistentSessions = () => {
-		const claudeSession = persistentClaudeSession()
-		if (claudeSession !== undefined) {
-			options.relay.clear(claudeSession)
-			storage.kv.delete(PERSISTENT_CLAUDE_SESSION_KEY)
-		}
-		storage.kv.delete(PERSISTENT_CODEX_THREAD_KEY)
-		storage.kv.delete(PERSISTENT_GROK_SESSION_KEY)
-		storage.kv.delete(PERSISTENT_ANTIGRAVITY_SESSION_KEY)
-	}
-	const closeTranscript = (operation: string, resetPersistent = false) => {
-		if (claudeG2Enabled || g2Enabled) {
-			if (resetPersistent) {
-				resetPersistentSessions()
-			}
-			return
-		}
+	const clearRetainedSession = (operation: string) => {
 		const session = retainedSession(operation)
 		if (session !== undefined) {
-			options.relay.clear(session)
+			if (spec.clearsRelayTranscript) {
+				options.relay.clear(session)
+			}
 			storage.kv.delete(sessionKey(operation))
+		}
+	}
+	const promoteRetainedSession = async (operation: string) => {
+		if (!g2Enabled || !spec.clearsRelayTranscript) return
+		const session = retainedSession(operation)
+		if (session === undefined) return
+		storage.kv.put(spec.persistentSessionKey, session)
+		storage.kv.delete(sessionKey(operation))
+		await storage.sync()
+	}
+	const closeTranscript = (operation: string, resetPersistent = false) => {
+		mutatedOperations.delete(operation)
+		clearRetainedSession(operation)
+		if (g2Enabled && resetPersistent) {
+			resetPersistentNativeSessions(storage.kv, options.relay.clear)
 		}
 	}
 	const driver = openSteppedHarness(
@@ -232,14 +213,7 @@ export const openNativeHarness = (options: {
 					turn.unpublishedOperationIds.length > 0 &&
 					prompt.tool_results.length === 0
 				) {
-					const staleClaude = persistentClaudeSession()
-					if (staleClaude !== undefined) {
-						options.relay.clear(staleClaude)
-						storage.kv.delete(PERSISTENT_CLAUDE_SESSION_KEY)
-					}
-					storage.kv.delete(PERSISTENT_CODEX_THREAD_KEY)
-					storage.kv.delete(PERSISTENT_GROK_SESSION_KEY)
-					storage.kv.delete(PERSISTENT_ANTIGRAVITY_SESSION_KEY)
+					resetPersistentNativeSessions(storage.kv, options.relay.clear)
 					await storage.sync()
 				}
 				const effort = turn.effort
@@ -247,17 +221,20 @@ export const openNativeHarness = (options: {
 				const disabledBuiltins = g2Enabled
 					? BUILTIN_TOOL_NAMES.filter(
 							(name) =>
-								NATIVE_BUILTIN_WORKSPACE_TOOLS.has(name) &&
+								spec.nativeWorkspaceTools.has(name) &&
 								builtinPermission(turn.builtins, name) !== "allow",
 						)
 					: []
 				const offeredTools = g2Enabled
 					? prompt.tools.filter(
 							(tool) =>
-								!NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name) ||
+								!spec.nativeWorkspaceTools.has(tool.name) ||
 								builtinPermission(turn.builtins, tool.name) === "ask",
 						)
 					: prompt.tools
+				if (prompt.tool_results.length > 0) {
+					mutatedOperations.add(turn.operationId)
+				}
 				const common = {
 					turn: turn.turn,
 					...(effort === undefined ? {} : { effort }),
@@ -279,86 +256,35 @@ export const openNativeHarness = (options: {
 					})),
 					...(disabledBuiltins.length > 0 ? { disabledBuiltins } : {}),
 				}
-				const existingPersistentSession = claudeG2Enabled ? persistentClaudeSession() : undefined
-				const existingCodexThread = codexG2Enabled ? persistentCodexThread() : undefined
-				const existingGrokSession = grokG2Enabled ? persistentGrokSession() : undefined
-				const existingAntigravitySession = antigravityG2Enabled
-					? persistentAntigravitySession()
-					: undefined
+				const existingPersistentSession = g2Enabled ? persistentSession() : undefined
 				const allowWebSearch = turn.allowWebSearch ?? options.g2Native?.allowWebSearch === true
-				const engine =
-					options.harness === "claude-code"
-						? claudeG2Enabled
-							? {
-									harness: options.harness,
-									nativeSession: existingPersistentSession ?? crypto.randomUUID(),
-									nativeTools: true as const,
-									workspaceDir,
-									allowWebSearch,
-									...(existingPersistentSession !== undefined
-										? { resumeNativeSession: true as const }
-										: {}),
-								}
-							: {
-									harness: options.harness,
-									nativeSession: retainedSession(turn.operationId) ?? crypto.randomUUID(),
-								}
-						: options.harness === "codex" && codexG2Enabled
-							? {
-									harness: options.harness,
-									nativeTools: true as const,
-									workspaceDir,
-									allowWebSearch,
-									...(existingCodexThread === undefined
-										? {}
-										: { codexThreadId: existingCodexThread }),
-								}
-							: options.harness === "grok-build" && grokG2Enabled
-								? {
-										harness: options.harness,
-										nativeTools: true as const,
-										workspaceDir,
-										allowWebSearch,
-										...(existingGrokSession === undefined
-											? {}
-											: { grokSessionId: existingGrokSession }),
-									}
-								: options.harness === "antigravity" && antigravityG2Enabled
-									? {
-											harness: options.harness,
-											nativeTools: true as const,
-											workspaceDir,
-											allowWebSearch,
-											...(existingAntigravitySession === undefined
-												? {}
-												: { antigravityConversationId: existingAntigravitySession }),
-										}
-									: { harness: options.harness }
-				if ("nativeSession" in engine && engine.nativeSession !== undefined) {
-					if (claudeG2Enabled) {
-						storage.kv.put(PERSISTENT_CLAUDE_SESSION_KEY, engine.nativeSession)
-					} else {
-						storage.kv.put(sessionKey(turn.operationId), engine.nativeSession)
-					}
+				const engine = buildNativeEngine(options.harness, {
+					g2Enabled,
+					workspaceDir,
+					allowWebSearch,
+					existingPersistentSession,
+					retainedSession: () => retainedSession(turn.operationId),
+				})
+				if (
+					"nativeSession" in engine &&
+					engine.nativeSession !== undefined &&
+					(!g2Enabled || existingPersistentSession === undefined)
+				) {
+					storage.kv.put(sessionKey(turn.operationId), engine.nativeSession)
 					await storage.sync()
 				}
-				const observedLedger = g2Enabled ? ledgerFor(turn.operationId, turn.turn) : undefined
+				if (g2Enabled) {
+					observed.ensure(turn.operationId, turn.turn)
+				}
 				const recordObservedTool = (tool: NativeObservedTool) => {
-					if (observedLedger === undefined || observedLedger.toolUseIdOf(tool.id) !== undefined) {
-						return
-					}
-					const admitted = observedLedger.recordStart({
+					if (!g2Enabled) return
+					observed.record(turn.operationId, turn.turn, {
 						rawId: tool.id,
 						name: tool.name,
 						input: tool.input,
+						output: tool.output,
+						isError: tool.isError,
 					})
-					if (admitted.allowed) {
-						observedLedger.recordResult({
-							rawId: tool.id,
-							text: tool.output,
-							isError: tool.isError,
-						})
-					}
 				}
 				signal.throwIfAborted()
 				let completion: NativeStepReceipt | undefined
@@ -381,6 +307,7 @@ export const openNativeHarness = (options: {
 								call: NativeInlineToolRequest,
 								callSignal: AbortSignal,
 							): Promise<NativeInlineToolResponse> => {
+								mutatedOperations.add(turn.operationId)
 								const outcome = await inlineTool(
 									{ type: "tool_call", id: call.id, name: call.name, arguments: call.arguments },
 									callSignal,
@@ -418,7 +345,7 @@ export const openNativeHarness = (options: {
 					...(receipt === undefined ? {} : { receipt }),
 					...(executeTool === undefined ? {} : { executeTool }),
 					...(onInlineContinuationDispatch === undefined ? {} : { onInlineContinuationDispatch }),
-					...(observedLedger === undefined ? {} : { recordObservedTool }),
+					...(g2Enabled ? { recordObservedTool } : {}),
 					startPreview: () => options.startPreview?.(turn.operationId),
 					observed: (count) =>
 						storage.kv.put(
@@ -430,10 +357,7 @@ export const openNativeHarness = (options: {
 					const step: NativeStepDispatch = {
 						...common,
 						...engine,
-						...(images === undefined ||
-						(engine.harness === "claude-code" && common.results.length > 0)
-							? {}
-							: { images }),
+						...(images === undefined ? {} : { images }),
 						relayToken: lease.token,
 						...(receipt === undefined ? {} : { [nativeStepReceiptToken]: receipt.token }),
 					}
@@ -442,19 +366,18 @@ export const openNativeHarness = (options: {
 						return undefined
 					})
 					signal.throwIfAborted()
-					if (codexG2Enabled && response?.codexThreadId !== undefined) {
-						storage.kv.put(PERSISTENT_CODEX_THREAD_KEY, response.codexThreadId)
+					const responseSessionId =
+						g2Enabled &&
+						response !== undefined &&
+						!lease.credentialRejected() &&
+						!lease.imagesRejected()
+							? spec.readResponseSessionId(response)
+							: undefined
+					if (responseSessionId !== undefined) {
+						storage.kv.put(spec.persistentSessionKey, responseSessionId)
 						await storage.sync()
 					}
-					if (grokG2Enabled && response?.grokSessionId !== undefined) {
-						storage.kv.put(PERSISTENT_GROK_SESSION_KEY, response.grokSessionId)
-						await storage.sync()
-					}
-					if (antigravityG2Enabled && response?.antigravityConversationId !== undefined) {
-						storage.kv.put(PERSISTENT_ANTIGRAVITY_SESSION_KEY, response.antigravityConversationId)
-						await storage.sync()
-					}
-					if (observedLedger !== undefined && response?.observedTools !== undefined) {
+					if (g2Enabled && response?.observedTools !== undefined) {
 						for (const tool of response.observedTools) {
 							recordObservedTool(tool)
 						}
@@ -476,6 +399,9 @@ export const openNativeHarness = (options: {
 								"The native harness could not complete the step.",
 							)
 				} finally {
+					if (lease.transcriptAppended()) {
+						mutatedOperations.add(turn.operationId)
+					}
 					lease.close()
 				}
 			},
@@ -490,28 +416,39 @@ export const openNativeHarness = (options: {
 				return null
 			}
 			const model_usage = usage(turn.operationId, segment)
-			const observedEvents = g2Enabled
-				? observedByOperation.get(turn.operationId)?.flush({
+			const hadObservedTools = g2Enabled && observed.hasRecorded(turn.operationId)
+			const withObserved = g2Enabled
+				? observed.flushField(turn.operationId, {
 						crashed: result.ok === false && result.error._tag === "TurnInterrupted",
+						keep: result.ok === "paused",
 					})
-				: undefined
-			if (result.ok !== "paused") {
-				observedByOperation.delete(turn.operationId)
-			}
-			const withObserved =
-				observedEvents === undefined || observedEvents.length === 0
-					? {}
-					: { tool_events: [...observedEvents] }
+				: {}
 			if (result.ok === "paused") {
 				return { ...result, model_usage, ...withObserved }
 			}
-			closeTranscript(turn.operationId, !result.ok)
-			return result.ok
-				? { ...result, reply: { ...result.reply, ...model_usage }, ...withObserved }
-				: { ...result, error: { ...result.error, model_usage }, ...withObserved }
+			if (result.ok) {
+				if (g2Enabled) {
+					await promoteRetainedSession(turn.operationId)
+					mutatedOperations.delete(turn.operationId)
+				} else {
+					closeTranscript(turn.operationId, false)
+				}
+				return { ...result, reply: { ...result.reply, ...model_usage }, ...withObserved }
+			}
+			const shouldResetPersistent =
+				result.error._tag === "TurnInterrupted" ||
+				hadObservedTools ||
+				mutatedOperations.has(turn.operationId) ||
+				result.error.error_type === "tool_limit" ||
+				result.error.error_type === "native_harness_action_changed"
+			closeTranscript(turn.operationId, shouldResetPersistent)
+			return { ...result, error: { ...result.error, model_usage }, ...withObserved }
 		},
 		abort: async (operation) => {
 			const closed = await driver.abort(operation)
+			if (g2Enabled) {
+				observed.clear(operation)
+			}
 			closeTranscript(operation, true)
 			return closed
 		},

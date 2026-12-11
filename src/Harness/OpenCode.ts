@@ -21,7 +21,12 @@ import { watchOpenCodePreviews } from "./OpenCodePreviews.ts"
 import { modelToolText } from "./HarnessTools.ts"
 import type { WorkspaceToolCall } from "../Workspace/Tools.ts"
 import type { HarnessToolHost, HarnessToolOutcome } from "./HarnessTools.ts"
-import { failedHarnessTurn, interruptedTurn, nativeOperationId } from "./HarnessTurn.ts"
+import {
+	failedHarnessTurn,
+	interruptedTurn,
+	nativeOperationId,
+	rejectedModelCredential,
+} from "./HarnessTurn.ts"
 import type { HarnessTurnDriver } from "./HarnessTurn.ts"
 import { TOOL_LIMIT_MESSAGE, toolLimitFailure } from "./ToolLimit.ts"
 import {
@@ -32,36 +37,17 @@ import {
 } from "./OpenCodeToolPauses.ts"
 import { builtinPermission } from "../Protocol/BuiltinTools.ts"
 import type { BuiltinTools } from "../Protocol/BuiltinTools.ts"
-import { NATIVE_BUILTIN_WORKSPACE_TOOLS } from "./Native/CheckfuMcp.ts"
-import { createObservedToolLedger } from "./Native/ObservedTools.ts"
-import type { ObservedToolLedger } from "./Native/ObservedTools.ts"
+import { openObservedTools } from "./Native/ObservedTools.ts"
 import {
 	createOpenCodeNativeToolDefinitions,
+	isOpenCodeNativeToolAllowed,
+	openCodeReplacedCheckfuTools,
 	OPENCODE_RETAINED_BUILTIN_TOOLS,
 	toOpenCodeVirtualSkills,
 } from "./OpenCodeNativeTools.ts"
 import type { HarnessWorkspaceNative } from "../Workspace/Host.ts"
 
-const NATIVE_OBSERVED_TASK_ID_START = 100_001
 const isJsonObject = Schema.is(Schema.JsonObject)
-
-const OPENCODE_NATIVE_TO_BUILTIN: Readonly<Record<string, string>> = {
-	read: "read",
-	write: "write",
-	edit: "edit",
-	patch: "edit",
-	glob: "find",
-	grep: "grep",
-	shell: "bash",
-}
-
-const isOpenCodeNativeToolAllowed = (
-	builtins: BuiltinTools | undefined,
-	toolName: string,
-): boolean => {
-	const mapped = OPENCODE_NATIVE_TO_BUILTIN[toolName]
-	return mapped === undefined || builtinPermission(builtins, mapped) === "allow"
-}
 
 const PROVIDER = "checkfu"
 const PROVIDER_PACKAGE = "@opencode/ai/providers/anthropic"
@@ -133,22 +119,9 @@ export const openOpenCode = async (options: {
 		options.modelMaxTokens ?? 8_192,
 	)
 	const nativeEnabled = options.native !== undefined && options.first.repliesOnly !== true
-	const observedByOperation = new Map<string, ObservedToolLedger>()
-	const ledgerFor = (operationId: string, turn: number): ObservedToolLedger => {
-		const existing = observedByOperation.get(operationId)
-		if (existing !== undefined) return existing
-		const created = createObservedToolLedger(
-			turn,
-			undefined,
-			undefined,
-			NATIVE_OBSERVED_TASK_ID_START,
-		)
-		observedByOperation.set(operationId, created)
-		return created
-	}
+	const observed = openObservedTools(options.ctx.storage)
 	const decodeSkillInfo = Schema.decodeUnknownSync(Skill.Info)
 	const nativeTools = nativeEnabled ? createOpenCodeNativeToolDefinitions(options.native!) : []
-	const nativeToolNames = new Set(nativeTools.map((tool) => tool.name))
 	const checkfuToolNames = new Set<string>()
 	const pauses = openCodeToolPauses(options.ctx.storage, options.tools)
 	let resumeStartup: (() => Promise<void>) | undefined
@@ -408,27 +381,22 @@ export const openOpenCode = async (options: {
 									if (event.sessionID !== ROOT_SESSION) return
 									if (checkfuToolNames.has(event.tool)) return
 									const activeOp = pauses.active() ?? options.first.operationId
-									const ledger = observedByOperation.get(activeOp)
-									if (ledger === undefined) return
+									const activeTurn = options.readRequest(activeOp)?.turn ?? options.first.turn
 									const rawId = `${event.messageID}:${event.id}`
 									const inputObj: Schema.JsonObject = isJsonObject(event.input)
 										? event.input
 										: { value: String(event.input ?? "") }
-									const admitted = ledger.recordStart({
-										rawId,
-										name: event.tool,
-										input: inputObj,
-									})
-									if (!admitted.allowed) return
 									if (event.status === "error") {
 										const errObj = event.error as { readonly message?: unknown }
 										const errText =
 											typeof errObj.message === "string"
 												? errObj.message
 												: String(event.error ?? "Native tool failed.")
-										ledger.recordResult({
+										observed.record(activeOp, activeTurn, {
 											rawId,
-											text: errText,
+											name: event.tool,
+											input: inputObj,
+											output: errText,
 											isError: true,
 										})
 										return
@@ -453,9 +421,11 @@ export const openOpenCode = async (options: {
 														.filter((chunk) => chunk !== "")
 														.join("\n")
 												: ""
-									ledger.recordResult({
+									observed.record(activeOp, activeTurn, {
 										rawId,
-										text: resultText,
+										name: event.tool,
+										input: inputObj,
+										output: resultText,
 										isError: false,
 									})
 								})
@@ -463,12 +433,15 @@ export const openOpenCode = async (options: {
 							currentRegistry.reload = () => context.tool.reload()
 							await context.tool.transform((editor) => {
 								checkfuToolNames.clear()
+								const retainedBuiltins = new Set<string>()
 								for (const existing of editor.list()) {
 									const retain =
 										nativeEnabled &&
 										OPENCODE_RETAINED_BUILTIN_TOOLS.has(existing.id) &&
 										(existing.id !== "skill" || options.native?.skills !== undefined)
-									if (!retain) {
+									if (retain) {
+										retainedBuiltins.add(existing.id)
+									} else {
 										editor.remove(existing.id)
 									}
 								}
@@ -481,13 +454,15 @@ export const openOpenCode = async (options: {
 										}
 									}
 								}
+								const replacedTools = nativeEnabled
+									? openCodeReplacedCheckfuTools(activeNativeNames, retainedBuiltins)
+									: undefined
 								for (const tool of tools) {
 									if (
-										nativeEnabled &&
+										replacedTools !== undefined &&
 										builtinPermission(activeBuiltins, tool.name) !== "ask" &&
-										(NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name) ||
-											activeNativeNames.has(tool.name) ||
-											nativeToolNames.has(tool.name))
+										(replacedTools.has(tool.name) ||
+											builtinPermission(activeBuiltins, tool.name) === null)
 									) {
 										continue
 									}
@@ -693,7 +668,7 @@ export const openOpenCode = async (options: {
 				return
 			}
 			if (nativeEnabled) {
-				ledgerFor(request.operationId, request.turn)
+				observed.ensure(request.operationId, request.turn)
 			}
 			await refreshTools(request, signal)
 			if (operation.first && request.unpublishedOperationIds.length > 0) {
@@ -766,16 +741,7 @@ export const openOpenCode = async (options: {
 				})
 				const flushObserved = (
 					opts: { readonly crashed?: boolean; readonly keep?: boolean } = {},
-				) => {
-					if (!nativeEnabled) return {}
-					const events = observedByOperation
-						.get(request.operationId)
-						?.flush({ crashed: opts.crashed === true })
-					if (opts.keep !== true) {
-						observedByOperation.delete(request.operationId)
-					}
-					return events === undefined || events.length === 0 ? {} : { tool_events: [...events] }
-				}
+				) => (nativeEnabled ? observed.flushField(request.operationId, opts) : {})
 				const message = `msg_${id}`
 				const ending = usage.endingOf(message)
 				if (ending?.type === "interrupted_recovery") {
@@ -806,6 +772,14 @@ export const openOpenCode = async (options: {
 					}
 					const receipt = await receiptOf(message, signal).catch(() => undefined)
 					signal.throwIfAborted()
+					if (usage.credentialRejectedOf(message)) {
+						return {
+							...rejectedModelCredential(
+								receipt?.usageObserved === true ? receipt.usage : undefined,
+							),
+							...flushObserved(),
+						}
+					}
 					return {
 						...failedHarnessTurn(
 							"opencode_turn_failed",
@@ -842,7 +816,12 @@ export const openOpenCode = async (options: {
 				closePreviews()
 			}
 		},
-		abort: (id) => harness.abort({ operationId: pauses.cancel(id) }),
+		abort: (id) => {
+			if (nativeEnabled) {
+				observed.clear(id)
+			}
+			return harness.abort({ operationId: pauses.cancel(id) })
+		},
 		alarm: async () => {
 			if (receiptRecovery.nextAttemptAt() === undefined) {
 				try {

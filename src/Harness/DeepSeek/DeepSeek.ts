@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema"
 import { HarnessImage } from "../../Protocol/ImageInput.ts"
 import type { PublishedTurn } from "../../Protocol/PublishedTurn.ts"
 import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
+import type { ModelPricingSnapshot } from "../../Protocol/Pricing.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import { MAX_MODEL_OUTPUT_TOKENS } from "../../Protocol/Limits.ts"
@@ -12,6 +13,7 @@ import {
 } from "@checkfu/deepseek-durable-objects/engine"
 import type {
 	DeepSeekImagesBinding,
+	DeepSeekNativeToolsPlugin,
 	DeepSeekReasoningEffort,
 	DeepSeekStorage,
 } from "@checkfu/deepseek-durable-objects/engine"
@@ -28,16 +30,25 @@ import type { HarnessTurnRequest } from "../TurnContract.ts"
 import type { StartRuntimePreview } from "../TurnPreviews.ts"
 import { modelRequestsForTurn } from "./RequestUsage.ts"
 import type { makeDeepSeekReceipts } from "./RequestUsage.ts"
+import { MODEL_SPEND_REFUSAL_MESSAGE } from "../ProviderModelUsage.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import { toolLimitFailure } from "../ToolLimit.ts"
 import { builtinPermission } from "../../Protocol/BuiltinTools.ts"
-import { NATIVE_BUILTIN_WORKSPACE_TOOLS } from "../Native/CheckfuMcp.ts"
-import { createObservedToolLedger } from "../Native/ObservedTools.ts"
-import type { ObservedToolLedger } from "../Native/ObservedTools.ts"
+import type { BuiltinTools } from "../../Protocol/BuiltinTools.ts"
+import { openObservedTools } from "../Native/ObservedTools.ts"
 import type { HarnessWorkspaceNative } from "../../Workspace/Host.ts"
 import type { WorkspaceToolCall } from "../../Workspace/Tools.ts"
 
-const NATIVE_OBSERVED_TASK_ID_START = 100_001
+const DEEPSEEK_NATIVE_TO_BUILTIN: Readonly<Record<string, string>> = {
+	read: "read",
+	read_image: "read",
+	write: "write",
+	edit: "edit",
+	apply_patch: "edit",
+	glob: "find",
+	grep: "grep",
+	bash: "bash",
+}
 
 const isHarnessImage = Schema.is(HarnessImage)
 
@@ -100,6 +111,7 @@ export const openDeepSeek = async (options: {
 	readonly maxInputImages?: number
 	readonly modelFetch?: typeof fetch
 	readonly transport?: ProviderTransport
+	readonly pricing?: ModelPricingSnapshot
 	readonly native?: HarnessWorkspaceNative
 	readonly usage: {
 		readonly session: string
@@ -122,61 +134,111 @@ export const openDeepSeek = async (options: {
 		)
 	}
 	const nativeEnabled = options.native !== undefined && first.repliesOnly !== true
-	const observedByOperation = new Map<string, ObservedToolLedger>()
-	let activeOperationId: string | undefined
-	const ledgerFor = (operationId: string, turn: number): ObservedToolLedger => {
-		const existing = observedByOperation.get(operationId)
-		if (existing !== undefined) return existing
-		const created = createObservedToolLedger(
-			turn,
-			undefined,
-			undefined,
-			NATIVE_OBSERVED_TASK_ID_START,
-		)
-		observedByOperation.set(operationId, created)
-		return created
+	const observed = openObservedTools(options.ctx.storage)
+	const spendRefusedOperations = new Set<string>()
+	let activeOperation = { operationId: first.operationId, turn: first.turn }
+	let activeBuiltins: BuiltinTools | undefined = first.builtins
+	const mountedNativeNames = new Set<string>()
+	const activeNativeNames = new Set<string>()
+	const syncBuiltins = (builtins: BuiltinTools | undefined) => {
+		activeBuiltins = builtins
+		activeNativeNames.clear()
+		for (const name of mountedNativeNames) {
+			const mapped = DEEPSEEK_NATIVE_TO_BUILTIN[name]
+			if (mapped === undefined || builtinPermission(activeBuiltins, mapped) === "allow") {
+				activeNativeNames.add(name)
+			}
+		}
 	}
-	const allowBuiltin = (name: string) => builtinPermission(first.builtins, name) === "allow"
-	const nativeTools = nativeEnabled
+	const isReplacedByDeepSeekNative = (
+		toolName: string,
+		builtins: BuiltinTools | undefined,
+	): boolean => {
+		if (activeNativeNames.has(toolName)) return true
+		for (const nativeName of activeNativeNames) {
+			if (DEEPSEEK_NATIVE_TO_BUILTIN[nativeName] === toolName) {
+				return builtinPermission(builtins, toolName) === "allow"
+			}
+		}
+		return false
+	}
+	const baseNativeTools = nativeEnabled
 		? (await import("@checkfu/deepseek-durable-objects/native-tools")).createDeepSeekNativeTools({
 				...(options.native?.cwd === undefined ? {} : { cwd: options.native.cwd }),
-				...(options.native?.fs === undefined
-					? {}
-					: {
-							fs: options.native.fs,
-							fsTools: {
-								read: allowBuiltin("read"),
-								write: allowBuiltin("write"),
-								edit: allowBuiltin("edit"),
-								applyPatch: allowBuiltin("edit"),
-								glob: allowBuiltin("find"),
-								grep: allowBuiltin("grep"),
-							},
-						}),
-				...(options.native?.shell === undefined || !allowBuiltin("bash")
-					? {}
-					: { shell: options.native.shell }),
+				...(options.native?.fs === undefined ? {} : { fs: options.native.fs }),
+				...(options.native?.shell === undefined ? {} : { shell: options.native.shell }),
 				...(options.native?.skills === undefined ? {} : { skills: options.native.skills }),
 				...(options.native?.web === undefined ? {} : { web: options.native.web }),
 				todo: { allowParallelInProgress: true },
 				onNativeToolCall: (event) => {
-					const opId = activeOperationId ?? first.operationId
-					const ledger = observedByOperation.get(opId)
-					if (ledger === undefined) return
-					const admitted = ledger.recordStart({
+					observed.record(activeOperation.operationId, activeOperation.turn, {
 						rawId: event.callId,
 						name: event.name,
 						input: event.arguments,
-					})
-					if (!admitted.allowed) return
-					ledger.recordResult({
-						rawId: event.callId,
-						text: event.output,
+						output: event.output,
 						isError: event.isError,
 					})
 				},
 			})
 		: undefined
+	const nativeTools: DeepSeekNativeToolsPlugin | undefined =
+		baseNativeTools === undefined
+			? undefined
+			: {
+					...baseNativeTools,
+					mount: async (host, mountOptions) => {
+						const toolsService = (
+							host as {
+								readonly tools?: {
+									register?: (
+										definition: { readonly name: string },
+										options?: {
+											readonly when?: (context: unknown) => boolean | Promise<boolean>
+										},
+									) => unknown
+								}
+							}
+						).tools
+						const originalRegister = toolsService?.register
+						const hadOwnRegister =
+							toolsService !== undefined && Object.hasOwn(toolsService, "register")
+						if (toolsService !== undefined && typeof originalRegister === "function") {
+							toolsService.register = function (definition, regOptions) {
+								const mapped = DEEPSEEK_NATIVE_TO_BUILTIN[definition.name]
+								if (mapped === undefined) {
+									return originalRegister.call(this, definition, regOptions)
+								}
+								const prevWhen = regOptions?.when
+								return originalRegister.call(this, definition, {
+									...regOptions,
+									when: async (context) => {
+										if (builtinPermission(activeBuiltins, mapped) !== "allow") {
+											return false
+										}
+										return prevWhen === undefined ? true : await prevWhen(context)
+									},
+								})
+							}
+						}
+						try {
+							const mounted = await baseNativeTools.mount(host, mountOptions)
+							mountedNativeNames.clear()
+							for (const name of mounted.nativeToolNames) {
+								mountedNativeNames.add(name)
+							}
+							syncBuiltins(activeBuiltins)
+							return { nativeToolNames: activeNativeNames }
+						} finally {
+							if (toolsService !== undefined && typeof originalRegister === "function") {
+								if (hadOwnRegister) {
+									toolsService.register = originalRegister
+								} else {
+									delete toolsService.register
+								}
+							}
+						}
+					},
+				}
 	const session = await openDeepSeekSession({
 		storage: options.ctx.storage,
 		sessionId: "checkfu",
@@ -192,13 +254,10 @@ export const openDeepSeek = async (options: {
 		...(nativeTools === undefined ? {} : { nativeTools }),
 		tools: {
 			list: async (request, signal) => {
+				syncBuiltins(request.builtins)
 				const listed = await tools.list(request, signal)
 				if (!nativeEnabled) return listed
-				return listed.filter(
-					(tool) =>
-						!NATIVE_BUILTIN_WORKSPACE_TOOLS.has(tool.name) ||
-						builtinPermission(request.builtins, tool.name) === "ask",
-				)
+				return listed.filter((tool) => !isReplacedByDeepSeekNative(tool.name, request.builtins))
 			},
 			call: async (request, call, signal) => {
 				const outcome = await tools.call(request, call, signal)
@@ -219,15 +278,20 @@ export const openDeepSeek = async (options: {
 				turn: request.turn,
 				provider,
 				model: request.modelId,
+				...(options.pricing === undefined ? {} : { pricing: options.pricing }),
 				active,
 				toolLimitReached: () => options.toolLimitReached(request.operationId),
+				onSpendRefused: () => {
+					spendRefusedOperations.add(request.operationId)
+				},
 			}),
 	})
 	return {
 		submit: async (request, signal) => {
-			activeOperationId = request.operationId
+			activeOperation = { operationId: request.operationId, turn: request.turn }
+			syncBuiltins(request.builtins)
 			if (nativeEnabled) {
-				ledgerFor(request.operationId, request.turn)
+				observed.ensure(request.operationId, request.turn)
 			}
 			const turn =
 				request.effort === undefined
@@ -240,26 +304,29 @@ export const openDeepSeek = async (options: {
 				return failedHarnessTurn(error.code, error.message)
 			}
 		},
-		abort: session.abort,
+		abort: async (operationId) => {
+			spendRefusedOperations.delete(operationId)
+			if (nativeEnabled) {
+				observed.clear(operationId)
+			}
+			return session.abort(operationId)
+		},
 		alarm: async () => {},
 		settle: async (request, signal) => {
-			activeOperationId = request.operationId
+			activeOperation = { operationId: request.operationId, turn: request.turn }
+			syncBuiltins(request.builtins)
 			const result = await session.settle(request, signal)
 			if (result === null) {
 				return null
 			}
-			const observedEvents = nativeEnabled
-				? observedByOperation
-						.get(request.operationId)
-						?.flush({ crashed: result.kind === "interrupted" })
-				: undefined
-			if (result.kind !== "paused") {
-				observedByOperation.delete(request.operationId)
-			}
-			const withObserved =
-				observedEvents === undefined || observedEvents.length === 0
-					? {}
-					: { tool_events: [...observedEvents] }
+			const spendRefused =
+				result.kind !== "paused" && spendRefusedOperations.delete(request.operationId)
+			const withObserved = nativeEnabled
+				? observed.flushField(request.operationId, {
+						crashed: result.kind === "interrupted",
+						keep: result.kind === "paused",
+					})
+				: {}
 			switch (result.kind) {
 				case "missing-credentials":
 					return failedHarnessTurn(
@@ -277,7 +344,18 @@ export const openDeepSeek = async (options: {
 					if (options.toolLimitReached(request.operationId)) {
 						return { ...toolLimitFailure(result.usage), ...withObserved }
 					}
-					if (result.error.code === "AUTH") {
+					if (spendRefused) {
+						return {
+							...failedHarnessTurn(
+								"deepseek_turn_failed",
+								MODEL_SPEND_REFUSAL_MESSAGE,
+								false,
+								result.usage,
+							),
+							...withObserved,
+						}
+					}
+					if (result.error.code === "AUTH" && result.error.status !== 403) {
 						return { ...rejectedModelCredential(result.usage), ...withObserved }
 					}
 					const message =

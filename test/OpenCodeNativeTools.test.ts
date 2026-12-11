@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import {
 	createOpenCodeNativeToolDefinitions,
+	isOpenCodeNativeToolAllowed,
+	openCodeReplacedCheckfuTools,
 	OPENCODE_RETAINED_BUILTIN_TOOLS,
 	OPENCODE_UNSUPPORTED_BUILTIN_TOOLS,
 	toOpenCodeVirtualSkills,
@@ -265,6 +267,44 @@ describe("OpenCode native tools", () => {
 			expect(OPENCODE_UNSUPPORTED_BUILTIN_TOOLS.has(dropped)).toBe(true)
 			expect(OPENCODE_RETAINED_BUILTIN_TOOLS.has(dropped)).toBe(false)
 		}
+	})
+
+	it("never replaces Checkfu ls or delete and respects always_ask builtin overrides", () => {
+		const fs = createMemoryFs({ "a.txt": "ok" })
+		const defs = createOpenCodeNativeToolDefinitions({
+			cwd: "/workspace",
+			fs,
+			shell: { exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }) },
+		})
+		const builtins = {
+			tools: {
+				bash: { enabled: false },
+				write: { policy: "always_ask" as const },
+			},
+		}
+		const activeNative = new Set(
+			defs.filter((tool) => isOpenCodeNativeToolAllowed(builtins, tool.name)).map((t) => t.name),
+		)
+		expect(activeNative.has("shell")).toBe(false)
+		expect(activeNative.has("write")).toBe(false)
+		expect(activeNative.has("read")).toBe(true)
+
+		const replaced = openCodeReplacedCheckfuTools(activeNative, new Set(["todowrite"]))
+		// OpenCode exposes neither ls nor delete natively, so Checkfu's tools remain available.
+		expect(replaced.has("ls")).toBe(false)
+		expect(replaced.has("delete")).toBe(false)
+		// Active native tools replace their Checkfu counterparts (including aliases find/todo_write).
+		expect(replaced.has("read")).toBe(true)
+		expect(replaced.has("find")).toBe(true)
+		expect(replaced.has("grep")).toBe(true)
+		expect(replaced.has("todo_write")).toBe(true)
+		// Disabled or always_ask tools are not marked replaced so Checkfu's always_ask tool stays offered.
+		expect(replaced.has("write")).toBe(false)
+		expect(replaced.has("bash")).toBe(false)
+		// Unconfigured web/skill tools are not marked replaced.
+		expect(replaced.has("web_fetch")).toBe(false)
+		expect(replaced.has("web_search")).toBe(false)
+		expect(replaced.has("skill")).toBe(false)
 	})
 })
 

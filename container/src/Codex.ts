@@ -9,13 +9,9 @@ import { nativeToolAliases } from "../../src/Protocol/Native.ts"
 import type { NativeObservedTool } from "../../src/Protocol/Native.ts"
 import type { HarnessImage } from "../../src/Protocol/ImageInput.ts"
 import type { AgentEffort } from "../../src/Protocol/ModelEffort.ts"
-import {
-	forwardedHarnessEnv,
-	linkHarnessSkills,
-	reportObservedTool,
-	runtimeCaEnv,
-} from "./HarnessEnv.ts"
+import { forwardedHarnessEnv, linkHarnessSkills, runtimeCaEnv } from "./HarnessEnv.ts"
 import { executeInlineCheckfuTool } from "./InlineTool.ts"
+import { createObservedToolReporter, toObservedToolInput } from "./ObservedTools.ts"
 import { toolArgumentRefusal } from "./ToolArguments.ts"
 
 const provider = "checkfu"
@@ -104,9 +100,6 @@ export type CodexStepResult =
 			readonly codexThreadId?: string
 	  }
 	| ToolCall
-
-const toJsonObject = (value: unknown): Schema.JsonObject =>
-	Schema.is(Schema.JsonObject)(value) ? value : { value: String(value ?? "") }
 
 const modelMessage = (role: "user" | "assistant", text: string) => ({
 	type: "message",
@@ -217,12 +210,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 	let requestedTurn: string | undefined
 	let waiting = false
 	const inlineIds = new Set<string>()
-	const observedTools: Array<NativeObservedTool> = []
-	const reporting: Array<Promise<void>> = []
-	const recordObserved = (entry: NativeObservedTool) => {
-		observedTools.push(entry)
-		reporting.push(reportObservedTool(relay.origin, relay.token, entry, signal))
-	}
+	const observed = createObservedToolReporter({ relay, signal })
 	const messages = new Map<
 		string,
 		{ readonly text: string; readonly phase: "commentary" | "final_answer" | undefined }
@@ -278,6 +266,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		}
 		waiting = true
 		requestedTurn = params.turnId
+		const observedTools = observed.list()
 		completion.resolve({
 			type: "tool_call",
 			id: params.callId,
@@ -304,7 +293,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			return
 		}
 		if (item.type === "commandExecution") {
-			recordObserved({
+			void observed.record({
 				id: item.id,
 				name: "shell",
 				input: { command: item.command, cwd: item.cwd },
@@ -312,7 +301,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				isError: item.status === "failed" || (item.exitCode !== null && item.exitCode !== 0),
 			})
 		} else if (item.type === "fileChange") {
-			recordObserved({
+			void observed.record({
 				id: item.id,
 				name: "apply_patch",
 				input: {
@@ -322,7 +311,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				isError: item.status === "failed",
 			})
 		} else if (item.type === "webSearch") {
-			recordObserved({
+			void observed.record({
 				id: item.id,
 				name: "web_search",
 				input: { query: item.query },
@@ -330,10 +319,10 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				isError: false,
 			})
 		} else if (item.type === "mcpToolCall") {
-			recordObserved({
+			void observed.record({
 				id: item.id,
 				name: `${item.server}:${item.tool}`,
-				input: toJsonObject(item.arguments),
+				input: toObservedToolInput(item.arguments, true),
 				output: item.error !== null ? item.error.message : JSON.stringify(item.result ?? {}),
 				isError: item.status === "failed" || item.error !== null,
 			})
@@ -348,11 +337,12 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 			reject("Codex did not complete the admitted step.")
 			return
 		}
-		const observed = [...messages.values()].filter(({ phase }) => phase !== "commentary")
-		const final = observed.filter(({ phase }) => phase === "final_answer")
+		const collected = [...messages.values()].filter(({ phase }) => phase !== "commentary")
+		const final = collected.filter(({ phase }) => phase === "final_answer")
+		const observedTools = observed.list()
 		completion.resolve({
 			type: "reply",
-			text: (final.length === 0 ? observed : final)
+			text: (final.length === 0 ? collected : final)
 				.flatMap(({ text }) => (text === "" ? [] : [text]))
 				.join("\n\n"),
 			...(observedTools.length === 0 ? {} : { observedTools }),
@@ -422,6 +412,24 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 				nativeMode.threadId !== undefined &&
 				results.length === 0 &&
 				(savedSignature === undefined || savedSignature === toolSignature)
+			const startNativeThread = async () =>
+				decodeNativeThread(
+					await native.request(
+						"thread/start",
+						{
+							cwd,
+							model,
+							modelProvider: provider,
+							sandbox,
+							approvalPolicy: "never",
+							ephemeral: false,
+							developerInstructions: instructions,
+							config: g2Config,
+							...(dynamicTools.length === 0 ? {} : { dynamicTools }),
+						},
+						options,
+					),
+				)
 			let thread: typeof decodeNativeThread extends (x: unknown) => infer R ? R : never
 			if (canResume && nativeMode.threadId !== undefined) {
 				try {
@@ -443,42 +451,10 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 					)
 					resumedExistingThread = true
 				} catch {
-					thread = decodeNativeThread(
-						await native.request(
-							"thread/start",
-							{
-								cwd,
-								model,
-								modelProvider: provider,
-								sandbox,
-								approvalPolicy: "never",
-								ephemeral: false,
-								developerInstructions: instructions,
-								config: g2Config,
-								...(dynamicTools.length === 0 ? {} : { dynamicTools }),
-							},
-							options,
-						),
-					)
+					thread = await startNativeThread()
 				}
 			} else {
-				thread = decodeNativeThread(
-					await native.request(
-						"thread/start",
-						{
-							cwd,
-							model,
-							modelProvider: provider,
-							sandbox,
-							approvalPolicy: "never",
-							ephemeral: false,
-							developerInstructions: instructions,
-							config: g2Config,
-							...(dynamicTools.length === 0 ? {} : { dynamicTools }),
-						},
-						options,
-					),
-				)
+				thread = await startNativeThread()
 			}
 			if (
 				thread.thread.cliVersion !== codexVersion ||
@@ -568,7 +544,7 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		return result
 	} finally {
 		signal.removeEventListener("abort", abort)
-		await Promise.allSettled(reporting)
+		await observed.flush()
 		try {
 			await native.close()
 		} finally {

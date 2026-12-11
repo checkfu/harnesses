@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { chatGatewayEffortFormat, harnessCapabilities } from "../src/Harness/Capabilities.ts"
 import { resolveCustomHarnessCapabilities } from "../src/Protocol/CustomHarness.ts"
 import { HARNESS_IDS } from "../src/Protocol/HarnessIds.ts"
-import { MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
+import { MAX_MODEL_OUTPUT_TOKENS, MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
 
 describe("harnessCapabilities", () => {
 	it("declares complete capability entries for every registered harness", () => {
@@ -21,6 +21,10 @@ describe("harnessCapabilities", () => {
 			} else {
 				expect(caps.native.tools).toBe(true)
 				expect(caps.crossTurnToolHistory).toBe(true)
+				expect(caps.outputCap).toEqual({
+					kind: "model",
+					maximumTokens: MAX_MODEL_OUTPUT_TOKENS,
+				})
 			}
 		}
 	})
@@ -56,8 +60,8 @@ describe("harnessCapabilities", () => {
 })
 
 it("reports version 2 features only after opt-in and endpoint negotiation", () => {
-	const legacy = { version: 1, reasoningText: false, images: false }
-	const unavailable = { version: null, reasoningText: false, images: false }
+	const legacy = { version: 1, reasoningText: false, images: false, toolHistory: false }
+	const unavailable = { version: null, reasoningText: false, images: false, toolHistory: false }
 	const advertised = { versions: [1, 2], image_models: ["weather"] } as const
 	expect(resolveCustomHarnessCapabilities(1, advertised, "weather")).toEqual(legacy)
 	expect(resolveCustomHarnessCapabilities(2, null, "weather")).toEqual(unavailable)
@@ -66,10 +70,20 @@ it("reports version 2 features only after opt-in and endpoint negotiation", () =
 		version: 2,
 		reasoningText: true,
 		images: true,
+		toolHistory: false,
 	})
 	expect(resolveCustomHarnessCapabilities(2, advertised, "Weather")).toEqual({
 		version: 2,
 		reasoningText: true,
 		images: false,
+		toolHistory: false,
+	})
+	expect(
+		resolveCustomHarnessCapabilities(2, { ...advertised, toolHistory: true }, "weather"),
+	).toEqual({
+		version: 2,
+		reasoningText: true,
+		images: true,
+		toolHistory: true,
 	})
 })

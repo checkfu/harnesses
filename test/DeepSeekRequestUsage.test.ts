@@ -1,7 +1,9 @@
 import { SessionId } from "@checkfu/sdk/Schemas"
 import { expect, it, vi } from "vitest"
 import { makeDeepSeekReceipts, modelRequestsForTurn } from "../src/Harness/DeepSeek/RequestUsage.ts"
+import { ModelSpendRefused } from "../src/Pi/ModelUsageCalls.ts"
 import type { ModelUsageRecorder, SettleUsageInput } from "../src/Pi/ModelUsageCalls.ts"
+import type { ModelPricingSnapshot } from "../src/Protocol/Pricing.ts"
 import { emptyTokenCounts } from "../src/Protocol/Usage.ts"
 
 const receiptsFor = (record: ModelUsageRecorder, rows = new Map<string, unknown>()) =>
@@ -170,6 +172,118 @@ it.each([
 			input_tokens: 0,
 			output_tokens: 0,
 			cost: { type: "unknown", micro_usd: null },
+		}),
+	)
+})
+
+it("returns a terminal 403 refusal and recovers the unadmitted receipt on ModelSpendRefused", async () => {
+	const rows = new Map<string, unknown>()
+	const begin = vi.fn(async () => {
+		throw new ModelSpendRefused({ reason: "budget_unavailable" })
+	})
+	const settle = vi.fn(async () => {})
+	const receipts = receiptsFor({ begin, settle }, rows)
+	const upstream = vi.fn(async () => new Response("unexpected"))
+	const observer = modelRequestsForTurn({
+		session: "sess_00000000000000000000000000000001",
+		turn: 1,
+		provider: "deepseek",
+		model: "deepseek-chat",
+		active: () => true,
+		receipts,
+	})()
+	for (const response of [await observer.dispatch(upstream), await observer.dispatch(upstream)]) {
+		expect(response.status).toBe(403)
+		expect(response.headers.get("x-should-retry")).toBe("false")
+	}
+	await observer.close()
+	expect(begin).toHaveBeenCalledOnce()
+	expect(upstream).not.toHaveBeenCalled()
+	expect(settle).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ close_unadmitted: true }),
+	)
+	expect(rows.size).toBe(0)
+})
+
+it("estimates cost from catalog pricing when known and still prefers OpenRouter provider_reported cost", async () => {
+	const knownPricing: ModelPricingSnapshot = {
+		type: "catalog",
+		currency: "USD",
+		source: "catalog",
+		per_million_tokens: {
+			input: 1,
+			output: 2,
+			cache_read: 0.5,
+			cache_write: 1,
+		},
+		tiers: [],
+		image_output_per_million_tokens: null,
+		long_cache_write_input_multiplier: 2,
+	}
+	const makeBody = (cost?: number) =>
+		[
+			{ type: "message_start", message: { usage: { input_tokens: 1_000_000 } } },
+			{
+				type: "message_delta",
+				delta: { stop_reason: "end_turn" },
+				usage: { output_tokens: 500_000, ...(cost === undefined ? {} : { cost }) },
+			},
+			{ type: "message_stop" },
+		]
+			.map((frame) => `data: ${JSON.stringify(frame)}\n\n`)
+			.join("")
+
+	// Non-OpenRouter model with known pricing uses catalog_estimate: $1.00 + $1.00 = 2_000_000 micro_usd.
+	const catalogSettle = vi.fn(async () => {})
+	const catalogObserver = modelRequestsForTurn({
+		session: "sess_00000000000000000000000000000001",
+		turn: 1,
+		provider: "deepseek",
+		model: "deepseek-chat",
+		pricing: knownPricing,
+		active: () => true,
+		receipts: receiptsFor({ begin: async () => {}, settle: catalogSettle }),
+	})()
+	const catalogRes = await catalogObserver.dispatch(
+		async () => new Response(makeBody(), { headers: { "content-type": "text/event-stream" } }),
+	)
+	await catalogRes.text()
+	await catalogObserver.onChunk({
+		type: "usage",
+		usage: { inputTokens: 1_000_000, outputTokens: 500_000 },
+	})
+	await catalogObserver.close()
+	expect(catalogSettle).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			usage_known: true,
+			cost: { type: "catalog_estimate", micro_usd: 2_000_000 },
+		}),
+	)
+
+	// OpenRouter with usage.cost still prefers provider_reported.
+	const openRouterSettle = vi.fn(async () => {})
+	const openRouterObserver = modelRequestsForTurn({
+		session: "sess_00000000000000000000000000000001",
+		turn: 1,
+		provider: "openrouter",
+		model: "deepseek/deepseek-chat",
+		pricing: knownPricing,
+		active: () => true,
+		receipts: receiptsFor({ begin: async () => {}, settle: openRouterSettle }),
+	})()
+	const openRouterRes = await openRouterObserver.dispatch(
+		async () => new Response(makeBody(0.42), { headers: { "content-type": "text/event-stream" } }),
+	)
+	await openRouterRes.text()
+	await openRouterObserver.onChunk({
+		type: "usage",
+		usage: { inputTokens: 1_000_000, outputTokens: 500_000 },
+	})
+	await openRouterObserver.close()
+	expect(openRouterSettle).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			usage_known: true,
+			cost: { type: "provider_reported", micro_usd: 420_000 },
 		}),
 	)
 })

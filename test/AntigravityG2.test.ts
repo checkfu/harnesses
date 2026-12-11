@@ -105,7 +105,7 @@ describe("Antigravity G2 model allowlist, C15 web_search gate, and persistent co
 					model: "gpt-5.4",
 					pricing,
 					history: [],
-					names: new Set(["call_mcp_tool"]),
+					names: new Set(["call_mcp_tool", "mcp_checkfu_deploy"]),
 					allowNativeTools: true,
 					allowWebSearch,
 					active: () => true,
@@ -135,6 +135,14 @@ describe("Antigravity G2 model allowlist, C15 web_search gate, and persistent co
 					{
 						type: "function",
 						function: { name: "mcp_checkfu_deploy", parameters: { type: "object" } },
+					},
+					{
+						type: "function",
+						function: { name: "mcp_checkfu_evil", parameters: { type: "object" } },
+					},
+					{
+						type: "function",
+						function: { name: "mcp__checkfu__evil", parameters: { type: "object" } },
 					},
 					{
 						type: "function",
@@ -391,5 +399,127 @@ print(json.dumps(reported))
 			{ id: "c2", name: "run_command" },
 			{ id: "c3", name: "query" },
 		])
+	})
+
+	it("propagates disabled and always_ask delete policy and preserves conversation across clean transient failures", async () => {
+		const storage = makeStorage()
+		const relay = makeNativeRelay({
+			session: "ses_ag_policy",
+			storage,
+			record: { begin: async () => {}, settle: async () => {} },
+		})
+		const sentSteps: Array<NativeStepDispatch> = []
+		let mode: "ok" | "transient_fail" | "mid_tool_fail" = "ok"
+		const tools: HarnessToolHost = {
+			list: async (turn) =>
+				turn.builtins?.tools?.["delete"]?.enabled === false
+					? [{ name: "save_artifact", description: "Save", parameters: { type: "object" } }]
+					: [
+							{ name: "delete", description: "Delete file", parameters: { type: "object" } },
+							{ name: "save_artifact", description: "Save", parameters: { type: "object" } },
+						],
+			call: async (_turn, call) => ({
+				kind: "result",
+				result: { isError: false, content: [{ type: "text", text: `ok:${call.name}` }] },
+			}),
+		}
+		const firstTurn: HarnessTurnRequest = {
+			harness: "antigravity",
+			operationId: "turn:1",
+			turn: 1,
+			provider: "openai",
+			modelId: "gpt-5.4",
+			system: "Policy test.",
+			text: "Turn 1",
+			builtins: { tools: { delete: { enabled: false } } },
+			unpublishedOperationIds: [],
+		}
+		const driver = openNativeHarness({
+			harness: "antigravity",
+			binding: {
+				format: "chat-completions",
+				provider: "openai",
+				endpoint: new URL("https://api.openai.test/v1/chat/completions"),
+				model: "gpt-5.4",
+				headers: {},
+			},
+			pricing,
+			ctx: {
+				storage,
+				id: { name: "ses_ag_policy" },
+				abort: () => {},
+				waitUntil: () => {},
+			} as unknown as WorkerObjectState,
+			first: firstTurn,
+			tools,
+			relay,
+			history: () => [],
+			restoreWorkspace: async () => true,
+			g2Native: { enabled: true, workspaceDir: "/workspace", allowWebSearch: false },
+			send: async (step) => {
+				sentSteps.push(step)
+				if (mode === "transient_fail") {
+					throw new Error("Simulated transient upstream 503 before tool execution.")
+				}
+				if (mode === "mid_tool_fail") {
+					await relay.fetch(
+						new Request(`${NATIVE_RELAY_ORIGIN}/observed-tool`, {
+							method: "POST",
+							headers: {
+								authorization: `Bearer ${step.relayToken}`,
+								"content-type": "application/json",
+							},
+							body: JSON.stringify({
+								id: "ag_mid_1",
+								name: "run_command",
+								input: { CommandLine: "echo hi" },
+								output: "hi",
+								isError: false,
+							}),
+						}),
+					)
+					throw new Error("Simulated failure after native tool ran.")
+				}
+				return {
+					type: "reply",
+					text: `ok:${step.turn}`,
+					antigravityConversationId: "ag_conv_keep_1",
+				}
+			},
+		})
+		const signal = new AbortController().signal
+		await driver.submit(firstTurn, signal)
+		expect((await driver.settle(firstTurn, signal))?.ok).toBe(true)
+		expect(sentSteps[0]?.disabledBuiltins).toContain("delete")
+		expect(sentSteps[0]?.tools.map((t) => t.name)).toEqual(["save_artifact"])
+		expect(storage.kv.get("native-antigravity-session")).toBe("ag_conv_keep_1")
+
+		// Turn 2: delete is always_ask (disables native delete AND offers Checkfu delete),
+		// and a clean transient failure before any tool work preserves the established conversation.
+		mode = "transient_fail"
+		const turn2: HarnessTurnRequest = {
+			...firstTurn,
+			operationId: "turn:2",
+			turn: 2,
+			text: "Turn 2",
+			builtins: { tools: { delete: { policy: "always_ask" } } },
+		}
+		await driver.submit(turn2, signal)
+		expect((await driver.settle(turn2, signal))?.ok).toBe(false)
+		expect(sentSteps[1]?.disabledBuiltins).toContain("delete")
+		expect(sentSteps[1]?.tools.map((t) => t.name)).toEqual(["delete", "save_artifact"])
+		expect(storage.kv.get("native-antigravity-session")).toBe("ag_conv_keep_1")
+
+		// Turn 3: mid-execution failure after an observed native tool wipes the persistent conversation.
+		mode = "mid_tool_fail"
+		const turn3: HarnessTurnRequest = {
+			...firstTurn,
+			operationId: "turn:3",
+			turn: 3,
+			text: "Turn 3",
+		}
+		await driver.submit(turn3, signal)
+		expect((await driver.settle(turn3, signal))?.ok).toBe(false)
+		expect(storage.kv.get("native-antigravity-session")).toBeUndefined()
 	})
 })

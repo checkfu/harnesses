@@ -1,5 +1,5 @@
 import { emptyTokenCounts } from "../Protocol/Usage.ts"
-import { withProviderStatus } from "../Providers/ProviderFailures.ts"
+import { withProviderFailure, withProviderStatus } from "../Providers/ProviderFailures.ts"
 import { observeProviderRequests } from "../Providers/Runtime.ts"
 import type { ModelPriceEvidence, ProviderRequestObserver } from "../Providers/Runtime.ts"
 import { MAX_QUERY_INTEGER } from "../Protocol/Limits.ts"
@@ -7,7 +7,9 @@ import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai"
 import type { MutableModels } from "@earendil-works/pi-ai/models"
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream"
 import type { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream"
+import { isModelSpendRefused } from "./ModelUsageCalls.ts"
 import { requestCost, snapshotRequestPricing } from "./PiRequestPricing.ts"
+import { MODEL_SPEND_REFUSAL_MESSAGE } from "../Harness/ProviderModelUsage.ts"
 import { cancelledRequest, unknownRequest } from "../Harness/ProviderUsageReceipts.ts"
 import type { ProviderUsageRecorder } from "../Harness/ProviderUsageReceipts.ts"
 import { TOOL_LIMIT_MESSAGE } from "../Harness/ToolLimit.ts"
@@ -192,7 +194,7 @@ export const recordModelRequests = (
 					throw new Error("The model stream ended without a receipt.")
 				}
 				output.end()
-			} catch {
+			} catch (error) {
 				// A transport loss may leave a pending receipt. Never overwrite an
 				// attempted known settlement with fabricated zero usage or cost.
 				if (admitted && !settling) {
@@ -206,7 +208,18 @@ export const recordModelRequests = (
 						/* Keep the pending receipt visible. */
 					}
 				}
-				const message = failed(model, toolLimited ? TOOL_LIMIT_MESSAGE : undefined)
+				const spendRefused = !admitted && isModelSpendRefused(error)
+				const message = failed(
+					model,
+					toolLimited ? TOOL_LIMIT_MESSAGE : spendRefused ? MODEL_SPEND_REFUSAL_MESSAGE : undefined,
+				)
+				if (spendRefused) {
+					withProviderFailure(message, {
+						error_type: "billing_error",
+						retryable: false,
+						message: MODEL_SPEND_REFUSAL_MESSAGE,
+					})
+				}
 				output.push({ type: "error", reason: "error", error: message })
 				output.end()
 			}

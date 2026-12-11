@@ -6,9 +6,15 @@ import type { DeepSeekRequestObserver, StreamChunk } from "@checkfu/deepseek-dur
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Sse from "effect/encoding/Sse"
+import { isModelSpendRefused } from "../../Pi/ModelUsageCalls.ts"
 import type { ModelUsageRecorder, SettleUsageInput } from "../../Pi/ModelUsageCalls.ts"
 import { providerReportedCost } from "../../Pi/PiRequestPricing.ts"
 import type { ModelReceiptStorage } from "../ModelReceiptCheckpoint.ts"
+import {
+	modelRequestCost,
+	modelSpendRefusalResponse,
+	providerModelPrice,
+} from "../ProviderModelUsage.ts"
 import { cancelledRequest, makeProviderUsageReceipts } from "../ProviderUsageReceipts.ts"
 import { TOOL_LIMIT_MESSAGE } from "../ToolLimit.ts"
 
@@ -122,11 +128,6 @@ const knownUsage = (usage: Usage | undefined) => {
 		: undefined
 }
 
-const pricing_json = JSON.stringify({
-	type: "unknown",
-	reason: "price_unavailable",
-} satisfies ModelPricingSnapshot)
-
 export const makeDeepSeekReceipts = (storage: ModelReceiptStorage, record: ModelUsageRecorder) =>
 	makeProviderUsageReceipts(storage, "dsh-pending-model-receipt", record)
 
@@ -135,11 +136,15 @@ export const modelRequestsForTurn = (options: {
 	readonly turn: number
 	readonly provider: string
 	readonly model: string
+	readonly pricing?: ModelPricingSnapshot
 	readonly active: () => boolean
 	readonly toolLimitReached?: () => boolean
+	readonly onSpendRefused?: () => void
 	readonly receipts: ReturnType<typeof makeDeepSeekReceipts>
 }) => {
 	const { session: session_id, turn, provider, model, active, receipts } = options
+	const pricing = options.pricing ?? providerModelPrice(provider, model)
+	const pricing_json = JSON.stringify(pricing)
 	const receiptOf = (
 		request_id: string,
 		dispatched: boolean,
@@ -150,22 +155,31 @@ export const modelRequestsForTurn = (options: {
 			return { session_id, request_id, ...cancelledRequest, close_unadmitted: true }
 		}
 		const cacheWrite = usage?.cacheWriteTokens ?? 0
+		const counts =
+			usage === undefined
+				? undefined
+				: {
+						...emptyTokenCounts,
+						input_tokens: usage.inputTokens,
+						output_tokens: usage.outputTokens,
+						cache_read_input_tokens: usage.cacheReadTokens ?? 0,
+						cache_creation_input_tokens: cacheWrite,
+						cache_creation_5m_input_tokens: cacheWrite,
+					}
 		return {
 			session_id,
 			request_id,
-			usage_known: usage !== undefined,
-			...emptyTokenCounts,
-			input_tokens: usage?.inputTokens ?? 0,
-			output_tokens: usage?.outputTokens ?? 0,
-			cache_read_input_tokens: usage?.cacheReadTokens ?? 0,
-			cache_creation_input_tokens: cacheWrite,
-			cache_creation_5m_input_tokens: cacheWrite,
-			cost: cost === undefined ? { type: "unknown", micro_usd: null } : providerReportedCost(cost),
+			usage_known: counts !== undefined,
+			...(counts ?? emptyTokenCounts),
+			cost:
+				counts !== undefined && cost !== undefined
+					? providerReportedCost(cost)
+					: modelRequestCost(pricing, counts),
 		}
 	}
-	let accountingFailed = false
+	let meteringFailure: "budget" | "accounting" | undefined
 	const failed = (error: unknown) => {
-		accountingFailed = true
+		meteringFailure = "accounting"
 		throw error
 	}
 
@@ -197,12 +211,15 @@ export const modelRequestsForTurn = (options: {
 		}
 		const check = (signal?: AbortSignal | null) => {
 			signal?.throwIfAborted()
-			if (!open || !active() || accountingFailed) {
+			if (!open || !active() || meteringFailure === "accounting") {
 				throw new Error("The provider request could not be admitted for this turn.")
 			}
 		}
 		const dispatch: DeepSeekRequestObserver["dispatch"] = async (send, signal) => {
 			check(signal)
+			if (meteringFailure === "budget") {
+				return modelSpendRefusalResponse()
+			}
 			// An adapter retry is a distinct HTTP attempt. Close the earlier receipt first.
 			await settle()
 			check(signal)
@@ -212,13 +229,23 @@ export const modelRequestsForTurn = (options: {
 			const request_id = crypto.randomUUID()
 			const request: Attempt = {
 				id: request_id,
-				admission: receipts
-					.begin({ session_id, request_id, turn, provider, model, pricing_json })
-					.catch(failed),
+				admission: receipts.begin({ session_id, request_id, turn, provider, model, pricing_json }),
 				dispatched: false,
 			}
 			attempt = request
-			await request.admission
+			try {
+				await request.admission
+			} catch (error) {
+				if (isModelSpendRefused(error)) {
+					meteringFailure = "budget"
+					options.onSpendRefused?.()
+					attempt = undefined
+					await receipts.recover().catch(() => undefined)
+					return modelSpendRefusalResponse()
+				}
+				meteringFailure = "accounting"
+				throw error
+			}
 			check(signal)
 			await receipts.beforeDispatch(session_id, request_id)
 			check(signal)

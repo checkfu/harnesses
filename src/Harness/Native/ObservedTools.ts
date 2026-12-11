@@ -225,3 +225,148 @@ export const createObservedToolLedger = (
 }
 
 export const isValidObservedToolEvent = Schema.is(ToolEvent)
+
+const isObservedToolLedgerSnapshot = Schema.is(ObservedToolLedgerSnapshot)
+const OBSERVED_TOOLS_KEY_PREFIX = "native-observed-tools:"
+const observedToolsKey = (operationId: string) => `${OBSERVED_TOOLS_KEY_PREFIX}${operationId}`
+
+export const NATIVE_OBSERVED_TASK_ID_START = 100_001
+
+export interface ObservedToolsStorage {
+	readonly kv: {
+		readonly get: <Value = unknown>(key: string) => Value | undefined
+		readonly put: (key: string, value: unknown) => void
+		readonly delete?: (key: string) => boolean
+	}
+}
+
+interface ObservedToolEntry {
+	readonly rawId: string
+	readonly name: string
+	readonly input: Schema.JsonObject
+	readonly output: string
+	readonly isError: boolean
+	readonly truncated?: true
+}
+
+export interface ObservedToolTracker {
+	readonly ensure: (operationId: string, turn: number) => ObservedToolLedger
+	readonly record: (operationId: string, turn: number, entry: ObservedToolEntry) => boolean
+	readonly hasRecorded: (operationId: string) => boolean
+	readonly flush: (
+		operationId: string,
+		options?: {
+			readonly crashed?: boolean
+			readonly keep?: boolean
+			readonly mcpToolOf?: McpToolOf
+		},
+	) => ReadonlyArray<ToolEventType>
+	readonly flushField: (
+		operationId: string,
+		options?: {
+			readonly crashed?: boolean
+			readonly keep?: boolean
+			readonly mcpToolOf?: McpToolOf
+		},
+	) => { readonly tool_events?: Array<ToolEventType> }
+	readonly clear: (operationId: string) => void
+}
+
+export const openObservedTools = (
+	storage: ObservedToolsStorage,
+	options?: {
+		readonly limit?: number
+		readonly startTaskId?: number
+	},
+): ObservedToolTracker => {
+	const limit = options?.limit ?? MAX_TOOL_CALLS_PER_TURN
+	const startTaskId = options?.startTaskId ?? NATIVE_OBSERVED_TASK_ID_START
+	const ledgers = new Map<string, ObservedToolLedger>()
+
+	const readSnapshot = (operationId: string): ObservedToolLedgerSnapshot | undefined => {
+		const stored = storage.kv.get<unknown>(observedToolsKey(operationId))
+		return isObservedToolLedgerSnapshot(stored) ? stored : undefined
+	}
+
+	const clearStored = (operationId: string) => {
+		const key = observedToolsKey(operationId)
+		if (storage.kv.delete !== undefined) {
+			storage.kv.delete(key)
+		} else {
+			storage.kv.put(key, undefined)
+		}
+	}
+
+	const ensure = (operationId: string, turn: number): ObservedToolLedger => {
+		const existing = ledgers.get(operationId)
+		if (existing !== undefined) return existing
+		const snapshot = readSnapshot(operationId)
+		const restored = snapshot !== undefined && snapshot.turn === turn ? snapshot : undefined
+		const created = createObservedToolLedger(turn, restored, limit, startTaskId)
+		ledgers.set(operationId, created)
+		return created
+	}
+
+	const loadExisting = (operationId: string): ObservedToolLedger | undefined => {
+		const existing = ledgers.get(operationId)
+		if (existing !== undefined) return existing
+		const snapshot = readSnapshot(operationId)
+		if (snapshot === undefined) return undefined
+		const restored = createObservedToolLedger(snapshot.turn, snapshot, limit, startTaskId)
+		ledgers.set(operationId, restored)
+		return restored
+	}
+
+	const flush: ObservedToolTracker["flush"] = (operationId, flushOptions = {}) => {
+		const ledger = loadExisting(operationId)
+		const events =
+			ledger?.flush({
+				...(flushOptions.crashed === undefined ? {} : { crashed: flushOptions.crashed }),
+				...(flushOptions.mcpToolOf === undefined ? {} : { mcpToolOf: flushOptions.mcpToolOf }),
+			}) ?? []
+		if (flushOptions.keep !== true) {
+			ledgers.delete(operationId)
+			clearStored(operationId)
+		}
+		return events
+	}
+
+	return {
+		ensure,
+		record: (operationId, turn, entry) => {
+			const ledger = ensure(operationId, turn)
+			if (ledger.toolUseIdOf(entry.rawId) !== undefined) {
+				return false
+			}
+			const admitted = ledger.recordStart({
+				rawId: entry.rawId,
+				name: entry.name,
+				input: entry.input,
+			})
+			if (!admitted.allowed) {
+				return false
+			}
+			ledger.recordResult({
+				rawId: entry.rawId,
+				text: entry.output,
+				isError: entry.isError,
+				...(entry.truncated === true ? { truncated: true as const } : {}),
+			})
+			storage.kv.put(observedToolsKey(operationId), ledger.snapshot())
+			return true
+		},
+		hasRecorded: (operationId) => {
+			const ledger = loadExisting(operationId)
+			return ledger !== undefined && ledger.snapshot().records.length > 0
+		},
+		flush,
+		flushField: (operationId, flushOptions) => {
+			const events = flush(operationId, flushOptions)
+			return events.length === 0 ? {} : { tool_events: [...events] }
+		},
+		clear: (operationId) => {
+			ledgers.delete(operationId)
+			clearStored(operationId)
+		},
+	}
+}

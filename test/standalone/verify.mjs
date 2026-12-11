@@ -373,7 +373,12 @@ try {
 	const versionedRequests = async (name = "custom-v2") =>
 		(await worker.dispatchFetch(`http://standalone.test/${name}/custom-protocol-requests`)).json()
 	const unavailable = resolveCustomHarnessCapabilities(2, { versions: [1] }, turn.modelId)
-	assert.deepEqual(unavailable, { version: null, reasoningText: false, images: false })
+	assert.deepEqual(unavailable, {
+		version: null,
+		reasoningText: false,
+		images: false,
+		toolHistory: false,
+	})
 	const unavailablePath = "/custom-v2-unavailable"
 	const refusedProtocol = await post(worker, unavailablePath, turn)
 	assert.equal(refusedProtocol.ok, false, JSON.stringify(refusedProtocol))

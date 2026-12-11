@@ -1,9 +1,8 @@
 import type { AgentEffort } from "../../Protocol/ModelEffort.ts"
+import type { VendorHarness } from "../../Protocol/Native.ts"
 import {
 	ANTIGRAVITY_NATIVE_TOOL_NAMES,
-	ANTIGRAVITY_WEB_SEARCH_TOOL_NAMES,
 	GROK_NATIVE_TOOL_NAMES,
-	GROK_WEB_SEARCH_TOOL_NAMES,
 } from "../../Protocol/NativeToolAllowlists.ts"
 import type { ProviderTransport } from "../ProviderTransport.ts"
 import * as Schema from "effect/Schema"
@@ -13,6 +12,8 @@ import { readNativeBody } from "./NativeBody.ts"
 import { rejectMissingNativeImages } from "./NativeImages.ts"
 import { makeNativeDispatch } from "./NativeModel.ts"
 import type { NativeModelScope } from "./NativeModel.ts"
+import { NATIVE_HARNESS_SPECS, resolveNativeChatHarness } from "./NativeSpecs.ts"
+import type { NativeChatAllowlist } from "./NativeSpecs.ts"
 
 export interface NativeChatBinding extends ProviderTransport {
 	readonly format: "chat-completions"
@@ -38,34 +39,19 @@ const decode = Schema.decodeUnknownSync(
 
 export { ANTIGRAVITY_NATIVE_TOOL_NAMES, GROK_NATIVE_TOOL_NAMES }
 
-const isAllowedGrokChatTool = (
+const isAllowedNativeChatTool = (
 	name: string,
 	scope: Pick<
 		NativeModelScope,
 		"names" | "allowNativeTools" | "allowWebSearch" | "disabledNativeTools"
 	>,
+	allowlist: NativeChatAllowlist,
 ): boolean => {
 	if (scope.names.has(name)) return true
 	if (scope.allowNativeTools !== true) return false
 	if (scope.disabledNativeTools?.has(name) === true) return false
-	if (name.startsWith("checkfu__")) return true
-	if (GROK_NATIVE_TOOL_NAMES.has(name)) return true
-	return scope.allowWebSearch === true && GROK_WEB_SEARCH_TOOL_NAMES.has(name)
-}
-
-const isAllowedAntigravityChatTool = (
-	name: string,
-	scope: Pick<
-		NativeModelScope,
-		"names" | "allowNativeTools" | "allowWebSearch" | "disabledNativeTools"
-	>,
-): boolean => {
-	if (scope.names.has(name)) return true
-	if (scope.allowNativeTools !== true) return false
-	if (scope.disabledNativeTools?.has(name) === true) return false
-	if (name.startsWith("mcp_checkfu_") || name.startsWith("mcp__checkfu__")) return true
-	if (ANTIGRAVITY_NATIVE_TOOL_NAMES.has(name)) return true
-	return scope.allowWebSearch === true && ANTIGRAVITY_WEB_SEARCH_TOOL_NAMES.has(name)
+	if (allowlist.nativeTools.has(name)) return true
+	return scope.allowWebSearch === true && allowlist.webSearchTools.has(name)
 }
 
 const validateChatTool = (
@@ -208,11 +194,12 @@ const chatReasoning = (binding: NativeChatBinding, effort: AgentEffort | undefin
 export const makeNativeChat = (
 	binding: NativeChatBinding,
 	scope: NativeModelScope,
-	harness: boolean | "grok-build" | "antigravity",
+	harness: boolean | VendorHarness | undefined,
 	effort?: AgentEffort,
 ) => {
-	const grokBuild = harness === true || harness === "grok-build"
-	const antigravity = harness === "antigravity"
+	const chatHarness = resolveNativeChatHarness(harness)
+	const allowlist =
+		chatHarness === undefined ? undefined : NATIVE_HARNESS_SPECS[chatHarness].chatAllowlist
 	const dispatch = makeNativeDispatch(binding.provider, scope)
 	return async (request: Request): Promise<Response> => {
 		const signal = AbortSignal.any([request.signal, scope.signal])
@@ -226,7 +213,11 @@ export const makeNativeChat = (
 			return new Response(null, { status: 403 })
 		}
 		const utility = tools?.length === 1 ? tools[0]?.["function"] : undefined
-		if (grokBuild && isObject(utility) && utility["name"] === "session_title") {
+		if (
+			allowlist?.synthesizesSessionTitle === true &&
+			isObject(utility) &&
+			utility["name"] === "session_title"
+		) {
 			// Grok titles its transient conversation independently of the user turn.
 			return scope.active() && !signal.aborted
 				? sessionTitleReply(model)
@@ -247,11 +238,9 @@ export const makeNativeChat = (
 				tool["type"] !== "function" ||
 				!isObject(fn) ||
 				typeof fn["name"] !== "string" ||
-				!(grokBuild
-					? isAllowedGrokChatTool(fn["name"], scope)
-					: antigravity
-						? isAllowedAntigravityChatTool(fn["name"], scope)
-						: scope.names.has(fn["name"])) ||
+				!(allowlist !== undefined
+					? isAllowedNativeChatTool(fn["name"], scope, allowlist)
+					: scope.names.has(fn["name"])) ||
 				!isObject(fn["parameters"])
 			)
 				return false

@@ -156,6 +156,14 @@ export const withProviderStatus = (message: AssistantMessage, status: number): v
 	})
 }
 
+export const withProviderFailure = (message: AssistantMessage, failure: ProviderFailure): void => {
+	appendAssistantMessageDiagnostic(message, {
+		type: PROVIDER_FAILURE_DIAGNOSTIC,
+		timestamp: Date.now(),
+		details: { ...failure },
+	})
+}
+
 const diagnosticDetails = (message: AssistantMessage, type: string) =>
 	message.diagnostics?.findLast((diagnostic) => diagnostic.type === type)?.details
 

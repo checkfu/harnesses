@@ -15,6 +15,7 @@ import {
 	modelRequestCost,
 	modelSpendRefusalResponse,
 	providerModelPrice,
+	rejectedCredentialResponse,
 	stoppedAfterProviderRefusal,
 } from "./ProviderModelUsage.ts"
 import type { ProviderTokenCounts } from "./ProviderModelUsage.ts"
@@ -78,8 +79,10 @@ export const openCodeRequestUsage = (options: {
 	}
 	let inFlight = false
 	let failedSegment:
-		| { readonly message: string; readonly kind: "budget" | "accounting" }
+		| { readonly message: string; readonly kind: "budget" | "accounting" | "credential" }
 		| undefined
+	const credentialRejectedOf = (message: string) =>
+		failedSegment?.message === message && failedSegment.kind === "credential"
 	const scheduleRecovery = async () => {
 		try {
 			await options.scheduleRecovery()
@@ -98,6 +101,7 @@ export const openCodeRequestUsage = (options: {
 	return {
 		recover,
 		endingOf,
+		credentialRejectedOf,
 		mark: (
 			request: SessionRequest,
 			boundary: string | undefined,
@@ -187,6 +191,9 @@ export const openCodeRequestUsage = (options: {
 			const previousFailure = failedSegment?.message === message ? failedSegment.kind : undefined
 			if (previousFailure === "budget") {
 				return modelSpendRefusalResponse()
+			}
+			if (previousFailure === "credential") {
+				return rejectedCredentialResponse()
 			}
 			if (inFlight || previousFailure !== undefined) {
 				throw new Error("OpenCode could not account for another request in this turn segment.")
@@ -284,6 +291,12 @@ export const openCodeRequestUsage = (options: {
 				}
 				dispatched = true
 				const upstream = await (dispatch?.fetch ?? fetch)(upstreamRequest)
+				if (upstream.status === 401) {
+					failedSegment = { message, kind: "credential" }
+					void upstream.body?.cancel().catch(() => undefined)
+					await settle()
+					return rejectedCredentialResponse()
+				}
 				if (
 					!upstream.ok ||
 					upstream.body === null ||
