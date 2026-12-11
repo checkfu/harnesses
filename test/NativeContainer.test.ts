@@ -847,3 +847,112 @@ it("strips readOnlyHint for older containers and collapses batched tool_calls fo
 		arguments: { order: 1 },
 	})
 })
+
+it("handles worker-first skew against a legacy container without step-reattach and aborts on mid-reattach cancellation", async () => {
+	const stepId = crypto.randomUUID()
+	// Legacy container advertises protocol [1, 1] and step-receipts, but NOT step-reattach.
+	const seenRequests: Array<{
+		readonly method: string
+		readonly url: string
+		readonly stepIdHeader: string | null
+	}> = []
+	const legacyOrigin = await listen(
+		createServer((incoming, outgoing) => {
+			if (incoming.headers.authorization !== authorization) {
+				outgoing.writeHead(401).end()
+				return
+			}
+			const url = incoming.url ?? "/"
+			seenRequests.push({
+				method: incoming.method ?? "GET",
+				url,
+				stepIdHeader:
+					typeof incoming.headers[NATIVE_STEP_ID_HEADER] === "string"
+						? incoming.headers[NATIVE_STEP_ID_HEADER]
+						: null,
+			})
+			if (incoming.method === "GET" && url === "/capabilities") {
+				outgoing
+					.writeHead(200, { "content-type": "application/json" })
+					.end(JSON.stringify({ protocol: [1, 1], features: [NATIVE_STEP_RECEIPTS] }))
+				return
+			}
+			if (incoming.method === "POST" && url === "/step") {
+				incoming.resume()
+				outgoing
+					.writeHead(200, { "content-type": "application/json" })
+					.end(JSON.stringify({ ...reply, protocol: 1 }))
+				return
+			}
+			outgoing.writeHead(404).end()
+		}),
+	)
+	const legacyWorker = await makeWorker(legacyOrigin)
+	expect(await run(legacyWorker.native.step({ ...request, [nativeStepId]: stepId }))).toEqual(reply)
+	expect(await run(legacyWorker.native.reattach(stepId, request))).toBe("missing")
+	expect(seenRequests).toEqual([
+		{ method: "GET", url: "/capabilities", stepIdHeader: null },
+		{ method: "POST", url: "/step", stepIdHeader: null },
+	])
+
+	// Mid-reattach cancellation sends POST /abort?stepId=... and destroys the container cleanly.
+	const abortEvents: Array<string> = []
+	const pollStarted = Promise.withResolvers<void>()
+	const storage = new Map<string, string>([["native-machine-token", controlToken]])
+	let running = true
+	const container = {
+		get running() {
+			return running
+		},
+		start: vi.fn(),
+		interceptAllOutboundHttp: async () => {},
+		setInactivityTimeout: async () => {},
+		destroy: async () => {
+			abortEvents.push("destroy")
+			running = false
+		},
+		getTcpPort: () => ({
+			fetch: async (url: string, init?: RequestInit) => {
+				const method = init?.method ?? "GET"
+				abortEvents.push(`${method} ${url}`)
+				if (url.endsWith("/capabilities")) {
+					return Response.json({ protocol: [1, 1], features: [NATIVE_STEP_REATTACH] })
+				}
+				if (url.includes("/abort")) {
+					return new Response(null, { status: 204 })
+				}
+				pollStarted.resolve()
+				return await new Promise<Response>((_, reject) => {
+					const sig = init?.signal as AbortSignal | undefined
+					sig?.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+				})
+			},
+		}),
+	}
+	const adapter = makeCloudflareNativeContainer({
+		storage: {
+			kv: {
+				get: (key: string) => storage.get(key),
+				put: (key: string, value: string) => storage.set(key, value),
+				delete: (key: string) => storage.delete(key),
+			},
+		},
+		container,
+		egress: {},
+	} as unknown as Parameters<typeof makeCloudflareNativeContainer>[0])
+	const cancelController = new AbortController()
+	const reattachPromise = adapter.reattach(
+		stepId,
+		request,
+		cancelController.signal as unknown as Parameters<typeof adapter.reattach>[2],
+	)
+	await pollStarted.promise
+	cancelController.abort()
+	await expect(reattachPromise).rejects.toThrow()
+	expect(abortEvents).toEqual([
+		"GET http://engine/capabilities",
+		`GET http://engine/step/${stepId}?wait_ms=60000`,
+		`POST http://engine/abort?stepId=${stepId}`,
+		"destroy",
+	])
+})

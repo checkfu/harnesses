@@ -73,6 +73,8 @@ export interface NativeModelScope {
 	readonly signal: AbortSignal
 	readonly record: ModelUsageRecorder
 	readonly checkpoint: (receipt: SettleUsageInput) => Promise<void>
+	readonly isModelDispatchBlocked?: (digest: string | undefined) => boolean
+	readonly beforeModelDispatch?: (digest: string | undefined) => Promise<void>
 	readonly onDispatch?: (toolResultId: string | undefined) => void
 	readonly onDispatchIds?: (toolResultIds: ReadonlyArray<string>) => void
 	readonly observed: (usage: Pick<SettleUsageInput, "input_tokens" | "output_tokens">) => void
@@ -821,8 +823,28 @@ const observePreview = (scope: NativeModelScope, active: () => boolean) => {
 	}
 }
 
+const digestEncoder = new TextEncoder()
+
+export const modelRequestDigest = async (bodyJson: string): Promise<string> => {
+	const digest = await crypto.subtle.digest("SHA-256", digestEncoder.encode(bodyJson))
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+
+const modelRequestAlreadyDispatchedResponse = () =>
+	Response.json(
+		{
+			type: "error",
+			error: {
+				type: "invalid_request_error",
+				message: "The model request was already dispatched before eviction.",
+			},
+		},
+		{ status: 409, headers: { "x-should-retry": "false" } },
+	)
+
 interface NativeDispatch {
 	readonly signal: AbortSignal
+	readonly requestDigest?: string
 	readonly fetchUpstream: () => Promise<Response>
 	readonly stream: (
 		body: ReadableStream<Uint8Array>,
@@ -855,7 +877,12 @@ export const makeNativeDispatch = (
 		}
 		return active() && !signal.aborted
 	}
-	return async ({ signal, fetchUpstream, stream }: NativeDispatch): Promise<Response> => {
+	return async ({
+		signal,
+		requestDigest,
+		fetchUpstream,
+		stream,
+	}: NativeDispatch): Promise<Response> => {
 		const toolResultId =
 			typeof scope.latestToolResultId === "function"
 				? scope.latestToolResultId()
@@ -868,6 +895,9 @@ export const makeNativeDispatch = (
 					: [toolResultId]
 		if (!active()) {
 			return new Response(null, { status: 403 })
+		}
+		if (scope.isModelDispatchBlocked?.(requestDigest) === true) {
+			return modelRequestAlreadyDispatchedResponse()
 		}
 		if (inFlight && scope.allowNativeTools === true) {
 			if (!(await waitForTurn(signal))) {
@@ -966,6 +996,11 @@ export const makeNativeDispatch = (
 				await settle()
 				return new Response(null, { status: 403 })
 			}
+			await scope.beforeModelDispatch?.(requestDigest)
+			if (!active() || signal.aborted) {
+				await settle()
+				return new Response(null, { status: 403 })
+			}
 			// A crash after this checkpoint leaves the provider's result unknown.
 			dispatched = true
 			scope.onDispatch?.(toolResultId)
@@ -1042,12 +1077,15 @@ export const makeNativeModel = (binding: NativeModelBinding, scope: NativeModelS
 				headers.set("anthropic-beta", "mid-conversation-output-config-2026-07-01")
 			}
 		}
+		const bodyJson = JSON.stringify({ ...body, model: binding.model })
+		const requestDigest = await modelRequestDigest(bodyJson)
 		return dispatch({
 			signal,
+			requestDigest,
 			fetchUpstream: () =>
 				(binding.fetch ?? fetch)(binding.endpoint, {
 					method: "POST",
-					body: JSON.stringify({ ...body, model: binding.model }),
+					body: bodyJson,
 					headers,
 					signal,
 					redirect: "manual",
