@@ -182,6 +182,9 @@ export const makeManagedToolHost = (options: {
 					description: tool.description,
 					parameters: parametersOf(tool.parameters),
 					...(readOnlyHint ? { readOnlyHint: true } : {}),
+					...(tool.permission === "allow" && tool.annotations?.destructive !== true
+						? { parallel: true as const }
+						: {}),
 					...(tool.outputSchema === undefined
 						? {}
 						: {
