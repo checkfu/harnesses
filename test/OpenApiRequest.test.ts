@@ -92,6 +92,27 @@ describe("OpenAPI query fields", () => {
 	)
 
 	it.each([
+		{ schema: { type: "integer", const: 10 }, kept: 10, wrong: [11, "10", [10]] },
+		{ schema: { type: "boolean", const: false }, kept: false, wrong: [true, "false"] },
+		{ schema: { type: "integer", enum: [10] }, kept: 10, wrong: [11, "10"] },
+	])(
+		"keeps a fixed number or boolean query at its declared value (%j)",
+		async ({ schema, kept, wrong }) => {
+			const defined = search({ limit: schema, filter })
+			const send = (query: Schema.JsonObject) =>
+				Effect.runPromise(buildRequest(defined, { query }, base))
+			const request = await send({ limit: kept })
+			expect(new URL(request.url).searchParams.getAll("limit")).toEqual([String(kept)])
+			for (const value of wrong) {
+				await expect(send({ limit: value })).rejects.toMatchObject({
+					reason: "invalid_arguments",
+					parameter: "limit",
+				})
+			}
+		},
+	)
+
+	it.each([
 		{ filter: { page: "next" } },
 		{ filter: { page: "next" }, page: "current" },
 		{ filter: { region: "east" }, other: { region: "west" } },
