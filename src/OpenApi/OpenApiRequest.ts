@@ -125,6 +125,23 @@ const queryPairs = (
 const schemaChild = (value: Json, name: string): Json =>
 	isJsonObject(value) ? own(value, name) : undefined
 
+const isQueryScalar = (value: Json): value is string | number | boolean =>
+	typeof value === "string" ||
+	typeof value === "boolean" ||
+	(typeof value === "number" && Number.isFinite(value))
+
+// A query parameter whose schema allows exactly one scalar value keeps that value on the wire.
+const fixedQueryValue = (schema: Json): string | number | boolean | undefined => {
+	const constant = schemaChild(schema, "const")
+	if (isQueryScalar(constant)) {
+		return constant
+	}
+	const values = schemaChild(schema, "enum")
+	return isJsonArray(values) && values.length === 1 && isQueryScalar(values[0])
+		? values[0]
+		: undefined
+}
+
 const startsSchemaResource = (schema: Json): boolean => {
 	const id = schemaChild(schema, "$id")
 	return typeof id === "string" && id !== "" && id !== "#"
@@ -397,16 +414,8 @@ export const buildRequest = (
 		for (const spec of querySpecs) {
 			const value = own(queryArgs, spec.name)
 			if (!absent(value, spec)) {
-				const schema = schemaChild(queryProperties, spec.name)
-				const fixed = schemaChild(schema, "const")
-				const values = schemaChild(schema, "enum")
-				if (
-					(typeof fixed === "string" && value !== fixed) ||
-					(isJsonArray(values) &&
-						values.length === 1 &&
-						typeof values[0] === "string" &&
-						value !== values[0])
-				) {
+				const fixed = fixedQueryValue(schemaChild(queryProperties, spec.name))
+				if (fixed !== undefined && value !== fixed) {
 					return yield* fail(
 						"invalid_arguments",
 						`The query parameter "${spec.name}" must keep its declared value.`,
