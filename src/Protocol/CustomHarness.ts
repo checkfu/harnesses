@@ -219,19 +219,20 @@ const TokenCount = Schema.optionalKey(
 	Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(100_000_000)),
 )
 
+export const CustomHarnessUsage = Schema.Struct({
+	input_tokens: TokenCount,
+	output_tokens: TokenCount,
+	cache_read_input_tokens: TokenCount,
+	cache_creation_input_tokens: TokenCount,
+})
+export type CustomHarnessUsage = typeof CustomHarnessUsage.Type
+
 const replyFields = {
 	type: Schema.Literal("reply"),
 	text: Message,
 	truncated: Schema.optionalKey(Schema.Literal(true)),
 	stop_reason: Schema.optionalKey(Schema.Literals(["end_turn", "refusal"])),
-	usage: Schema.optionalKey(
-		Schema.Struct({
-			input_tokens: TokenCount,
-			output_tokens: TokenCount,
-			cache_read_input_tokens: TokenCount,
-			cache_creation_input_tokens: TokenCount,
-		}),
-	),
+	usage: Schema.optionalKey(CustomHarnessUsage),
 }
 const toolCallFields = {
 	type: Schema.Literal("tool_call"),

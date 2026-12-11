@@ -253,19 +253,22 @@ export const chatGatewayEffortFormat = (
 	return undefined
 }
 
+const CHAT_MAX_COMPLETION_TOKENS_PROVIDERS = new Set(["openrouter", "openai", "xai"])
+const CHAT_MAX_COMPLETION_TOKENS_ORIGINS = new Set([
+	"https://openrouter.ai",
+	"https://api.openai.com",
+	"https://api.x.ai",
+])
+
 export const chatGatewayOutputLimitField = (
 	provider: string,
 	origin: string,
-): "max_completion_tokens" | "max_tokens" | undefined => {
-	if (provider === "openrouter") {
+): "max_completion_tokens" | "max_tokens" => {
+	if (
+		CHAT_MAX_COMPLETION_TOKENS_PROVIDERS.has(provider) ||
+		CHAT_MAX_COMPLETION_TOKENS_ORIGINS.has(origin)
+	) {
 		return "max_completion_tokens"
 	}
-	if (
-		origin === "https://ai-gateway.vercel.sh" ||
-		provider === "cloudflare-ai-gateway" ||
-		provider === "cloudflare-workers-ai"
-	) {
-		return "max_tokens"
-	}
-	return undefined
+	return "max_tokens"
 }

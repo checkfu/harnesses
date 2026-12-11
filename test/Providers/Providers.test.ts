@@ -1,4 +1,5 @@
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai"
+import type * as Schema from "effect/Schema"
 import { CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL } from "@earendil-works/pi-ai/api/cloudflare-ai-binding"
 import { createModels, createProvider, hasApi } from "@earendil-works/pi-ai/models"
 import {
@@ -1680,7 +1681,7 @@ describe("harness providers runtime & wire-format hardening", () => {
 			compat: {
 				requiresReasoningContentOnAssistantMessages: true,
 				supportsStore: false,
-				supportsReasoningEffort: false,
+				supportsReasoningEffort: true,
 				maxTokensField: "max_tokens",
 			},
 		})
@@ -5759,5 +5760,233 @@ describe("harness providers custom format-compatible providers", () => {
 			{ auth: "Bearer xai-key-1", tenant: "tenant-1", hasReasoning: false },
 			{ auth: "Bearer xai-key-2", tenant: "tenant-2", hasReasoning: false },
 		])
+	})
+
+	it("captures exact outbound effort, documented clamps, and output limits across direct, OpenRouter, Cloudflare AI Gateway, and Vercel AI Gateway routes", async () => {
+		const captured: Array<{
+			readonly route: string
+			readonly url: string
+			readonly body: Schema.JsonObject
+		}> = []
+		const makeChatSse = (model: string) =>
+			[
+				`data: ${JSON.stringify({
+					id: "chatcmpl_1",
+					object: "chat.completion.chunk",
+					created: 1,
+					model,
+					choices: [
+						{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+					],
+					usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
+				})}\n\n`,
+				"data: [DONE]\n\n",
+			].join("")
+		const makeResponsesSse = (model: string) =>
+			[
+				`event: response.completed\ndata: ${JSON.stringify({
+					type: "response.completed",
+					response: {
+						id: "resp_1",
+						status: "completed",
+						model,
+						output: [
+							{
+								type: "message",
+								id: "msg_1",
+								role: "assistant",
+								status: "completed",
+								content: [{ type: "output_text", text: "ok", annotations: [] }],
+							},
+						],
+						usage: { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
+					},
+				})}\n\n`,
+			].join("")
+		const makeAnthropicSse = () =>
+			[
+				`event: message_start\ndata: ${JSON.stringify({
+					type: "message_start",
+					message: {
+						id: "msg_a1",
+						type: "message",
+						role: "assistant",
+						content: [],
+						model: "claude-sonnet-4-6",
+						stop_reason: null,
+						usage: { input_tokens: 5, output_tokens: 0 },
+					},
+				})}\n\n`,
+				`event: content_block_start\ndata: ${JSON.stringify({
+					type: "content_block_start",
+					index: 0,
+					content_block: { type: "text", text: "" },
+				})}\n\n`,
+				`event: content_block_delta\ndata: ${JSON.stringify({
+					type: "content_block_delta",
+					index: 0,
+					delta: { type: "text_delta", text: "ok" },
+				})}\n\n`,
+				`event: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\n`,
+				`event: message_delta\ndata: ${JSON.stringify({
+					type: "message_delta",
+					delta: { stop_reason: "end_turn" },
+					usage: { output_tokens: 2 },
+				})}\n\n`,
+				`event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
+			].join("")
+
+		const captureFetch =
+			(route: string, kind: "chat" | "responses" | "anthropic"): typeof fetch =>
+			async (input, init) => {
+				const url = typeof input === "string" ? input : "href" in input ? input.href : input.url
+				const body = JSON.parse(String(init?.body ?? "{}")) as Schema.JsonObject
+				captured.push({ route, url, body })
+				const sse =
+					kind === "responses"
+						? makeResponsesSse(String(body["model"] ?? ""))
+						: kind === "anthropic"
+							? makeAnthropicSse()
+							: makeChatSse(String(body["model"] ?? ""))
+				return new Response(sse, {
+					status: 200,
+					headers: { "content-type": "text/event-stream" },
+				})
+			}
+
+		const models = createProviderModels({
+			env: {
+				OPENAI_API_KEY: "openai-fixture",
+				ANTHROPIC_API_KEY: "anthropic-fixture",
+				OPENROUTER_API_KEY: "openrouter-fixture",
+				CLOUDFLARE_AI_API_KEY: "cf-gw-fixture",
+				CLOUDFLARE_ACCOUNT_ID: "acct-fixture",
+				CLOUDFLARE_GATEWAY_ID: "gw-fixture",
+				CHECKFU_PROVIDER_SECRET_VERCEL_API_KEY: "vercel-fixture",
+			},
+			customProviders: parseCustomProvidersManifest(
+				JSON.stringify({
+					vercel: {
+						name: "Vercel AI Gateway",
+						format: "openai-completions",
+						base_url: "https://ai-gateway.vercel.sh/v1",
+						api_key_env: "CHECKFU_PROVIDER_SECRET_VERCEL_API_KEY",
+						default_model: "anthropic/claude-sonnet-4.6",
+						models: {
+							"anthropic/claude-sonnet-4.6": {
+								reasoning: true,
+								max_tokens: 16_384,
+							},
+							"openai/gpt-4o-mini": {
+								reasoning: false,
+								max_tokens: 4096,
+							},
+						},
+					},
+				}),
+			),
+		})
+
+		const msg = { messages: [{ role: "user" as const, content: "ping", timestamp: 0 }] }
+
+		// 1. Direct OpenAI Responses: forwards reasoning.effort and max_output_tokens.
+		const directOpenAI = models.getModel("openai", "gpt-5.4")!
+		await models.completeSimple(directOpenAI, msg, {
+			reasoning: "high",
+			maxTokens: 12_345,
+			fetch: captureFetch("direct-openai", "responses"),
+		})
+
+		// 2. Direct Anthropic Messages: forwards effort/thinking and max_tokens.
+		const directAnthropic = models.getModel("anthropic", "claude-sonnet-4-6")!
+		await models.completeSimple(directAnthropic, msg, {
+			reasoning: "medium",
+			maxTokens: 10_000,
+			fetch: captureFetch("direct-anthropic", "anthropic"),
+		})
+
+		// 3. OpenRouter Chat Completions: forwards reasoning: { effort } and max_completion_tokens.
+		const openRouterModel = models.getModel("openrouter", "deepseek/deepseek-v4-flash")!
+		await models.completeSimple(openRouterModel, msg, {
+			reasoning: "high",
+			maxTokens: 8192,
+			fetch: captureFetch("openrouter-chat", "chat"),
+		})
+
+		// 4. Cloudflare AI Gateway /compat (delegated OpenRouter reasoning model): forwards reasoning_effort and max_tokens!
+		const cfCompatDelegated = models.getModel(
+			"cloudflare-ai-gateway",
+			"openrouter/deepseek/deepseek-v4-flash",
+		)!
+		expect(cfCompatDelegated.api).toBe("openai-completions")
+		await models.completeSimple(cfCompatDelegated, msg, {
+			reasoning: "high",
+			maxTokens: 6000,
+			fetch: captureFetch("cf-gateway-compat-delegated", "chat"),
+		})
+
+		// 5. Cloudflare AI Gateway /compat (direct catalog reasoning model with documented thinkingLevelMap clamp):
+		// workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017 clamps "medium" -> "high" and forwards reasoning_effort!
+		const cfCompatCatalog = models.getModel(
+			"cloudflare-ai-gateway",
+			"workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+		)
+		expect(cfCompatCatalog).toBeDefined()
+		await models.completeSimple(cfCompatCatalog!, msg, {
+			reasoning: "medium",
+			maxTokens: 4096,
+			fetch: captureFetch("cf-gateway-compat-catalog", "chat"),
+		})
+
+		// 6. Vercel AI Gateway (reasoning model): forwards reasoning: { effort } and max_tokens!
+		const vercelReasoning = models.getModel("vercel", "anthropic/claude-sonnet-4.6")!
+		expect(vercelReasoning.api).toBe("openai-completions")
+		expect(vercelReasoning.compat).toMatchObject({
+			thinkingFormat: "openrouter",
+			maxTokensField: "max_tokens",
+			supportsStore: false,
+		})
+		await models.completeSimple(vercelReasoning, msg, {
+			reasoning: "high",
+			maxTokens: 9000,
+			fetch: captureFetch("vercel-reasoning", "chat"),
+		})
+
+		// 7. Vercel AI Gateway (non-reasoning model): omits reasoning even when effort is requested!
+		const vercelNonReasoning = models.getModel("vercel", "openai/gpt-4o-mini")!
+		await models.completeSimple(vercelNonReasoning, msg, {
+			reasoning: "high",
+			maxTokens: 2048,
+			fetch: captureFetch("vercel-non-reasoning", "chat"),
+		})
+
+		const byRoute = new Map(captured.map((entry) => [entry.route, entry]))
+		expect(byRoute.get("direct-openai")?.body).toMatchObject({
+			reasoning: { effort: "high" },
+		})
+		expect(byRoute.get("direct-anthropic")?.body).toMatchObject({
+			max_tokens: 10_000,
+		})
+		expect(byRoute.get("openrouter-chat")?.body).toMatchObject({
+			reasoning: { effort: "high" },
+			max_completion_tokens: 8192,
+		})
+		expect(byRoute.get("cf-gateway-compat-delegated")?.body).toMatchObject({
+			reasoning_effort: "high",
+			max_tokens: 6000,
+		})
+		expect(byRoute.get("cf-gateway-compat-catalog")?.body).toMatchObject({
+			reasoning_effort: "high",
+			max_tokens: 4096,
+		})
+		expect(byRoute.get("vercel-reasoning")?.body).toMatchObject({
+			reasoning: { effort: "high" },
+			max_tokens: 9000,
+		})
+		expect(byRoute.get("vercel-non-reasoning")?.body).toMatchObject({
+			max_tokens: 2048,
+		})
+		expect(byRoute.get("vercel-non-reasoning")?.body["reasoning"]).toBeUndefined()
+		expect(byRoute.get("vercel-non-reasoning")?.body["reasoning_effort"]).toBeUndefined()
 	})
 })

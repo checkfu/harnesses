@@ -1,6 +1,11 @@
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import { DatabaseSync } from "node:sqlite"
+import type { SQLInputValue } from "node:sqlite"
 import { expect, it, vi } from "vitest"
+import { makeAlternateSession } from "../src/Harness/AlternateSession.ts"
 import { withCustomModelTool } from "../src/Harness/CustomModelTool.ts"
+import { parseCustomProvidersManifest } from "../src/Providers/Catalog.ts"
 import type { HarnessToolHost } from "../src/Harness/HarnessTools.ts"
 import type { ManagedTool } from "../src/Harness/ToolActions.ts"
 import { startScriptedMessagesServer } from "./fixtures/ScriptedMessagesServer.ts"
@@ -161,3 +166,127 @@ it.each([
 		}
 	},
 )
+
+it("enforces host spend only on host-observed checkfu_generate_text dispatches and separately labels BYOH endpoint usage", async () => {
+	const db = new DatabaseSync(":memory:")
+	const kvValues = new Map<string, unknown>()
+	const state = {
+		id: { name: "sess_00000000000000000000000000000000" },
+		storage: {
+			kv: {
+				get: <A>(key: string) => kvValues.get(key) as A | undefined,
+				put: (key: string, value: unknown) => {
+					kvValues.set(key, value)
+				},
+				delete: (key: string) => kvValues.delete(key),
+			},
+			sql: {
+				exec: (query: string, ...args: ReadonlyArray<unknown>) => {
+					const stmt = db.prepare(query)
+					const bound = args as Array<SQLInputValue>
+					return /^\s*SELECT/iu.test(query) ? stmt.all(...bound) : (stmt.run(...bound), [])
+				},
+			},
+			transactionSync: <A>(action: () => A) => action(),
+			sync: async () => {},
+			setAlarm: async () => {},
+		},
+		waitUntil: () => {},
+		abort: () => {},
+	} as unknown as Parameters<typeof makeAlternateSession>[0]["state"]
+
+	const provider = await startScriptedMessagesServer(() => ({ text: "Managed answer." }))
+	const begin = vi.fn(async () => {})
+	const settle = vi.fn(async () => {})
+	let step = 0
+	const customFetch: typeof fetch = async () => {
+		step += 1
+		if (step === 1) {
+			return Response.json({
+				version: 1,
+				type: "tool_call",
+				id: "call_managed_1",
+				name: "checkfu_generate_text",
+				arguments: { prompt: "Generate text." },
+			})
+		}
+		return Response.json({
+			version: 1,
+			type: "reply",
+			text: "Final BYOH reply.",
+			usage: { input_tokens: 9_999_999, output_tokens: 8_888_888 },
+		})
+	}
+	try {
+		const session = await Effect.runPromise(
+			makeAlternateSession({
+				state,
+				workspace: () => ({
+					enter: async () => true,
+					declarations: async () => [],
+					call: async () => ({ content: [{ type: "text" as const, text: "" }], isError: false }),
+					saveToolResultFiles: async () => true,
+				}),
+				providerConfig: {
+					env: { CHECKFU_PROVIDER_SECRET_UNPRICED_KEY: "fixture" },
+					baseUrlOverrides: { unpriced: provider.baseUrl },
+					customProviders: parseCustomProvidersManifest(
+						JSON.stringify({
+							unpriced: {
+								name: "Unpriced",
+								format: "anthropic-messages",
+								base_url: "https://unpriced.example/v1",
+								api_key_env: "CHECKFU_PROVIDER_SECRET_UNPRICED_KEY",
+								default_model: "custom-model",
+								models: { "custom-model": { max_tokens: 4096 } },
+							},
+						}),
+					),
+				},
+				usage: { begin, settle },
+				custom: {
+					endpoint: "https://byoh.example/step",
+					token: "byoh-token",
+					fetch: customFetch,
+				},
+			}),
+		)
+		const outcome = await Effect.runPromise(
+			session.runTurn({
+				harness: "custom",
+				operationId: "turn:1",
+				turn: 1,
+				provider: "custom",
+				modelId: "checkfu/unpriced/custom-model",
+				system: null,
+				text: "Run managed tool then reply.",
+				unpublishedOperationIds: [],
+			}),
+		)
+		expect(outcome).toMatchObject({
+			ok: true,
+			reply: {
+				text: "Final BYOH reply.",
+				endpoint_reported_usage: {
+					input_tokens: 9_999_999,
+					output_tokens: 8_888_888,
+				},
+			},
+		})
+		// Host spend enforcement saw ONLY the single host-observed checkfu_generate_text call,
+		// never inflated by the endpoint's self-reported 9,999,999 tokens, and preserved unpriced handling!
+		expect(begin).toHaveBeenCalledTimes(1)
+		expect(settle).toHaveBeenCalledTimes(1)
+		expect(settle).toHaveBeenCalledWith(
+			expect.objectContaining({
+				usage_known: true,
+				input_tokens: 19,
+				output_tokens: 7,
+				cost: expect.objectContaining({ type: "unknown", micro_usd: null }),
+			}),
+		)
+	} finally {
+		await provider.close()
+		db.close()
+	}
+})

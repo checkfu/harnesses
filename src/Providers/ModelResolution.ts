@@ -36,6 +36,22 @@ const resolvedPlanWireFormat = (plan: ResolvedProviderModelPlan): WireFormat | u
 	return "openai-completions"
 }
 
+const VERCEL_AI_GATEWAY_ORIGIN = "https://ai-gateway.vercel.sh"
+
+const isVercelAiGatewaySpec = (spec: ProviderSpec): boolean => {
+	if (spec.id === "vercel-ai-gateway") {
+		return true
+	}
+	if (spec.baseUrl === undefined) {
+		return false
+	}
+	try {
+		return new URL(spec.baseUrl).origin === VERCEL_AI_GATEWAY_ORIGIN
+	} catch {
+		return false
+	}
+}
+
 const resolveUncheckedProviderModelPlan = (
 	spec: ProviderSpec,
 	modelId: string,
@@ -74,7 +90,9 @@ const resolveUncheckedProviderModelPlan = (
 					: "gateway-compat"
 			: spec.auth.kind === "cloudflare_workers_ai"
 				? "workers-ai"
-				: "default"
+				: isVercelAiGatewaySpec(spec) && spec.defaultFormat === "openai-completions"
+					? "vercel-ai-gateway"
+					: "default"
 	return resolveDeclaredOrUnlisted(
 		spec,
 		modelId,

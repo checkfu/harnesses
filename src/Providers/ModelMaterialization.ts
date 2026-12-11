@@ -24,7 +24,15 @@ export const isWireFormatModel = (model: Model<Api>): model is Model<WireFormat>
 
 const GATEWAY_COMPAT_DEFAULTS: OpenAICompletionsCompat = {
 	supportsStore: false,
-	supportsReasoningEffort: false,
+	supportsReasoningEffort: true,
+	maxTokensField: "max_tokens",
+	supportsLongCacheRetention: false,
+	sendSessionAffinityHeaders: true,
+}
+
+const VERCEL_AI_GATEWAY_COMPAT_DEFAULTS: OpenAICompletionsCompat = {
+	thinkingFormat: "openrouter",
+	supportsStore: false,
 	maxTokensField: "max_tokens",
 	supportsLongCacheRetention: false,
 	sendSessionAffinityHeaders: true,
@@ -35,7 +43,7 @@ const GATEWAY_COMPAT_DEFAULTS: OpenAICompletionsCompat = {
  * downstream model-intrinsic conversation/replay requirements (such as
  * `requiresReasoningContentOnAssistantMessages` on DeepSeek models).
  */
-const mergeGatewayCompat = (
+export const mergeGatewayCompat = (
 	baseCompat: OpenAICompletionsCompat | undefined,
 ): OpenAICompletionsCompat => {
 	if (baseCompat === undefined) {
@@ -171,10 +179,8 @@ export const materializeModelPlan = (
 			})
 		}
 		if (plan.route === "gateway-compat") {
-			// Direct Gateway catalog hits (plan.entry.id === plan.wireModelId) already carry
-			// exact Gateway compat; delegated Workers AI / OpenRouter entries on Gateway /compat
-			// overlay Gateway's request settings while preserving model replay requirements.
-			const useGatewayCompatDefaults = plan.entry.id !== plan.wireModelId
+			// Apply Gateway /compat request settings (including reasoning_effort forwarding)
+			// while preserving downstream model replay requirements.
 			const baseCompat =
 				plan.entry.api === "openai-completions"
 					? getIndexedOpenAICompletionsCompat(plan.entry.compatIndex)
@@ -185,9 +191,7 @@ export const materializeModelPlan = (
 				baseUrl,
 				formatOverride: "openai-completions",
 				...freeCostOverride,
-				...(useGatewayCompatDefaults
-					? { openAICompletionsCompatOverride: mergeGatewayCompat(baseCompat) }
-					: {}),
+				openAICompletionsCompatOverride: mergeGatewayCompat(baseCompat),
 			})
 		}
 		return hydrateIndexedModel(plan.entry, {
@@ -240,7 +244,9 @@ export const materializeModelPlan = (
 				? openRouterCompletionsCompat(plan.wireModelId)
 				: plan.route === "gateway-compat"
 					? GATEWAY_COMPAT_DEFAULTS
-					: undefined
+					: plan.route === "vercel-ai-gateway"
+						? VERCEL_AI_GATEWAY_COMPAT_DEFAULTS
+						: undefined
 		return buildSynthesizedModel(
 			targetFormat,
 			{
@@ -295,7 +301,9 @@ export const materializeModelPlan = (
 				? { ...GATEWAY_COMPAT_DEFAULTS, ...plan.defaults.openAICompletionsCompat }
 				: plan.route === "workers-ai"
 					? { ...WORKERS_AI_COMPAT_DEFAULTS, ...plan.defaults.openAICompletionsCompat }
-					: plan.defaults.openAICompletionsCompat
+					: plan.route === "vercel-ai-gateway"
+						? { ...VERCEL_AI_GATEWAY_COMPAT_DEFAULTS, ...plan.defaults.openAICompletionsCompat }
+						: plan.defaults.openAICompletionsCompat
 
 	return buildSynthesizedModel(
 		plan.format,

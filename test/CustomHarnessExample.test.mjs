@@ -363,7 +363,7 @@ const measured = {
 const counted = { input_tokens: 10, output_tokens: 3, cache_read_input_tokens: 2 }
 
 it.each([
-	["measured", measured, counted],
+	["measured", measured, { ...counted, endpoint_reported_usage: counted }],
 	["missing", undefined, { input_tokens: 0, output_tokens: 0 }],
 ])(
 	"preserves %s terminal token usage through the driver and replay",

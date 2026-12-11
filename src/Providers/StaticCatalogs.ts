@@ -1,14 +1,18 @@
 import type { Api, Model } from "@earendil-works/pi-ai"
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models"
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models"
-import { hydrateIndexedModel } from "./CatalogCapabilities.ts"
+import { getIndexedOpenAICompletionsCompat, hydrateIndexedModel } from "./CatalogCapabilities.ts"
 import {
 	getCloudflareAiGatewayCatalogIndex,
 	getCloudflareWorkersAiCatalogIndex,
 	getOpenRouterCatalogIndex,
 } from "./CatalogIndex.ts"
 import { parsePinnedProviderBaseUrl } from "./Fetch.ts"
-import { isWireFormatModel, synthesizeProviderModel } from "./ModelMaterialization.ts"
+import {
+	isWireFormatModel,
+	mergeGatewayCompat,
+	synthesizeProviderModel,
+} from "./ModelMaterialization.ts"
 import { BUILTIN_PROVIDERS } from "./Providers.ts"
 import { resolveCloudflareGatewayTransport, resolveRouteBaseUrl } from "./RuntimeEndpoints.ts"
 import { DEFAULT_MIN_CONTEXT_WINDOW } from "./Types.ts"
@@ -103,7 +107,19 @@ const staticModelsForProvider = (
 					: entry.api === "openai-responses"
 						? `${transportRoot}/openai`
 						: `${transportRoot}/compat`
-			pushUnique(hydrateIndexedModel(entry, { provider: spec.id, baseUrl }))
+			pushUnique(
+				hydrateIndexedModel(entry, {
+					provider: spec.id,
+					baseUrl,
+					...(entry.api === "openai-completions"
+						? {
+								openAICompletionsCompatOverride: mergeGatewayCompat(
+									getIndexedOpenAICompletionsCompat(entry.compatIndex),
+								),
+							}
+						: {}),
+				}),
+			)
 		}
 	} else if (spec.id === "cloudflare-workers-ai") {
 		for (const entry of getCloudflareWorkersAiCatalogIndex().values()) {
