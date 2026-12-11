@@ -11,7 +11,7 @@ import {
 	hostNoteReply,
 	hostNoteResult,
 } from "../../test/standalone/conformance/host-tool-result.ts"
-import { runCodexStep } from "../src/Codex.ts"
+import { codexEffort, runCodexStep } from "../src/Codex.ts"
 import type { CodexStepRequest } from "../src/Codex.ts"
 import {
 	assertNoAmbientDiscovery,
@@ -381,6 +381,45 @@ await it(
 			await new Promise<void>((resolve) => ambient.close(() => resolve()))
 			await provider.close()
 			await rm(fixture, { recursive: true, force: true })
+		}
+	},
+)
+
+await it(
+	"clamps max effort to xhigh before dispatching a Codex turn",
+	{ timeout: 60_000 },
+	async () => {
+		assert.equal(codexEffort(undefined), undefined)
+		assert.equal(codexEffort("low"), "low")
+		assert.equal(codexEffort("medium"), "medium")
+		assert.equal(codexEffort("high"), "high")
+		assert.equal(codexEffort("xhigh"), "xhigh")
+		assert.equal(codexEffort("max"), "xhigh")
+		const provider = await startFakeOpenAIResponsesServer(() => ({
+			kind: "reply",
+			text: finalText,
+		}))
+		try {
+			const reply = await runCodexStep({
+				model: "gpt-5.4",
+				effort: "max",
+				instructions: "Reply to the fixture user.",
+				input: "Use maximum effort.",
+				history: [],
+				tools: [],
+				results: [],
+				relay: { origin: provider.baseUrl, token },
+				signal: AbortSignal.timeout(45_000),
+			})
+			assert.deepEqual(reply, { type: "reply", text: finalText })
+			assert.deepEqual(
+				provider.requests.map(
+					({ body }) => (body.reasoning as { effort?: string } | undefined)?.effort,
+				),
+				["xhigh"],
+			)
+		} finally {
+			await provider.close()
 		}
 	},
 )

@@ -79,6 +79,34 @@ it.each([
 				expected: { reasoning: { effort: "max" } },
 			},
 			{
+				description: "OpenAI Chat Completions",
+				provider: "openai",
+				endpoint: "https://api.openai.com/v1/chat/completions",
+				effort: "max",
+				expected: { reasoning_effort: "high" },
+			},
+			{
+				description: "xAI Chat Completions",
+				provider: "xai",
+				endpoint: "https://api.x.ai/v1/chat/completions",
+				effort: "high",
+				expected: { reasoning_effort: "high" },
+			},
+			{
+				description: "Google Gemini OpenAI-compatible",
+				provider: "custom-gemini",
+				endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+				effort: "xhigh",
+				expected: { reasoning_effort: "high" },
+			},
+			{
+				description: "DeepSeek Chat Completions",
+				provider: "deepseek",
+				endpoint: "https://api.deepseek.com/v1/chat/completions",
+				effort: "low",
+				expected: { reasoning_effort: "low" },
+			},
+			{
 				description: "another compatible gateway",
 				provider: "configured-gateway",
 				endpoint: providerEndpoint,
@@ -219,10 +247,16 @@ it.each([
 				await expect(result.text()).resolves.toBe(wire)
 			}
 			const previewId = modelEventId(session, 1, startedAt, "agent.message")
+			const thinkingPreviewId = modelEventId(session, 1, startedAt, "agent.thinking")
 			expect(publish).toHaveBeenNthCalledWith(1, {
 				request: { turn: 1, segment: 1 },
 				offset: 0,
 				event: { type: "event_start", event: { type: "agent.message", id: previewId } },
+			})
+			expect(publish).toHaveBeenCalledWith({
+				request: { turn: 1, segment: 1 },
+				offset: 0,
+				event: { type: "event_start", event: { type: "agent.thinking", id: thinkingPreviewId } },
 			})
 			const knownUsage = ending !== "partial frame" && ending !== "early EOF"
 			expect(settle).toHaveBeenCalledExactlyOnceWith(
@@ -1308,4 +1342,355 @@ it("forwards only per-step host-approved environment variables and never reads a
 		NO_PROXY: "localhost,127.0.0.1",
 		NODE_USE_ENV_PROXY: "1",
 	})
+})
+
+it("emits live agent.thinking previews and parses reasoning_content and reasoning_details without empty or encrypted noise", async () => {
+	const session = "sess_00000000000000000000000000000000"
+	const startedAt = 2000
+	const signal = AbortSignal.timeout(10_000)
+	const publish = vi.fn()
+	const previews = makeTurnPreviews(session, publish)
+	const closePreview = previews.start("turn:1", 1, 1, signal)
+	const relay = makeNativeRelay({
+		session,
+		storage: {
+			kv: memoryKv(),
+			sql: { exec: () => [] },
+			transactionSync: (action) => action(),
+			sync: async () => {},
+		},
+		record: { begin: async () => {}, settle: async () => {} },
+	})
+	const model = "fixture/model"
+	const openLease = (wire: string, harness: "antigravity" | "grok-build") =>
+		relay.open({
+			step: {
+				harness,
+				turn: 1,
+				model,
+				instructions: "",
+				input: "Think and answer.",
+				history: [],
+				tools: [],
+				results: [],
+			},
+			storedSession: undefined,
+			binding: {
+				format: "chat-completions",
+				provider: "openrouter",
+				model,
+				endpoint: new URL(providerEndpoint),
+				headers: {},
+				fetch: async () => new Response(wire, { headers: { "content-type": "text/event-stream" } }),
+			},
+			pricing: providerModelPrice("openrouter", model),
+			signal,
+			observed: () => {},
+			startPreview: () => previews.response("turn:1", startedAt),
+		})
+	try {
+		// Empty reasoning_content and encrypted-only reasoning_details must NOT emit agent.thinking.
+		const emptyWire =
+			frame({
+				choices: [
+					{
+						index: 0,
+						delta: {
+							reasoning_content: "",
+							reasoning_details: [{ type: "reasoning.encrypted", data: "Opaque" }],
+						},
+						finish_reason: null,
+					},
+				],
+			}) +
+			frame({ choices: [{ index: 0, delta: { content: "Plain answer." }, finish_reason: null }] }) +
+			frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
+			"data: [DONE]\n\n"
+		const plainLease = openLease(emptyWire, "antigravity")
+		try {
+			const res = await relay.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/model/${plainLease.token}/v1/chat/completions`, {
+					method: "POST",
+					body: JSON.stringify({
+						model,
+						messages: [{ role: "user", content: "Think and answer." }],
+						stream: true,
+					}),
+				}),
+			)
+			expect(res.status).toBe(200)
+			await res.text()
+			expect(plainLease.thinking()).toBeUndefined()
+			expect(
+				publish.mock.calls.some(
+					([packet]) =>
+						packet.event.type === "event_start" && packet.event.event.type === "agent.thinking",
+				),
+			).toBe(false)
+		} finally {
+			plainLease.close()
+		}
+
+		publish.mockClear()
+		const detailsWire =
+			frame({
+				choices: [
+					{
+						index: 0,
+						delta: {
+							reasoning: "",
+							reasoning_content: "",
+							reasoning_details: [
+								{ type: "reasoning.text", text: "Step one. " },
+								{ type: "reasoning.summary", summary: "Summary." },
+								{ type: "reasoning.encrypted", data: "Secret" },
+							],
+						},
+						finish_reason: null,
+					},
+				],
+			}) +
+			frame({
+				choices: [
+					{
+						index: 0,
+						delta: { reasoning_content: " Step two." },
+						finish_reason: null,
+					},
+				],
+			}) +
+			frame({ choices: [{ index: 0, delta: { content: "Done." }, finish_reason: null }] }) +
+			frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
+			"data: [DONE]\n\n"
+		const detailsLease = openLease(detailsWire, "antigravity")
+		try {
+			const res = await relay.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/model/${detailsLease.token}/v1/chat/completions`, {
+					method: "POST",
+					body: JSON.stringify({
+						model,
+						messages: [{ role: "user", content: "Think and answer." }],
+						stream: true,
+					}),
+				}),
+			)
+			expect(res.status).toBe(200)
+			await res.text()
+			expect(detailsLease.thinking()).toBe("Step one. Summary. Step two.")
+			const thinkingId = modelEventId(session, 1, startedAt, "agent.thinking")
+			expect(publish).toHaveBeenNthCalledWith(1, {
+				request: { turn: 1, segment: 1 },
+				offset: 0,
+				event: { type: "event_start", event: { type: "agent.thinking", id: thinkingId } },
+			})
+		} finally {
+			detailsLease.close()
+		}
+	} finally {
+		closePreview()
+	}
+})
+
+it("accumulates non-refusal thinking across multiple model rounds in one native lease and clears on refusal", async () => {
+	const session = "sess_00000000000000000000000000000000"
+	const signal = AbortSignal.timeout(10_000)
+	const model = "fixture/model"
+	const relay = makeNativeRelay({
+		session,
+		storage: {
+			kv: memoryKv(),
+			sql: { exec: () => [] },
+			transactionSync: (action) => action(),
+			sync: async () => {},
+		},
+		record: { begin: async () => {}, settle: async () => {} },
+	})
+	const chatWire = (
+		delta: Schema.JsonObject,
+		finishReason: "stop" | "tool_calls" | "content_filter",
+	) =>
+		frame({ choices: [{ index: 0, delta, finish_reason: null }] }) +
+		frame({ choices: [{ index: 0, delta: {}, finish_reason: finishReason }] }) +
+		frame({ choices: [], usage: { prompt_tokens: 4, completion_tokens: 2 } }) +
+		"data: [DONE]\n\n"
+
+	const wires = [
+		chatWire(
+			{
+				reasoning: "Inspecting the workspace.",
+				tool_calls: [{ index: 0, id: "call_1", function: { name: "ReadFile", arguments: "{}" } }],
+			},
+			"tool_calls",
+		),
+		chatWire({ content: "Finished without extra reasoning." }, "stop"),
+		chatWire({ reasoning: "Second thought.", content: "With extra reasoning." }, "stop"),
+	]
+	let index = 0
+	const lease = relay.open({
+		step: {
+			harness: "grok-build",
+			turn: 1,
+			model,
+			instructions: "",
+			input: "Check the file.",
+			history: [],
+			tools: [],
+			results: [],
+			nativeTools: true,
+		},
+		storedSession: undefined,
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+			fetch: async () =>
+				new Response(wires[index++]!, { headers: { "content-type": "text/event-stream" } }),
+		},
+		pricing: providerModelPrice("openrouter", model),
+		signal,
+		observed: () => {},
+	})
+	const send = () =>
+		relay.fetch(
+			new Request(`${NATIVE_RELAY_ORIGIN}/v1/chat/completions`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${lease.token}` },
+				body: JSON.stringify({
+					model,
+					messages: [{ role: "user", content: "Check the file." }],
+					tools: [{ type: "function", function: { name: "ReadFile", parameters: {} } }],
+					stream: true,
+				}),
+			}),
+		)
+	try {
+		await (await send()).text()
+		expect(lease.thinking()).toBe("Inspecting the workspace.")
+		await (await send()).text()
+		expect(lease.thinking()).toBe("Inspecting the workspace.")
+		await (await send()).text()
+		expect(lease.thinking()).toBe("Inspecting the workspace.\n\nSecond thought.")
+	} finally {
+		lease.close()
+	}
+
+	// Refusal on a later round clears accumulated thinking from earlier rounds.
+	const refusalWires = [
+		chatWire(
+			{
+				reasoning: "Earlier round thinking.",
+				tool_calls: [{ index: 0, id: "call_1", function: { name: "ReadFile", arguments: "{}" } }],
+			},
+			"tool_calls",
+		),
+		chatWire({ reasoning: "Refusal thinking." }, "content_filter"),
+	]
+	let refusalIndex = 0
+	const refusalLease = relay.open({
+		step: {
+			harness: "grok-build",
+			turn: 2,
+			model,
+			instructions: "",
+			input: "Refuse on round 2.",
+			history: [],
+			tools: [],
+			results: [],
+			nativeTools: true,
+		},
+		storedSession: undefined,
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+			fetch: async () =>
+				new Response(refusalWires[refusalIndex++]!, {
+					headers: { "content-type": "text/event-stream" },
+				}),
+		},
+		pricing: providerModelPrice("openrouter", model),
+		signal,
+		observed: () => {},
+	})
+	try {
+		const sendRefusal = () =>
+			relay.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/v1/chat/completions`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${refusalLease.token}` },
+					body: JSON.stringify({
+						model,
+						messages: [{ role: "user", content: "Refuse on round 2." }],
+						tools: [{ type: "function", function: { name: "ReadFile", parameters: {} } }],
+						stream: true,
+					}),
+				}),
+			)
+		await (await sendRefusal()).text()
+		expect(refusalLease.thinking()).toBe("Earlier round thinking.")
+		await (await sendRefusal()).text()
+		expect(refusalLease.ending()?.type).toBe("refusal")
+		expect(refusalLease.thinking()).toBeUndefined()
+	} finally {
+		refusalLease.close()
+	}
+
+	// Bounding across rounds enforces MAX_THINKING_TEXT_LENGTH without trailing separators.
+	const nearLimit = "t".repeat(MAX_THINKING_TEXT_LENGTH - 1)
+	const boundedWires = [
+		chatWire({ reasoning: nearLimit }, "stop"),
+		chatWire({ reasoning: "Overflow round." }, "stop"),
+	]
+	let boundedIndex = 0
+	const boundedLease = relay.open({
+		step: {
+			harness: "grok-build",
+			turn: 3,
+			model,
+			instructions: "",
+			input: "Bound thinking.",
+			history: [],
+			tools: [],
+			results: [],
+			nativeTools: true,
+		},
+		storedSession: undefined,
+		binding: {
+			format: "chat-completions",
+			provider: "openrouter",
+			model,
+			endpoint: new URL(providerEndpoint),
+			headers: {},
+			fetch: async () =>
+				new Response(boundedWires[boundedIndex++]!, {
+					headers: { "content-type": "text/event-stream" },
+				}),
+		},
+		pricing: providerModelPrice("openrouter", model),
+		signal,
+		observed: () => {},
+	})
+	try {
+		const sendBounded = () =>
+			relay.fetch(
+				new Request(`${NATIVE_RELAY_ORIGIN}/v1/chat/completions`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${boundedLease.token}` },
+					body: JSON.stringify({
+						model,
+						messages: [{ role: "user", content: "Bound thinking." }],
+						stream: true,
+					}),
+				}),
+			)
+		await (await sendBounded()).text()
+		await (await sendBounded()).text()
+		expect(boundedLease.thinking()).toBe(nearLimit)
+	} finally {
+		boundedLease.close()
+	}
 })

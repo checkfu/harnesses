@@ -150,22 +150,40 @@ interface BoundedParts {
 	size: number
 }
 
-const appendBounded = (target: BoundedParts, part: string, limit: number, separator = ""): void => {
+const appendBounded = (target: BoundedParts, part: string, limit: number): void => {
 	if (part.length === 0 || target.size >= limit) {
 		return
-	}
-	if (separator !== "" && target.size !== 0) {
-		target.parts.push(separator)
-		target.size += separator.length
 	}
 	const prefix = part.slice(0, limit - target.size)
 	target.parts.push(prefix)
 	target.size += prefix.length
 }
 
+const appendBoundedThinking = (target: BoundedParts, part: string, separator: string): void => {
+	if (part.length === 0) {
+		return
+	}
+	const sep = target.size === 0 ? "" : separator
+	const remaining = MAX_THINKING_TEXT_LENGTH - target.size - sep.length
+	if (remaining <= 0) {
+		return
+	}
+	const bounded = truncateText(part, remaining)
+	if (bounded.length === 0) {
+		return
+	}
+	if (sep !== "") {
+		target.parts.push(sep)
+		target.size += sep.length
+	}
+	target.parts.push(bounded)
+	target.size += bounded.length
+}
+
 export const mapAssistantMessageToOutcome = (
 	message: AssistantMessage,
 	modelUsage: ModelUsage,
+	thinkingMessages?: ReadonlyArray<AssistantMessage>,
 ): Exclude<HarnessTurnOutcome, { readonly ok: "paused" }> => {
 	if (message.stopReason === "error") {
 		const failure = providerFailureOf(message)
@@ -189,10 +207,21 @@ export const mapAssistantMessageToOutcome = (
 	const thinkingParts: BoundedParts = { parts: [], size: 0 }
 	// Keep one extra code unit so the shared bound handles overflow and surrogate pairs.
 	for (const block of message.content) {
-		if (block.type === "thinking") {
-			appendBounded(thinkingParts, block.thinking, MAX_THINKING_TEXT_LENGTH + 1, "\n")
-		} else if (block.type === "text") {
+		if (block.type === "text") {
 			appendBounded(textParts, block.text, MAX_MESSAGE_TEXT_LENGTH + 1)
+		}
+	}
+	const sources = refusal ? [message] : (thinkingMessages ?? [message])
+	for (const source of sources) {
+		if (source.stopReason === "error" || source.stopReason === "aborted") {
+			continue
+		}
+		let firstInMessage = true
+		for (const block of source.content) {
+			if (block.type === "thinking" && block.thinking.length > 0) {
+				appendBoundedThinking(thinkingParts, block.thinking, firstInMessage ? "\n\n" : "\n")
+				firstInMessage = false
+			}
 		}
 	}
 

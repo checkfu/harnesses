@@ -169,6 +169,27 @@ const withToolContent = (
 	return [...messages, { role: "user", content }]
 }
 
+const chatReasoningDelta = (delta: Schema.JsonObject): string | undefined => {
+	const reasoning = delta["reasoning"]
+	if (typeof reasoning === "string" && reasoning !== "") return reasoning
+	const alias = delta["reasoning_content"]
+	if (typeof alias === "string" && alias !== "") return alias
+	const details = delta["reasoning_details"]
+	if (!isArray(details)) return undefined
+	let text = ""
+	for (const detail of details) {
+		if (!isObject(detail) || detail["type"] === "reasoning.encrypted") continue
+		const part =
+			typeof detail["text"] === "string" && detail["text"] !== ""
+				? detail["text"]
+				: typeof detail["summary"] === "string" && detail["summary"] !== ""
+					? detail["summary"]
+					: undefined
+		if (part !== undefined) text += part
+	}
+	return text === "" ? undefined : text
+}
+
 const chatReasoning = (binding: NativeChatBinding, effort: AgentEffort | undefined) => {
 	if (effort === undefined) return {}
 	const format = chatGatewayEffortFormat(binding.provider, binding.endpoint.origin)
@@ -301,11 +322,11 @@ export const makeNativeChat = (
 							const delta = isObject(first) ? first["delta"] : undefined
 							if (isObject(delta)) {
 								if (typeof delta["content"] === "string") preview?.text(0, delta["content"])
-								const reasoning = delta["reasoning"]
-								const alias = delta["reasoning_content"]
-								if (typeof reasoning === "string" && reasoning !== "")
+								const reasoning = chatReasoningDelta(delta)
+								if (reasoning !== undefined) {
+									preview?.thinking()
 									response?.reasoning(reasoning)
-								else if (typeof alias === "string") response?.reasoning(alias)
+								}
 							}
 						},
 						complete: (ending) => {

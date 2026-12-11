@@ -2149,4 +2149,126 @@ describe("turn engine", () => {
 			await backend.close()
 		}
 	})
+
+	it("aggregates thinking across multi-round Pi turns even when the final reply omits thinking", async () => {
+		const registry = createCheckfuRegistry()
+		registry.install({
+			name: "lookup",
+			tools: [
+				{
+					name: "lookup",
+					description: "Look up a note.",
+					parameters: { type: "object", properties: {} },
+					replay: "safe",
+					execute: () => Promise.resolve({ output: [{ type: "text", text: "note-value" }] }),
+				},
+			],
+		})
+		let call = 0
+		const backend = await createInMemoryPiDurableBackend(
+			makeScriptedPiModels(async (model, context) => {
+				call += 1
+				const hasToolResult = context.messages.some((message) => message.role === "toolResult")
+				const prompt = extractLastUserText(context)
+				if (prompt === "round 1 thinking only") {
+					if (!hasToolResult) {
+						return {
+							...makeAssistantReply(model, "First round plan.", "", 10, 4),
+							content: [
+								{ type: "thinking", thinking: "First round plan." },
+								{ type: "toolCall", id: "call-1", name: "lookup", arguments: {} },
+							],
+							stopReason: "toolUse",
+						}
+					}
+					return makeAssistantReply(model, null, "Short final answer.", 12, 3)
+				}
+				if (prompt === "both rounds think") {
+					if (call === 3) {
+						return {
+							...makeAssistantReply(model, "Step A.", "", 10, 4),
+							content: [
+								{ type: "thinking", thinking: "Step A." },
+								{ type: "toolCall", id: "call-2", name: "lookup", arguments: {} },
+							],
+							stopReason: "toolUse",
+						}
+					}
+					return makeAssistantReply(model, "Step B.", "Combined answer.", 14, 5)
+				}
+				return makeAssistantReply(model, null, "Fallback.", 1, 1)
+			}),
+			1,
+			registry,
+		)
+		try {
+			const first = await Effect.runPromise(
+				runPiDurableTurn(backend, turnRequest(1, "round 1 thinking only")),
+			)
+			expect(first).toMatchObject({
+				ok: true,
+				reply: {
+					thinking: "First round plan.",
+					text: "Short final answer.",
+					stop_reason: { type: "end_turn" },
+				},
+			})
+			expect(await Effect.runPromise(recoverPiDurableTurn(backend, "turn:1"))).toEqual(first)
+
+			const second = await Effect.runPromise(
+				runPiDurableTurn(backend, turnRequest(2, "both rounds think")),
+			)
+			expect(second).toMatchObject({
+				ok: true,
+				reply: {
+					thinking: "Step A.\n\nStep B.",
+					text: "Combined answer.",
+					stop_reason: { type: "end_turn" },
+				},
+			})
+			expect(await Effect.runPromise(recoverPiDurableTurn(backend, "turn:2"))).toEqual(second)
+		} finally {
+			await backend.close()
+		}
+
+		// Multi-round thinking is bounded cleanly at MAX_THINKING_TEXT_LENGTH without trailing separators.
+		const nearLimit = "t".repeat(MAX_THINKING_TEXT_LENGTH - 1)
+		const baseUsage = {
+			input: 1,
+			output: 1,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 2,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		}
+		const round1: AssistantMessage = {
+			role: "assistant",
+			content: [{ type: "thinking", thinking: nearLimit }],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-sonnet-4-6",
+			usage: baseUsage,
+			stopReason: "toolUse",
+			timestamp: 1,
+		}
+		const round2: AssistantMessage = {
+			role: "assistant",
+			content: [
+				{ type: "thinking", thinking: "Second round overflow." },
+				{ type: "text", text: "Done." },
+			],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-sonnet-4-6",
+			usage: baseUsage,
+			stopReason: "stop",
+			timestamp: 2,
+		}
+		expect(
+			mapAssistantMessageToOutcome(round2, { input_tokens: 2, output_tokens: 2 }, [round1, round2]),
+		).toMatchObject({
+			ok: true,
+			reply: { thinking: nearLimit, text: "Done." },
+		})
+	})
 })

@@ -122,6 +122,14 @@ const isCall = Schema.is(
 )
 const empty = (status: number) => new Response(null, { status })
 
+const appendThinking = (previous: string | undefined, next: string): string => {
+	if (previous === undefined) return next
+	const remaining = MAX_THINKING_TEXT_LENGTH - previous.length - 2
+	if (remaining <= 0) return previous
+	const chunk = truncateText(next, remaining)
+	return chunk === "" ? previous : `${previous}\n\n${chunk}`
+}
+
 const transcriptResponse = (entries: Array<string>) => {
 	if (entries.length === 0) {
 		return Response.json(null)
@@ -375,7 +383,6 @@ export const makeNativeRelay = (options: {
 					const started = Symbol()
 					response = started
 					ending = undefined
-					thinking = undefined
 					let text = ""
 					let full = false
 					return {
@@ -388,7 +395,11 @@ export const makeNativeRelay = (options: {
 						complete: (observed) => {
 							if (response === started) {
 								ending = observed
-								thinking = observed.type === "refusal" || text === "" ? undefined : text
+								if (observed.type === "refusal") {
+									thinking = undefined
+								} else if (text !== "") {
+									thinking = appendThinking(thinking, text)
+								}
 							}
 						},
 					}

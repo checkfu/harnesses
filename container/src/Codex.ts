@@ -52,6 +52,9 @@ const decodeNativeThread = Schema.decodeUnknownSync(
 
 const imageUrl = ({ media_type, data }: HarnessImage) => `data:${media_type};base64,${data}`
 
+export const codexEffort = (effort: AgentEffort | undefined) =>
+	effort === "max" ? "xhigh" : effort
+
 export interface CodexStepRequest {
 	readonly model: string
 	readonly effort?: AgentEffort
@@ -533,10 +536,11 @@ export const runCodexStep = async (request: CodexStepRequest): Promise<CodexStep
 		if (items.length > 0) {
 			await native.request("thread/inject_items", { threadId, items }, options)
 		}
+		const clampedEffort = codexEffort(effort)
 		const started = await native.turnStart(
 			{
 				threadId,
-				...(effort === undefined ? {} : { effort }),
+				...(clampedEffort === undefined ? {} : { effort: clampedEffort }),
 				input: [
 					{
 						type: "text",
