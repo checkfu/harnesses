@@ -149,6 +149,7 @@ export const harnessCapabilities = {
 	},
 	custom: {
 		...stepped,
+		// BYOH v1/v2 steps exchange one tool call at a time; approvals park serially in the DO cursor.
 		images: { user: false, toolResult: false, mcp: "workspace-file" },
 		effort: "endpoint",
 		outputCap: {
@@ -192,6 +193,7 @@ export const harnessCapabilities = {
 			web: "provider",
 			subagents: false,
 		},
+		// Pinned Antigravity Python SDK parks one MCP call per step and resumes across container replacement via authoritative completed_tool_calls.
 		detachedWait: "note",
 		effort: "chat-gateway",
 	},
@@ -204,6 +206,7 @@ export const harnessCapabilities = {
 			web: "provider",
 			subagents: false,
 		},
+		// Pinned Grok ACP binary parks one MCP call per step and resumes across container replacement via authoritative completed_tool_calls.
 		detachedWait: "note",
 		effort: "chat-gateway",
 	},

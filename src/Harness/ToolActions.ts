@@ -181,6 +181,24 @@ const reservationKey = (operation: string, providerCallId: string, visibility?: 
 			: [operation, providerCallId],
 	)}`
 // Checkfu's own tools, such as codemode, have no MCP server and keep their names in events.
+const sameAuthorization = (
+	a: ToolAuthorization | undefined,
+	b: ToolAuthorization | null | undefined,
+): boolean => {
+	if (a === undefined && b === undefined) {
+		return true
+	}
+	if (a === undefined || b === undefined || b === null) {
+		return false
+	}
+	return (
+		a.vaultId === b.vaultId &&
+		a.credentialId === b.credentialId &&
+		a.url === b.url &&
+		a.generation === b.generation
+	)
+}
+
 const isMcpTool = (tool: { readonly server: string; readonly workspace?: true }) =>
 	tool.workspace !== true && tool.server !== ""
 const validActionName = Schema.is(ResourceId)
@@ -542,8 +560,7 @@ export const makeHarnessToolActions = (
 		}
 		if (
 			row.answer?.type === "confirmation" &&
-			tool.authorization !== undefined &&
-			row.authorization === undefined
+			!sameAuthorization(row.authorization, tool.authorization)
 		) {
 			return toolResult(finish(id, row, toolError(APPROVAL_AUTHORIZATION_CHANGED)).result)
 		}

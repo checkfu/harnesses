@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../src/Protocol/SessionFields.ts"
 import { makeWaitOrchestrator } from "../src/Harness/Native/WaitOrchestrator.ts"
 import type { HarnessParkedCall } from "../src/Harness/TurnContract.ts"
 
@@ -174,5 +175,123 @@ describe("WaitOrchestrator", () => {
 			toolUseId: "tu_2_2",
 			result: { isError: false, content: [{ type: "text", text: "custom-output" }] },
 		})
+	})
+
+	it("rejects expired waits without executing approved side effects and preserves backward compatibility for pre-TTL records", async () => {
+		const storage = createMemoryWaitStorage()
+		let clock = 1000
+		let executions = 0
+		const orchestrator = makeWaitOrchestrator({
+			storage,
+			warmWindowMs: 0,
+			waitTtlMs: 60_000,
+			now: () => clock,
+			onPause: () => {},
+			executeApproved: async () => {
+				executions += 1
+				return { isError: false, content: [{ type: "text", text: "executed" }] }
+			},
+		})
+
+		const action = sampleAction("tu_3_1")
+		await orchestrator.parkAndWait("turn:3", action, new AbortController().signal)
+		expect(orchestrator.getRecord("tu_3_1")?.expiresAt).toBe(61_000)
+
+		// Advance clock past TTL before answering.
+		clock = 61_000
+		const expired = await orchestrator.deliverAnswer("tu_3_1", {
+			type: "confirmation",
+			allow: true,
+			deny_message: "",
+		})
+		expect(expired).toEqual({ mode: "expired", toolUseId: "tu_3_1" })
+		expect(executions).toBe(0)
+		// Re-parking or repeating late delivery never refreshes expiry or executes.
+		await orchestrator.parkAndWait("turn:3", action, new AbortController().signal)
+		expect(
+			await orchestrator.deliverAnswer("tu_3_1", {
+				type: "confirmation",
+				allow: true,
+				deny_message: "",
+			}),
+		).toEqual({ mode: "expired", toolUseId: "tu_3_1" })
+		expect(executions).toBe(0)
+		expect(await orchestrator.takeReadyResults("turn:3")).toEqual([])
+
+		// Pre-TTL persisted wait record lacking expiresAt still resolves once cleanly.
+		storage.kv.put("native-wait:tu_legacy_1", {
+			operationId: "turn:4",
+			toolUseId: "tu_legacy_1",
+			action: sampleAction("tu_legacy_1"),
+			state: "waiting_cold",
+			createdAt: 100,
+		})
+		const legacy = await orchestrator.deliverAnswer("tu_legacy_1", {
+			type: "confirmation",
+			allow: true,
+			deny_message: "",
+		})
+		expect(legacy).toMatchObject({ mode: "cold_resume", toolUseId: "tu_legacy_1" })
+		expect(executions).toBe(1)
+	})
+
+	it("blocks approved execution when authority was revoked while still permitting denial, and bounds retained result text", async () => {
+		const storage = createMemoryWaitStorage()
+		let executions = 0
+		let authorized = false
+		const orchestrator = makeWaitOrchestrator({
+			storage,
+			warmWindowMs: 0,
+			verifyAuthority: () => authorized,
+			onPause: () => {},
+			executeApproved: async () => {
+				executions += 1
+				return {
+					isError: false,
+					content: [{ type: "text", text: "x".repeat(MAX_TOOL_RESULT_TEXT_LENGTH + 500) }],
+				}
+			},
+		})
+
+		await orchestrator.parkAndWait("turn:5", sampleAction("tu_5_1"), new AbortController().signal)
+		const revoked = await orchestrator.deliverAnswer("tu_5_1", {
+			type: "confirmation",
+			allow: true,
+			deny_message: "",
+		})
+		expect(revoked).toEqual({ mode: "authority_revoked", toolUseId: "tu_5_1" })
+		expect(executions).toBe(0)
+
+		// Denial does not execute any side effect and still resolves cleanly.
+		const denied = await orchestrator.deliverAnswer("tu_5_1", {
+			type: "confirmation",
+			allow: false,
+			deny_message: "Revoked by operator.",
+		})
+		expect(denied).toEqual({
+			mode: "cold_resume",
+			toolUseId: "tu_5_1",
+			result: { isError: true, content: [{ type: "text", text: "Revoked by operator." }] },
+		})
+		expect(executions).toBe(0)
+
+		// When authorized, retained ReadyToolResult is bounded to MAX_TOOL_RESULT_TEXT_LENGTH.
+		authorized = true
+		await orchestrator.parkAndWait("turn:6", sampleAction("tu_6_1"), new AbortController().signal)
+		const approved = await orchestrator.deliverAnswer("tu_6_1", {
+			type: "confirmation",
+			allow: true,
+			deny_message: "",
+		})
+		expect(approved.mode).toBe("cold_resume")
+		if (approved.mode === "cold_resume") {
+			const text =
+				approved.result.content[0]?.type === "text" ? approved.result.content[0].text : ""
+			expect(text.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_TEXT_LENGTH)
+		}
+		expect(orchestrator.getRecord("tu_6_1")?.readyResult?.text.length).toBeLessThanOrEqual(
+			MAX_TOOL_RESULT_TEXT_LENGTH,
+		)
+		expect(executions).toBe(1)
 	})
 })

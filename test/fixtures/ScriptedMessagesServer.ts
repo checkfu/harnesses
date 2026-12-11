@@ -41,6 +41,13 @@ type ModelAnswer =
 					readonly id: string
 					readonly input: Schema.JsonObject
 			  }
+			| {
+					readonly tools: ReadonlyArray<{
+						readonly name: string
+						readonly id: string
+						readonly input: Schema.JsonObject
+					}>
+			  }
 	  ))
 	| { readonly hold: true }
 
@@ -84,6 +91,41 @@ export const startScriptedMessagesServer = async (
 				res.flushHeaders()
 				return
 			}
+			const toolCalls =
+				"tools" in reply
+					? reply.tools
+					: "tool" in reply
+						? [{ name: reply.tool, id: reply.id, input: reply.input }]
+						: undefined
+			const textReply = "text" in reply ? reply : undefined
+			const contentEvents =
+				toolCalls !== undefined
+					? toolCalls.flatMap((call, index) => [
+							{
+								type: "content_block_start",
+								index,
+								content_block: { type: "tool_use", id: call.id, name: call.name, input: {} },
+							},
+							{
+								type: "content_block_delta",
+								index,
+								delta: { type: "input_json_delta", partial_json: JSON.stringify(call.input) },
+							},
+							{ type: "content_block_stop", index },
+						])
+					: [
+							{
+								type: "content_block_start",
+								index: 0,
+								content_block: { type: "text", text: "" },
+							},
+							{
+								type: "content_block_delta",
+								index: 0,
+								delta: { type: "text_delta", text: textReply?.text ?? "" },
+							},
+							{ type: "content_block_stop", index: 0 },
+						]
 			const events = [
 				{
 					type: "message_start",
@@ -103,27 +145,11 @@ export const startScriptedMessagesServer = async (
 						},
 					},
 				},
-				{
-					type: "content_block_start",
-					index: 0,
-					content_block:
-						"tool" in reply
-							? { type: "tool_use", id: reply.id, name: reply.tool, input: {} }
-							: { type: "text", text: "" },
-				},
-				{
-					type: "content_block_delta",
-					index: 0,
-					delta:
-						"tool" in reply
-							? { type: "input_json_delta", partial_json: JSON.stringify(reply.input) }
-							: { type: "text_delta", text: reply.text },
-				},
-				{ type: "content_block_stop", index: 0 },
+				...contentEvents,
 				{
 					type: "message_delta",
 					delta: {
-						stop_reason: "tool" in reply ? "tool_use" : (reply.stop ?? "end_turn"),
+						stop_reason: toolCalls !== undefined ? "tool_use" : (textReply?.stop ?? "end_turn"),
 						stop_sequence: null,
 					},
 					usage: reply.usageFrames?.delta ?? { input_tokens: 19, output_tokens: 7 },

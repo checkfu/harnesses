@@ -1,10 +1,13 @@
 import * as Schema from "effect/Schema"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
+import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
+import { truncateText } from "../../Protocol/TextBounds.ts"
 import type { HarnessActionAnswer } from "../TurnContract.ts"
 import { HarnessParkedCall } from "../TurnContract.ts"
 import type { HarnessToolResult } from "../HarnessTools.ts"
 
 const DEFAULT_WARM_WAIT_WINDOW_MS = 15_000
+const DEFAULT_WAIT_TTL_MS = 24 * 60 * 60 * 1000
 
 const WAIT_KEY_PREFIX = "native-wait:"
 const waitStorageKey = (toolUseId: string) => `${WAIT_KEY_PREFIX}${toolUseId}`
@@ -29,6 +32,7 @@ export const NativeWaitRecord = Schema.Struct({
 	action: HarnessParkedCall,
 	state: Schema.Literals(["waiting_warm", "waiting_cold", "ready_for_resume", "delivered"]),
 	createdAt: Schema.Int,
+	expiresAt: Schema.optionalKey(Schema.Int),
 	readyResult: Schema.optionalKey(ReadyToolResult),
 })
 export type NativeWaitRecord = typeof NativeWaitRecord.Type
@@ -47,12 +51,18 @@ export type AnswerDeliveryOutcome =
 	| { readonly mode: "warm_delivered"; readonly toolUseId: string }
 	| { readonly mode: "cold_resume"; readonly toolUseId: string; readonly result: HarnessToolResult }
 	| { readonly mode: "already_delivered"; readonly toolUseId: string }
+	| { readonly mode: "expired"; readonly toolUseId: string }
+	| { readonly mode: "authority_revoked"; readonly toolUseId: string }
 	| { readonly mode: "unknown"; readonly toolUseId: string }
 
 export interface WaitOrchestratorOptions {
 	readonly storage: WaitStorage
 	readonly warmWindowMs?: number
+	/** Maximum lifetime for an unanswered wait before late answers are refused without executing. */
+	readonly waitTtlMs?: number
 	readonly now?: () => number
+	/** Optional authority re-check before executing an approved confirmation action. */
+	readonly verifyAuthority?: (action: HarnessParkedCall) => Promise<boolean> | boolean
 	/** Fired immediately when a Checkfu tool enters a wait so the DO can publish PauseTurn without delay. */
 	readonly onPause: (action: HarnessParkedCall) => Promise<void> | void
 	/**
@@ -66,9 +76,10 @@ export interface WaitOrchestratorOptions {
 }
 
 const toReadyResult = (result: HarnessToolResult): ReadyToolResult => {
-	const text = result.content
+	const rawText = result.content
 		.flatMap((part) => (part.type === "text" ? [part.text] : []))
 		.join("\n")
+	const text = truncateText(rawText, MAX_TOOL_RESULT_TEXT_LENGTH)
 	const images = result.content.flatMap((part) =>
 		part.type === "image" ? [{ data: part.data, mimeType: part.mimeType }] : [],
 	)
@@ -95,8 +106,11 @@ const fromReadyResult = (ready: ReadyToolResult): HarnessToolResult => ({
 
 export const makeWaitOrchestrator = (options: WaitOrchestratorOptions) => {
 	const warmWindowMs = options.warmWindowMs ?? DEFAULT_WARM_WAIT_WINDOW_MS
+	const waitTtlMs = options.waitTtlMs ?? DEFAULT_WAIT_TTL_MS
 	const now = options.now ?? (() => Date.now())
 	const { storage } = options
+	const isExpired = (record: NativeWaitRecord): boolean =>
+		record.expiresAt !== undefined && now() >= record.expiresAt
 
 	interface WarmWaiter {
 		readonly resolve: (result: HarnessToolResult) => void
@@ -158,13 +172,18 @@ export const makeWaitOrchestrator = (options: WaitOrchestratorOptions) => {
 			if (existing?.state === "delivered" && existing.readyResult !== undefined) {
 				return { mode: "warm", result: fromReadyResult(existing.readyResult) }
 			}
+			if (existing !== undefined && isExpired(existing)) {
+				return { mode: "deferred", action }
+			}
 
+			const createdAt = now()
 			const record: NativeWaitRecord = {
 				operationId,
 				toolUseId: action.tool_use_id,
 				action,
 				state: warmWindowMs > 0 ? "waiting_warm" : "waiting_cold",
-				createdAt: now(),
+				createdAt,
+				...(waitTtlMs > 0 ? { expiresAt: createdAt + waitTtlMs } : {}),
 			}
 			await writeRecord(record)
 
@@ -257,10 +276,24 @@ export const makeWaitOrchestrator = (options: WaitOrchestratorOptions) => {
 			}
 
 			const waiter = warmWaiters.get(toolUseId)
+			if (isExpired(record)) {
+				waiter?.reject(new DOMException("Wait expired", "AbortError"))
+				return { mode: "expired", toolUseId }
+			}
+			if (
+				answer.type === "confirmation" &&
+				answer.allow &&
+				options.verifyAuthority !== undefined &&
+				!(await options.verifyAuthority(record.action))
+			) {
+				waiter?.reject(new DOMException("Tool authority revoked", "AbortError"))
+				return { mode: "authority_revoked", toolUseId }
+			}
 			const effectiveSignal =
 				waiter === undefined ? signal : AbortSignal.any([signal, waiter.signal])
 			const result = await materializeAnswer(record.action, answer, effectiveSignal)
 			const readyResult = toReadyResult(result)
+			const boundedResult = fromReadyResult(readyResult)
 
 			if (waiter !== undefined && !waiter.signal.aborted) {
 				await writeRecord({
@@ -268,7 +301,7 @@ export const makeWaitOrchestrator = (options: WaitOrchestratorOptions) => {
 					state: "delivered",
 					readyResult,
 				})
-				waiter.resolve(result)
+				waiter.resolve(boundedResult)
 				return { mode: "warm_delivered", toolUseId }
 			}
 
@@ -277,7 +310,7 @@ export const makeWaitOrchestrator = (options: WaitOrchestratorOptions) => {
 				state: "ready_for_resume",
 				readyResult,
 			})
-			return { mode: "cold_resume", toolUseId, result }
+			return { mode: "cold_resume", toolUseId, result: boundedResult }
 		},
 
 		takeReadyResults: async (
