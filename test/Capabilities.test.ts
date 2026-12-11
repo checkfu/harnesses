@@ -27,6 +27,8 @@ describe("harnessCapabilities", () => {
 
 	it("classifies chat-gateway effort formats consistently", () => {
 		expect(chatGatewayEffortFormat("openrouter", "https://openrouter.ai")).toBe("reasoning")
+		expect(chatGatewayEffortFormat("custom", "https://openrouter.ai")).toBe("reasoning")
+		expect(chatGatewayEffortFormat("vercel-ai-gateway", "https://example.test")).toBe("reasoning")
 		expect(chatGatewayEffortFormat("custom", "https://ai-gateway.vercel.sh")).toBe("reasoning")
 		expect(
 			chatGatewayEffortFormat("cloudflare-ai-gateway", "https://gateway.ai.cloudflare.com"),
@@ -34,7 +36,22 @@ describe("harnessCapabilities", () => {
 		expect(chatGatewayEffortFormat("cloudflare-workers-ai", "https://api.cloudflare.com")).toBe(
 			"reasoning_effort",
 		)
-		expect(chatGatewayEffortFormat("openai", "https://api.openai.com")).toBeUndefined()
+		expect(chatGatewayEffortFormat("openai", "https://api.openai.com")).toBe("reasoning_effort")
+		expect(chatGatewayEffortFormat("custom", "https://api.openai.com")).toBe("reasoning_effort")
+		expect(chatGatewayEffortFormat("xai", "https://api.x.ai")).toBe("reasoning_effort")
+		expect(chatGatewayEffortFormat("custom", "https://api.x.ai")).toBe("reasoning_effort")
+		expect(chatGatewayEffortFormat("google", "https://generativelanguage.googleapis.com")).toBe(
+			"reasoning_effort",
+		)
+		expect(chatGatewayEffortFormat("google-gemini", "https://example.test")).toBe(
+			"reasoning_effort",
+		)
+		expect(chatGatewayEffortFormat("custom", "https://generativelanguage.googleapis.com")).toBe(
+			"reasoning_effort",
+		)
+		expect(chatGatewayEffortFormat("deepseek", "https://api.deepseek.com")).toBe("reasoning_effort")
+		expect(chatGatewayEffortFormat("custom", "https://api.deepseek.com")).toBe("reasoning_effort")
+		expect(chatGatewayEffortFormat("custom", "https://example.test")).toBeUndefined()
 	})
 })
 

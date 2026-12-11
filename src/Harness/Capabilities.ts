@@ -205,26 +205,65 @@ export const harnessCapabilities = {
 	},
 } as const satisfies Readonly<Record<AgentHarness, HarnessCapability>>
 
-const cloudflareChatParameters = { effort: "reasoning_effort", outputLimit: "max_tokens" } as const
-
-const chatGatewayParameters = (provider: string, origin: string) => {
-	if (provider === "openrouter") {
-		return { effort: "reasoning", outputLimit: "max_completion_tokens" } as const
-	}
-	if (origin === "https://ai-gateway.vercel.sh") {
-		return { effort: "reasoning", outputLimit: "max_tokens" } as const
-	}
-	if (provider === "cloudflare-ai-gateway" || provider === "cloudflare-workers-ai") {
-		return cloudflareChatParameters
-	}
-	return undefined
-}
+const CHAT_REASONING_PROVIDERS = new Set(["openrouter", "vercel-ai-gateway"])
+const CHAT_REASONING_ORIGINS = new Set(["https://openrouter.ai", "https://ai-gateway.vercel.sh"])
+const CHAT_REASONING_EFFORT_PROVIDERS = new Set([
+	"cloudflare-ai-gateway",
+	"cloudflare-workers-ai",
+	"openai",
+	"xai",
+	"google",
+	"google-gemini",
+	"deepseek",
+	"groq",
+	"together",
+	"fireworks",
+	"mistral",
+	"cerebras",
+	"deepinfra",
+])
+const CHAT_REASONING_EFFORT_ORIGINS = new Set([
+	"https://gateway.ai.cloudflare.com",
+	"https://api.cloudflare.com",
+	"https://api.openai.com",
+	"https://api.x.ai",
+	"https://generativelanguage.googleapis.com",
+	"https://api.deepseek.com",
+	"https://api.groq.com",
+	"https://api.together.ai",
+	"https://api.fireworks.ai",
+	"https://api.mistral.ai",
+	"https://api.cerebras.ai",
+	"https://api.deepinfra.com",
+])
 
 /** Effort field used on the Antigravity and Grok Build Chat Completions routes. */
 export const chatGatewayEffortFormat = (
 	provider: string,
 	origin: string,
-): "reasoning" | "reasoning_effort" | undefined => chatGatewayParameters(provider, origin)?.effort
+): "reasoning" | "reasoning_effort" | undefined => {
+	if (CHAT_REASONING_PROVIDERS.has(provider) || CHAT_REASONING_ORIGINS.has(origin)) {
+		return "reasoning"
+	}
+	if (CHAT_REASONING_EFFORT_PROVIDERS.has(provider) || CHAT_REASONING_EFFORT_ORIGINS.has(origin)) {
+		return "reasoning_effort"
+	}
+	return undefined
+}
 
-export const chatGatewayOutputLimitField = (provider: string, origin: string) =>
-	chatGatewayParameters(provider, origin)?.outputLimit
+export const chatGatewayOutputLimitField = (
+	provider: string,
+	origin: string,
+): "max_completion_tokens" | "max_tokens" | undefined => {
+	if (provider === "openrouter") {
+		return "max_completion_tokens"
+	}
+	if (
+		origin === "https://ai-gateway.vercel.sh" ||
+		provider === "cloudflare-ai-gateway" ||
+		provider === "cloudflare-workers-ai"
+	) {
+		return "max_tokens"
+	}
+	return undefined
+}

@@ -151,6 +151,60 @@ const readAssistantMessage = async (
 	return firstMessage?.role === "assistant" ? firstMessage : null
 }
 
+const readAssistantTurn = async (
+	pi: Harness,
+	operationId: string,
+): Promise<{
+	readonly answer: AssistantMessage
+	readonly thinkingMessages: ReadonlyArray<AssistantMessage>
+} | null> => {
+	const record = await submissionOf(pi, operationId)
+	if (record?.type !== "input" || record.status !== "done") {
+		return null
+	}
+	const conversation = await pi.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT)
+	if (conversation === undefined) {
+		return null
+	}
+	const page = await conversation.entries(
+		{ minEntryId: record.answer, maxEntryId: record.answer },
+		1,
+		undefined,
+		BACKGROUND_CONTEXT,
+	)
+	const answerEntry = page.items[0]
+	const answer = answerEntry?.model?.[0]
+	if (answer?.role !== "assistant") {
+		return null
+	}
+	if (record.entry === undefined) {
+		return { answer, thinkingMessages: [answer] }
+	}
+	const thinkingMessages: Array<AssistantMessage> = []
+	let sawAnswer = false
+	for await (const entry of turnEntries(conversation, record.entry, record.answer)) {
+		if (!AssistantEntry.is(entry)) {
+			continue
+		}
+		for (const message of entry.model ?? []) {
+			if (
+				message.role === "assistant" &&
+				message.stopReason !== "error" &&
+				message.stopReason !== "aborted"
+			) {
+				thinkingMessages.push(message)
+			}
+		}
+		if (entry.id === record.answer) {
+			sawAnswer = true
+		}
+	}
+	if (!sawAnswer && answer.stopReason !== "error" && answer.stopReason !== "aborted") {
+		thinkingMessages.push(answer)
+	}
+	return { answer, thinkingMessages }
+}
+
 const TURN_ENTRY_PAGE_SIZE = 8
 
 const handedOff = (entry: EntryRecord, runTasks: ReadonlySet<TaskId>): boolean =>
@@ -1040,8 +1094,8 @@ const settledOutcome = (
 			}
 		}
 
-		const assistantMessage = yield* Effect.promise(() => readAssistantMessage(pi, operationId))
-		if (assistantMessage === null) {
+		const assistantTurn = yield* Effect.promise(() => readAssistantTurn(pi, operationId))
+		if (assistantTurn === null) {
 			yield* Effect.promise(() => omitTurnEntries(pi, operationId, restoredLimit))
 			const usage = yield* Effect.promise(() => settleTurnUsage(pi, operationId))
 			return {
@@ -1055,7 +1109,12 @@ const settledOutcome = (
 				},
 			}
 		}
-		const outcome = mapAssistantMessageToOutcome(assistantMessage, ZERO_MODEL_USAGE)
+		const { answer: assistantMessage, thinkingMessages } = assistantTurn
+		const outcome = mapAssistantMessageToOutcome(
+			assistantMessage,
+			ZERO_MODEL_USAGE,
+			thinkingMessages,
+		)
 		if (!outcome.ok) {
 			yield* Effect.promise(() => omitTurnEntries(pi, operationId, restoredLimit))
 		}

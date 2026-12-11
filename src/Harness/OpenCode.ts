@@ -15,6 +15,7 @@ import type { CapabilityStartContext, LifecycleJobContext } from "agents/lifecyc
 import { ModelReceiptRecovery } from "./ModelReceiptRecovery.ts"
 import { openCodeRequestUsage } from "./OpenCodeRequestUsage.ts"
 import type { HarnessTurnRequest } from "./TurnContract.ts"
+import { applyOpenCodeThinkingOptions } from "./OpenCodeThinking.ts"
 import type { StartRuntimePreview } from "./TurnPreviews.ts"
 import { watchOpenCodePreviews } from "./OpenCodePreviews.ts"
 import { modelToolText } from "./HarnessTools.ts"
@@ -127,6 +128,10 @@ export const openOpenCode = async (options: {
 	])
 	const providerID = Provider.ID.make(PROVIDER)
 	const modelID = Model.ID.make(options.first.modelId)
+	const outputLimit = Math.min(
+		harnessCapabilities.opencode.outputCap.maximumTokens,
+		options.modelMaxTokens ?? 8_192,
+	)
 	const nativeEnabled = options.native !== undefined && options.first.repliesOnly !== true
 	const observedByOperation = new Map<string, ObservedToolLedger>()
 	const ledgerFor = (operationId: string, turn: number): ObservedToolLedger => {
@@ -199,8 +204,8 @@ export const openOpenCode = async (options: {
 		}
 		usage.mark(request, boundary, imageErrors, recovered?.assistant)
 		const admitted = operation === undefined ? undefined : options.readRequest(operation)
-		if (admitted?.effort !== undefined) {
-			request.options.effort = admitted.effort
+		if (admitted !== undefined) {
+			applyOpenCodeThinkingOptions(request.options, admitted.modelId, admitted.effort, outputLimit)
 		}
 		for (const text of [admitted?.system, admitted?.systemContext]) {
 			if (
@@ -343,10 +348,7 @@ export const openOpenCode = async (options: {
 											package: PROVIDER_PACKAGE,
 											limit: {
 												context: 128_000,
-												output: Math.min(
-													harnessCapabilities.opencode.outputCap.maximumTokens,
-													options.modelMaxTokens ?? 8_192,
-												),
+												output: outputLimit,
 											},
 										},
 									],
