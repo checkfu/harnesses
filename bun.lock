@@ -5,9 +5,8 @@
     "": {
       "name": "@checkfu/harnesses",
       "dependencies": {
-        "@checkfu/deepseek-durable-objects": "https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/1a5ebd1399c1200b6cf8d9a2aacff31953580e51",
+        "@checkfu/deepseek-durable-objects": "0.0.6",
         "@checkfu/integrations": "0.0.7",
-        "@checkfu/sdk": "0.0.3",
         "@cloudflare/computer": "0.11.4",
         "@earendil-works/chord": "1.8.0",
         "@earendil-works/pi-ai": "1.8.0",
@@ -223,11 +222,9 @@
 
     "@cfworker/json-schema": ["@cfworker/json-schema@4.1.7", "", {}, "sha512-X/SpuO5UlfOsqkKSBKSlBUjp7oO22MspkhhqeaoU8aKOF6m8SR5Lue0kX/jujURN4xEvHa0ntWA2V3/DmXqN6w=="],
 
-    "@checkfu/deepseek-durable-objects": ["@checkfu/deepseek-durable-objects@https://codeload.github.com/checkfu/deepseek-durable-objects/tar.gz/1a5ebd1399c1200b6cf8d9a2aacff31953580e51", { "peerDependencies": { "agents": "^0.35.0" }, "optionalPeers": ["agents"] }, "sha512-cRwQ95v4ruM7IyUH/bVn6fpz4Lisg2huz6IcroxiIwm+pJRKus3R4cb0+XdNpEMXQOZodnLZkfOqFPgBeROaWA=="],
+    "@checkfu/deepseek-durable-objects": ["@checkfu/deepseek-durable-objects@0.0.6", "", { "peerDependencies": { "agents": "^0.35.0" }, "optionalPeers": ["agents"] }, "sha512-cHTb+hbmCQuZp6B6UdK5zmkarFWnmgCU6DXRyCut2pSmqeE3krFhKHSYUavYHNlQp0y+HKeZ9juzXPQood4sgg=="],
 
     "@checkfu/integrations": ["@checkfu/integrations@0.0.7", "", {}, "sha512-ckbDewhC822dOElS3tZeAbF1EutmZ7gVaacskM5B3KG5t1uTVINwiKJgaG4ObUAVnmrf2HhC/oLrqGLyxLIzfA=="],
-
-    "@checkfu/sdk": ["@checkfu/sdk@0.0.3", "", { "dependencies": { "effect": "4.2.1" } }, "sha512-s36PFU4bvtx4CvVlVrlld0pZ7UdQ2cqFbj9aWbRe242I67wGtkLH6MDWT1tYdwXsC4GKdWgy8DHl1xaNxTE79A=="],
 
     "@cloudflare/computer": ["@cloudflare/computer@0.11.4", "", { "dependencies": { "capnweb": "^0.12.0" }, "peerDependencies": { "@cloudflare/workers-types": "^4.20260616.1 || ^5.20260921.1", "@platformatic/vfs": "*", "ai": "^6.0.196 || ^7.0.0", "just-bash": "^3.6.0", "vite": "^6.0.0 || ^7.0.0 || ^8.0.0", "zod": "^4.6.6" }, "optionalPeers": ["@cloudflare/workers-types", "@platformatic/vfs", "ai", "just-bash", "vite", "zod"] }, "sha512-OFjc8pTkXmc/lYEcLQHDE8OEfIYD1051xLv7K1eoeQLCrkHqKLuHntfB4K7u5AkO7JfXIEGy3sgmbtDoSou0KQ=="],
 

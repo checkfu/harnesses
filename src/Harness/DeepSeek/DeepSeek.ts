@@ -7,7 +7,7 @@ import type { ModelPricingSnapshot } from "../../Protocol/Pricing.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../../Protocol/SessionFields.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import { MAX_MODEL_OUTPUT_TOKENS } from "../../Protocol/Limits.ts"
-import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
+import { MAX_THINKING_TEXT_LENGTH } from "../../Protocol/ProtocolSchemas.ts"
 import {
 	DeepSeekImageAdmissionError,
 	openDeepSeekSession,

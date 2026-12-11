@@ -1,9 +1,9 @@
-import { AgentTools, McpServerName, McpServerUrl } from "@checkfu/sdk/Schemas"
-import type { AgentTool, EnvironmentNetworking, OpenApiToolset } from "@checkfu/sdk/Schemas"
+import { AgentTools, McpServerName, McpServerUrl } from "./ProtocolSchemas.ts"
+import type { AgentTool, EnvironmentNetworking, OpenApiToolset } from "./ProtocolSchemas.ts"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 
-export type { AgentTool, CustomTool } from "@checkfu/sdk/Schemas"
+export type { AgentTool, CustomTool } from "./ProtocolSchemas.ts"
 
 export const MAX_AGENT_TOOLS_TEXT_LENGTH = 200_000
 export const AgentToolsText = Schema.String.check(Schema.isMaxLength(MAX_AGENT_TOOLS_TEXT_LENGTH))
@@ -20,8 +20,8 @@ const readTools = Schema.decodeOption(Schema.fromJsonString(AgentTools))
 export const decodeAgentTools = (text: string): ReadonlyArray<AgentTool> =>
 	Option.getOrElse(readTools(text), () => [])
 
-export { MAX_MCP_SERVERS } from "@checkfu/sdk/Schemas"
-export type { OpenApiToolset } from "@checkfu/sdk/Schemas"
+export { MAX_MCP_SERVERS } from "./ProtocolSchemas.ts"
+export type { OpenApiToolset } from "./ProtocolSchemas.ts"
 
 export const mcpHostAllowed = (
 	networking: EnvironmentNetworking | null | undefined,

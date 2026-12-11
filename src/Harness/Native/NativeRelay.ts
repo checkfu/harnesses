@@ -1,5 +1,5 @@
 import * as Equal from "effect/Equal"
-import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
+import { MAX_THINKING_TEXT_LENGTH } from "../../Protocol/ProtocolSchemas.ts"
 import type { WorkerObjectState } from "../../Protocol/Cloudflare.ts"
 import { truncateText } from "../../Protocol/TextBounds.ts"
 import {

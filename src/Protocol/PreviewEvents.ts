@@ -1,4 +1,4 @@
-import type { SessionEventPreview, SessionPreviewType } from "@checkfu/sdk/Api"
+import type { SessionEventPreview, SessionPreviewType } from "./ProtocolSchemas.ts"
 import { modelEventId } from "./PreviewId.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "./SessionFields.ts"
 import { truncateText } from "./TextBounds.ts"

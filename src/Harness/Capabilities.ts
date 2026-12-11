@@ -2,6 +2,7 @@ import type { AgentHarness } from "../Protocol/HarnessIds.ts"
 import { MAX_MODEL_OUTPUT_TOKENS, MAX_TOOL_CALLS_PER_TURN } from "../Protocol/Limits.ts"
 
 export type HarnessHost = "durable-object" | "sandbox" | "endpoint"
+export type HarnessStatus = "active" | "parked"
 
 export interface NativeHarnessCapabilities {
 	readonly tools: boolean
@@ -12,6 +13,7 @@ export interface NativeHarnessCapabilities {
 }
 
 export interface HarnessCapability {
+	readonly status: HarnessStatus
 	readonly host: HarnessHost
 	readonly native: NativeHarnessCapabilities
 	readonly detachedWait: "exact" | "note"
@@ -53,6 +55,7 @@ const toolLimit = {
 
 const stepped = {
 	...toolLimit,
+	status: "active" as const,
 	host: "endpoint" as const,
 	native: {
 		tools: false,
@@ -83,6 +86,7 @@ const native = {
 
 const alternate = {
 	...toolLimit,
+	status: "active" as const,
 	host: "durable-object" as const,
 	detachedWait: "exact" as const,
 	subagents: true,
@@ -98,6 +102,7 @@ const alternate = {
 export const harnessCapabilities = {
 	pi: {
 		...toolLimit,
+		status: "active",
 		host: "durable-object",
 		native: {
 			tools: true,
@@ -186,6 +191,7 @@ export const harnessCapabilities = {
 	},
 	antigravity: {
 		...native,
+		status: "parked",
 		native: {
 			tools: true,
 			skills: "native",
@@ -199,6 +205,7 @@ export const harnessCapabilities = {
 	},
 	"grok-build": {
 		...native,
+		status: "parked",
 		native: {
 			tools: true,
 			skills: "native",

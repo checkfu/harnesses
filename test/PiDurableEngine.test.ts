@@ -1,6 +1,6 @@
 import { MAX_MESSAGE_TEXT_LENGTH } from "../src/Protocol/Limits.ts"
 import type { ReadonlyRecord } from "effect/Record"
-import { MAX_THINKING_TEXT_LENGTH, ProviderCredentialId } from "@checkfu/sdk/Schemas"
+import { MAX_THINKING_TEXT_LENGTH, ProviderCredentialId } from "../src/Protocol/ProtocolSchemas.ts"
 import type { AssistantMessage, TranscriptContext } from "@earendil-works/pi-ai"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable"

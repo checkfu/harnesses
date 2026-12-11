@@ -2,7 +2,7 @@ import {
 	MAX_MCP_SERVER_NAME_LENGTH,
 	MAX_MCP_SERVERS,
 	MAX_OPENAPI_TOOLSETS,
-} from "@checkfu/sdk/Schemas"
+} from "../Protocol/ProtocolSchemas.ts"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { MAX_TOOL_RESULT_TEXT_LENGTH } from "../Protocol/SessionFields.ts"

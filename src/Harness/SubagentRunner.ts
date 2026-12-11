@@ -1,7 +1,7 @@
 import type { AssistantMessage, Context, Message, Tool, ToolCall } from "@earendil-works/pi-ai"
 import { clampThinkingLevel } from "@earendil-works/pi-ai/models"
 import type { MutableModels } from "@earendil-works/pi-ai/models"
-import { ModelUsage, addModelUsage } from "@checkfu/sdk/Schemas"
+import { ModelUsage, addModelUsage } from "../Protocol/ProtocolSchemas.ts"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { capOutputTokens } from "../Pi/PiContextBudget.ts"

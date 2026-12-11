@@ -3,7 +3,7 @@ import type { TurnFailed } from "../Protocol/TurnStops.ts"
 import { MAX_MESSAGE_TEXT_LENGTH } from "../Protocol/SessionFields.ts"
 import type { ModelUsage } from "../Protocol/SessionFields.ts"
 import { truncateText } from "../Protocol/TextBounds.ts"
-import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
+import { MAX_THINKING_TEXT_LENGTH } from "../Protocol/ProtocolSchemas.ts"
 import {
 	DEFAULT_REFUSAL_TEXT,
 	isRefusalAssistantMessage,

@@ -1,4 +1,4 @@
-import { OpenApiBaseUrl } from "@checkfu/sdk/Schemas"
+import { OpenApiBaseUrl } from "../Protocol/ProtocolSchemas.ts"
 import * as Schema from "effect/Schema"
 
 export const isOpenApiBaseUrl = Schema.is(OpenApiBaseUrl)

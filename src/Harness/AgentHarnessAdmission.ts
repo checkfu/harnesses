@@ -1,4 +1,4 @@
-import type { AgentTool } from "@checkfu/sdk/Schemas"
+import type { AgentTool } from "../Protocol/ProtocolSchemas.ts"
 import type { AgentHarness } from "../Protocol/HarnessIds.ts"
 import { supportsProviderDispatchFormat } from "../Providers/Catalog.ts"
 import type { ProviderSpec, ResolvedModelSpecifier, WireFormat } from "../Providers/Catalog.ts"

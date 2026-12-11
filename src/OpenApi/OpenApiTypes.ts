@@ -1,5 +1,5 @@
 import { MAX_AGENT_TOOLS_TEXT_LENGTH } from "../Protocol/Connectors.ts"
-import { OpenApiBaseUrl, OpenApiOperation } from "@checkfu/sdk/Schemas"
+import { OpenApiBaseUrl, OpenApiOperation } from "../Protocol/ProtocolSchemas.ts"
 import type * as JsonSchema from "effect/JsonSchema"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"

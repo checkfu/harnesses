@@ -12,8 +12,8 @@ import type {
 	NativeStepRequest,
 	NativeStepResult,
 } from "../../Protocol/Native.ts"
-import { addModelUsage } from "@checkfu/sdk/Schemas"
-import type { ModelUsage } from "@checkfu/sdk/Schemas"
+import { addModelUsage } from "../../Protocol/ProtocolSchemas.ts"
+import type { ModelUsage } from "../../Protocol/ProtocolSchemas.ts"
 import { hasImages } from "../ImageInput.ts"
 import type { HarnessTurnRequest } from "../TurnContract.ts"
 import type { StartRuntimePreview } from "../TurnPreviews.ts"

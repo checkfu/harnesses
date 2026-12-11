@@ -2,7 +2,7 @@ import type { WorkerObjectState } from "../Protocol/Cloudflare.ts"
 import * as Schema from "effect/Schema"
 import { toolUseOf } from "../Protocol/ToolEventBounds.ts"
 import { isAgentHarness } from "../Protocol/HarnessIds.ts"
-import { ModelUsage, PositiveInt, addModelUsage } from "@checkfu/sdk/Schemas"
+import { ModelUsage, PositiveInt, addModelUsage } from "../Protocol/ProtocolSchemas.ts"
 import {
 	HarnessAnswerRefused,
 	HarnessPausedTurn,

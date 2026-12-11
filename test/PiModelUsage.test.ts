@@ -1,4 +1,4 @@
-import { SessionId } from "@checkfu/sdk/Schemas"
+import { SessionId } from "../src/Protocol/ProtocolSchemas.ts"
 import { BUILTIN_PROVIDERS, getOpenRouterCatalogIndex } from "../src/Providers/Catalog.ts"
 import {
 	createProviderModels,

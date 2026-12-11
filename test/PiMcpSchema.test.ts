@@ -1,4 +1,4 @@
-import type { OpenApiOperation } from "@checkfu/sdk/Schemas"
+import type { OpenApiOperation } from "../src/Protocol/ProtocolSchemas.ts"
 import type { ToolCall, ToolResultMessage } from "@earendil-works/pi-ai"
 import { CompactionTask } from "@earendil-works/pi-durable"
 import type { CompactionHooks } from "@earendil-works/pi-durable"

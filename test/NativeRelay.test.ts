@@ -13,7 +13,7 @@ import {
 } from "../src/Protocol/Native.ts"
 import type { NativeStepDispatch, NativeStepRequest } from "../src/Protocol/Native.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_CALLS_PER_TURN } from "../src/Protocol/Limits.ts"
-import { MAX_THINKING_TEXT_LENGTH } from "@checkfu/sdk/Schemas"
+import { MAX_THINKING_TEXT_LENGTH } from "../src/Protocol/ProtocolSchemas.ts"
 import * as Schema from "effect/Schema"
 import { assert, expect, it, vi } from "vitest"
 import { DatabaseSync } from "node:sqlite"

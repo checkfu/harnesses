@@ -6,7 +6,7 @@ import {
 	ResourceId,
 	TextBlock,
 	ToolRejection,
-} from "@checkfu/sdk/Schemas"
+} from "./ProtocolSchemas.ts"
 import { MAX_MESSAGE_TEXT_LENGTH, MAX_TOOL_INPUT_JSON_LENGTH } from "./Limits.ts"
 
 export {
@@ -16,9 +16,9 @@ export {
 	PositiveInt,
 	ResourceId,
 	ToolRejection,
-} from "@checkfu/sdk/Schemas"
-export type { TextBlock } from "@checkfu/sdk/Schemas"
-export { MAX_IDENTIFIER_LENGTH } from "@checkfu/sdk/Schemas"
+} from "./ProtocolSchemas.ts"
+export type { TextBlock } from "./ProtocolSchemas.ts"
+export { MAX_IDENTIFIER_LENGTH } from "./ProtocolSchemas.ts"
 export {
 	MAX_MESSAGE_TEXT_LENGTH,
 	MAX_TOOL_CALLS_PER_TURN,
