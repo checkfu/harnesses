@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Deprecated:** Checkfu has simplified to a single Pi Durable runtime that lives directly inside [`checkfu/checkfu`](https://github.com/checkfu/checkfu) under [`packages/pi`](https://github.com/checkfu/checkfu/tree/main/packages/pi). This standalone multi-harness package is no longer actively maintained.
+
 # Harnesses
 
 Run coding agents on Cloudflare Workers with one session API for streaming replies, approving tools, and resuming turns after a restart.
